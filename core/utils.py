@@ -1,0 +1,390 @@
+# core/utils.py
+"""
+Utility helpers for Password_Vault
+- Clipboard hardening
+- Password generation & strength
+- Anti-debug protection
+- Time utilities
+"""
+
+import sys
+import secrets
+import string
+import threading
+import time
+import ctypes
+from ctypes import wintypes
+from datetime import datetime, timezone, timedelta
+
+from core.config import (
+    CLIPBOARD_CLEAR_SEC,
+    ANTI_DEBUG_ENABLED,
+    DEFAULT_PWD_LENGTH,
+)
+
+# =========================================================
+# 🛑 ANTI-DEBUG PROTECTION
+# =========================================================
+
+def anti_debug():
+    """
+    Exit application if running inside a real debugger.
+    Safe for normal IDE execution.
+    """
+    if not ANTI_DEBUG_ENABLED:
+        return
+
+    try:
+        # sys.gettrace() returns None in normal execution
+        if sys.gettrace() is not None:
+            sys.exit("Debugger detected. Exiting.")
+    except Exception:
+        pass
+
+
+# =========================================================
+# 🖼️ APP ICON
+# =========================================================
+def set_app_icon(window):
+    """
+    Set application icon from assets/icon.png.
+    """
+    import os
+    import tkinter as tk
+    try:
+        from PIL import Image, ImageTk
+        HAS_PIL = True
+    except ImportError:
+        HAS_PIL = False
+    
+    try:
+        # Determine path to asset
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        icon_path = os.path.join(base_dir, "assets", "icon.png")
+        
+        if os.path.exists(icon_path):
+            # print(f"DEBUG: Found icon at {icon_path}")
+            if HAS_PIL:
+                img = Image.open(icon_path)
+                photo = ImageTk.PhotoImage(img)
+            else:
+                photo = tk.PhotoImage(file=icon_path)
+                
+            window.iconphoto(True, photo)
+            # Keep valid reference to garbage collection prevention
+            window._icon_reference = photo
+            # print("DEBUG: Icon set successfully")
+        else:
+            # print(f"DEBUG: Icon NOT found at {icon_path}")
+            pass
+    except Exception as e:
+        # print(f"DEBUG: Failed to set icon: {e}")
+        # Fail silently if icon issue
+        pass
+
+
+# =========================================================
+# 📋 CLIPBOARD HARDENING
+# =========================================================
+
+try:
+    import pyperclip
+    PYPERCLIP_AVAILABLE = True
+except Exception:
+    PYPERCLIP_AVAILABLE = False
+
+_clipboard_lock = threading.Lock()
+
+
+def windows_secure_copy(text: str) -> bool:
+    """
+    Copy text to clipboard on Windows with 'CanIncludeInClipboardHistory' = 0
+    to prevent it from being saved in Win+V history.
+    """
+    try:
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        
+        # Define types to prevent 64-bit truncation
+        kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+        
+        kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        
+        kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalUnlock.restype = wintypes.BOOL
+        
+        user32.OpenClipboard.argtypes = [wintypes.HWND]
+        user32.OpenClipboard.restype = wintypes.BOOL
+        
+        user32.EmptyClipboard.argtypes = []
+        user32.EmptyClipboard.restype = wintypes.BOOL
+        
+        user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HGLOBAL]
+        user32.SetClipboardData.restype = wintypes.HGLOBAL
+        
+        user32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+        user32.RegisterClipboardFormatW.restype = wintypes.UINT
+        
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = wintypes.BOOL
+
+        # Constants
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+        GMEM_ZEROINIT = 0x0040
+        
+        if not user32.OpenClipboard(None):
+            return False
+            
+        try:
+            if not user32.EmptyClipboard():
+                return False
+            
+            # 1. Set Text
+            text_bytes = text.encode('utf-16le') + b'\x00\x00'
+            h_text = kernel32.GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, len(text_bytes))
+            if not h_text:
+                return False
+                
+            p_text = kernel32.GlobalLock(h_text)
+            if not p_text:
+                return False
+                
+            ctypes.memmove(p_text, text_bytes, len(text_bytes))
+            kernel32.GlobalUnlock(h_text)
+            
+            if not user32.SetClipboardData(CF_UNICODETEXT, h_text):
+                return False
+            
+            # 2. Exclude from History
+            fmt_name = "CanIncludeInClipboardHistory"
+            cf_history = user32.RegisterClipboardFormatW(fmt_name)
+            
+            if cf_history:
+                h_hist = kernel32.GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, 4)
+                if h_hist:
+                    p_hist = kernel32.GlobalLock(h_hist)
+                    if p_hist:
+                        # Set value to 0 (DWORD)
+                        ctypes.memmove(p_hist, (0).to_bytes(4, byteorder='little'), 4)
+                        kernel32.GlobalUnlock(h_hist)
+                        user32.SetClipboardData(cf_history, h_hist)
+                
+            return True
+            
+        finally:
+            user32.CloseClipboard()
+            
+    except Exception as e:
+        print(f"DEBUG: Windows Secure Copy Failed: {e}")
+        return False
+
+
+def copy_and_clear(text: str, timeout: int = CLIPBOARD_CLEAR_SEC) -> bool:
+    """
+    Copy text to clipboard and auto-clear after timeout.
+    Thread-safe.
+    """
+    # 1. Platform-specific copy
+    success = False
+    
+    if sys.platform == "win32":
+        if windows_secure_copy(text):
+            success = True
+        elif PYPERCLIP_AVAILABLE:
+            # Fallback
+            try:
+                with _clipboard_lock:
+                    pyperclip.copy(text)
+                success = True
+            except Exception:
+                pass
+    else:
+        # Mac/Linux
+        if PYPERCLIP_AVAILABLE:
+             try:
+                with _clipboard_lock:
+                    pyperclip.copy(text)
+                success = True
+             except Exception:
+                pass
+                
+    if not success:
+        return False
+
+    def clear_later(orig_text: str, t: int):
+        try:
+            time.sleep(t)
+            with _clipboard_lock:
+                try:
+                    curr = pyperclip.paste()
+                    
+                    # Check exact or stripped match (handles potential newline diffs)
+                    if curr == orig_text or curr.strip() == orig_text.strip():
+                        pyperclip.copy("")
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    threading.Thread(
+        target=clear_later,
+        args=(text, timeout),
+        daemon=True
+    ).start()
+
+    return True
+
+
+# =========================================================
+# 🔑 PASSWORD UTILITIES
+# =========================================================
+
+def generate_password(length: int = DEFAULT_PWD_LENGTH) -> str:
+    """
+    Generate strong random password.
+    """
+    chars = string.ascii_letters + string.digits + string.punctuation
+
+    while True:
+        pwd = "".join(secrets.choice(chars) for _ in range(length))
+        if (
+            any(c.islower() for c in pwd)
+            and any(c.isupper() for c in pwd)
+            and any(c.isdigit() for c in pwd)
+            and any(not c.isalnum() for c in pwd)
+        ):
+            return pwd
+
+
+def password_strength_score(pw: str) -> int:
+    """
+    Return password strength score (0–100).
+    """
+    if not pw:
+        return 0
+
+    score = 0
+    if len(pw) >= 8:
+        score += 1
+    if len(pw) >= 12:
+        score += 1
+    if any(c.islower() for c in pw):
+        score += 1
+    if any(c.isupper() for c in pw):
+        score += 1
+    if any(c.isdigit() for c in pw):
+        score += 1
+    if any(not c.isalnum() for c in pw):
+        score += 1
+
+    return min(100, int((score / 6) * 100))
+
+
+# =========================================================
+# 🕒 TIME UTILITIES (UTC → IST)
+# =========================================================
+
+IST_OFFSET = timedelta(hours=5, minutes=30)
+
+
+def utc_to_ist_display(utc_str: str) -> str:
+    """
+    Convert UTC ISO string:
+    2025-12-15T17:41:46.888251Z
+    → 15-12-2025 11:11:46 PM IST
+    """
+    try:
+        if not utc_str:
+            return ""
+
+        if utc_str.endswith("Z"):
+            utc_str = utc_str.replace("Z", "")
+
+        utc_dt = datetime.fromisoformat(utc_str).replace(
+            tzinfo=timezone.utc
+        )
+        ist_dt = utc_dt.astimezone(timezone(IST_OFFSET))
+
+        return ist_dt.strftime("%d-%m-%Y %I:%M:%S %p IST")
+    except Exception:
+        return utc_str
+
+
+def time_ago(utc_str: str) -> str:
+    """
+    Convert UTC ISO string to relative time:
+    2025-12-15T17:41:46.888251Z → "2d ago", "5m ago", etc.
+    """
+    try:
+        if not utc_str:
+            return "Never"
+        
+        if utc_str.endswith("Z"):
+            utc_str = utc_str.replace("Z", "")
+        
+        utc_dt = datetime.fromisoformat(utc_str).replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        diff = now - utc_dt
+        
+        if diff.total_seconds() < 60:
+            return "Just now"
+        elif diff.total_seconds() < 3600:
+            minutes = int(diff.total_seconds() / 60)
+            return f"{minutes}m ago"
+        elif diff.total_seconds() < 86400:
+            hours = int(diff.total_seconds() / 3600)
+            return f"{hours}h ago"
+        elif diff.days < 30:
+            days = diff.days
+            return f"{days}d ago"
+        elif diff.days < 365:
+            months = diff.days // 30
+            return f"{months}mo ago"
+        else:
+            years = diff.days // 365
+            return f"{years}y ago"
+    except Exception:
+        return "Unknown"
+
+
+def mask_login(login: str) -> str:
+    """
+    Mask login for display:
+    dishant@gmail.com → dish***@gmail.com
+    dishant → dish***
+    """
+    if not login:
+        return ""
+    
+    if "@" in login:
+        # Email: show first 4 chars before @, mask rest
+        parts = login.split("@")
+        if len(parts[0]) > 4:
+            masked = parts[0][:4] + "***"
+        else:
+            masked = parts[0][:2] + "***"
+        return f"{masked}@{parts[1]}"
+    else:
+        # Username: show first 4 chars, mask rest
+        if len(login) > 4:
+            return login[:4] + "***"
+        elif len(login) > 2:
+            return login[:2] + "***"
+        else:
+            return "***"
+
+
+def get_strength_display(score: int) -> tuple[str, str]:
+    """
+    Get strength display with emoji and text.
+    Returns: (emoji, text) e.g., ("🟢", "Strong")
+    """
+    if score >= 80:
+        return ("🟢\ufe0f", "Strong")
+    elif score >= 50:
+        return ("🟡\ufe0f", "Medium")
+    else:
+        return ("🔴\ufe0f", "Weak")

@@ -1,0 +1,9 @@
+cryptography
+Pillow
+pyperclip
+pyotp
+qrcode
+image
+reportlab
+pypdf
+pyinstaller
