@@ -32,6 +32,7 @@ from gui.otp_controller import enable_otp, disable_otp
 from gui.auth_controller import change_master_password, open_decoy_settings, trigger_emergency_lockdown
 from gui.recovery_ui import regenerate_recovery_codes
 from gui.modern_dialogs import ask_yesno, show_info, ask_string, show_error, show_toast
+from gui.components.buttons import StyledButton
 
 
 try:
@@ -129,14 +130,204 @@ class SecurityHealthScreen:
         self.cloud_backup = is_cloud_backup_enabled()
         self.otp_enabled = is_otp_enabled()
         
+        # UI State Storage for seamless updates
+        self.ui_state = {
+            'hero_score': None,
+            'hero_status': None,
+            'hero_icon': None,
+            'hero_card': None,
+            'checklist': [],
+            'features': {} 
+        }
+
         # Create UI
-        self._create_ui()
-    
-    def _create_ui(self):
-        """Create the security health UI"""
+        self._setup_layout()
+
+    def _calculate_security_score(self):
+        """Calculate security score out of 100"""
+        score = 0
+        max_score = 100
+        
+        # 1. Weak Passwords (Max 40)
+        if self.weak_passwords == 0:
+            score += 40
+        elif self.weak_passwords < 5:
+            score += 20
+        # else 0
+        
+        # 2. 2FA (Max 30)
+        if self.otp_enabled:
+            score += 30
+            
+        # 3. Cloud Backup (Max 20)
+        if self.cloud_backup:
+            score += 20
+            
+        # 4. Auto Lock (Max 10)
+        if get_idle_lock_minutes() > 0:
+            score += 10
+            
+        return score
+
+    def _create_hero_section(self, parent):
+        """Create the top Hero section with Score details"""
+        score = self._calculate_security_score()
+        
+        # Determine Color based on score
+        if score >= 90:
+            color = "#27ae60" # Green
+            text_status = "Excellent"
+            icon = "🛡️"
+        elif score >= 70:
+            color = "#f39c12" # Orange
+            text_status = "Good"
+            icon = "🛡️"
+        else:
+            color = "#e74c3c" # Red
+            text_status = "At Risk"
+            icon = "⚠️"
+
+        # Hero Card
+        hero_card = tk.Frame(
+            parent,
+            bg=self.theme_colors['bg_card'],
+            relief="flat",
+            bd=1,
+            highlightbackground=color,
+            highlightthickness=2 # Thicker border to emphasize importance
+        )
+        hero_card.pack(fill="x", pady=(0, 20))
+        
+        content = tk.Frame(hero_card, bg=self.theme_colors['bg_card'], padx=30, pady=25)
+        content.pack(fill="both", expand=True)
+        
+        # Flexible Grid Layout for Hero
+        # Col 0: Score & Icon
+        # Col 1: Vertical Divider
+        # Col 2: Checklist
+        
+        # --- Left Side: Score ---
+        left_frame = tk.Frame(content, bg=self.theme_colors['bg_card'])
+        left_frame.pack(side="left", padx=(0, 30))
+        
+        # Icon
+        font_icon = font.Font(family="Segoe UI Emoji", size=48)
+        lbl_icon = tk.Label(left_frame, text=icon, font=font_icon, bg=self.theme_colors['bg_card'], fg=color)
+        lbl_icon.pack()
+        
+        # Score Value
+        font_score = font.Font(family="Segoe UI", size=36, weight="bold")
+        lbl_score = tk.Label(left_frame, text=f"{score}/100", font=font_score, bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg'])
+        lbl_score.pack()
+        
+        # Status Text
+        font_status = font.Font(family="Segoe UI", size=14)
+        lbl_status = tk.Label(left_frame, text=text_status, font=font_status, bg=self.theme_colors['bg_card'], fg=color)
+        lbl_status.pack()
+        
+        # --- Divider ---
+        divider = tk.Frame(content, bg=self.theme_colors['border'], width=2)
+        divider.pack(side="left", fill="y", padx=20, pady=10)
+        
+        # --- Right Side: Checklist ---
+        right_frame = tk.Frame(content, bg=self.theme_colors['bg_card'])
+        right_frame.pack(side="left", fill="both", expand=True)
+        
+        # Checklist Items
+        self.ui_state['checklist'] = [] # Reset checklist
+        self._add_hero_checklist_item(right_frame, "No weak passwords", self.weak_passwords == 0, f"{self.weak_passwords} weak passwords found", "weak_passwords")
+        self._add_hero_checklist_item(right_frame, "Two-Factor Authentication enabled", self.otp_enabled, "2FA is disabled", "otp")
+        self._add_hero_checklist_item(right_frame, "Cloud Backup active", self.cloud_backup, "Local backup only", "backup")
+        self._add_hero_checklist_item(right_frame, "Auto-Lock enabled", get_idle_lock_minutes() > 0, "Auto-Lock is OFF", "autolock")
+        
+        # Store Hero References
+        self.ui_state['hero_score'] = lbl_score
+        self.ui_state['hero_status'] = lbl_status
+        self.ui_state['hero_icon'] = lbl_icon
+        self.ui_state['hero_card'] = hero_card
+        
+    def _add_hero_checklist_item(self, parent, success_text, is_success, failure_text, item_id):
+        row = tk.Frame(parent, bg=self.theme_colors['bg_card'])
+        row.pack(fill="x", pady=4)
+        
+        icon = "✔" if is_success else "❌"
+        color = "#27ae60" if is_success else "#e74c3c" # Green / Red
+        text = success_text if is_success else failure_text
+        
+        lbl_icon = tk.Label(row, text=icon, fg=color, bg=self.theme_colors['bg_card'], font=("Segoe UI Emoji", 12))
+        lbl_icon.pack(side="left", padx=(0, 10))
+        
+        lbl_text = tk.Label(row, text=text, fg=self.theme_colors['fg'] if is_success else color, bg=self.theme_colors['bg_card'], font=("Segoe UI", 11))
+        lbl_text.pack(side="left")
+
+        # Store reference
+        self.ui_state['checklist'].append({
+            'id': item_id,
+            'icon_label': lbl_icon, 
+            'text_label': lbl_text,
+            'success_text': success_text,
+            'failure_text': failure_text
+        })
+
+    def _render_breach_protocol(self, parent):
+        """Render the isolated high-priority Breach Protocol section"""
+        
+        # Container with Red Outline
+        container = tk.Frame(
+            parent,
+            bg=self.theme_colors['bg_card'],
+            relief="flat",
+            bd=1,
+            highlightbackground="#e74c3c", # Red Border
+            highlightthickness=2
+        )
+        container.pack(fill="x", pady=(30, 20))
+        
+        content = tk.Frame(container, bg=self.theme_colors['bg_card'], padx=24, pady=20)
+        content.pack(fill="both", expand=True)
+        
+        # Header Row
+        header_frame = tk.Frame(content, bg=self.theme_colors['bg_card'])
+        header_frame.pack(fill="x", pady=(0, 10))
+        
+        # Warning Icon
+        if self.icon_alert:
+             tk.Label(header_frame, image=self.icon_alert, bg=self.theme_colors['bg_card']).pack(side="left", padx=(0, 10))
+        else:
+             tk.Label(header_frame, text="🚨", font=("Segoe UI Emoji", 24), bg=self.theme_colors['bg_card']).pack(side="left", padx=(0, 10))
+             
+        # Red Title
+        tk.Label(
+            header_frame, 
+            text="I Suspect a Breach", 
+            font=("Segoe UI", 16, "bold"), 
+            bg=self.theme_colors['bg_card'], 
+            fg="#e74c3c"
+        ).pack(side="left")
+        
+        # Description Text (Serious & Professional)
+        tk.Label(
+            content,
+            text="Immediately lock vault, revoke all sessions, and force master password reset.",
+            font=("Segoe UI", 11),
+            bg=self.theme_colors['bg_card'],
+            fg=self.theme_colors['fg']
+        ).pack(anchor="w", pady=(0, 20))
+        
+        # Action Button (Full Width or Prominent)
+        StyledButton(
+            content,
+            text="TRIGGER LOCKDOWN",
+            command=lambda: trigger_emergency_lockdown(self.controller),
+            button_type="danger",
+            theme_colors=self.theme_colors
+        ).pack(anchor="w")
+
+    def _setup_layout(self):
+        """Setup the scrollable layout structure"""
         # Main container (Canvas wrapper)
         wrapper = tk.Frame(self.root, bg=self.theme_colors['bg_secondary'])
-        wrapper.pack(fill="both", expand=True, padx=40, pady=(40, 0)) # Remove bottom padding so footer can sit low
+        wrapper.pack(fill="both", expand=True, padx=(40, 20), pady=(40, 0)) # Less right padding to accommodate scrollbar
 
         # Canvas and Scrollbar
         from tkinter import ttk
@@ -169,26 +360,10 @@ class SecurityHealthScreen:
         footer_frame = tk.Frame(wrapper, bg=self.theme_colors['bg_secondary'])
         footer_frame.pack(side="bottom", fill="x", pady=20) # Reduced bottom padding to 10px
         
-        back_btn = tk.Button(
-            footer_frame,
-            text="← Back to Dashboard",
-            font=font.Font(family="Segoe UI", size=11),
-            bg=self.theme_colors['button_bg'],
-            fg=self.theme_colors['button_fg'],
-            relief="flat",
-            bd=0,
-            activebackground=self.theme_colors['button_hover'],
-            activeforeground=self.theme_colors['button_fg'],
-            cursor="hand2",
-            command=self._go_back,
-            padx=24,
-            pady=12
-        )
-        back_btn.pack()
+        StyledButton(footer_frame, text="← Back to Dashboard", command=self._go_back).pack()
         
-        # Hover effect
-        back_btn.bind("<Enter>", lambda e: back_btn.config(bg=self.theme_colors['button_hover']))
-        back_btn.bind("<Leave>", lambda e: back_btn.config(bg=self.theme_colors['button_bg']))
+        # Hover effect removed - handled by StyledButton
+        pass
         
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
@@ -207,6 +382,104 @@ class SecurityHealthScreen:
         # Store unbind function for cleanup
         self._unbind_scroll = lambda: self.root.unbind_all("<MouseWheel>")
 
+        # Initial Refresh
+        self.refresh_ui()
+
+    def refresh_ui(self):
+        """Refresh the entire UI content"""
+        # 1. Clear existing content and references
+        self.email_status_label = None
+        self.otp_toggle_btn = None
+        
+        # Reset references
+        self.ui_state = {
+            'hero_score': None,
+            'hero_status': None,
+            'hero_icon': None,
+            'hero_card': None,
+            'checklist': [],
+            'features': {}
+        }
+        
+        for widget in self.scrollable_frame.winfo_children():
+            widget.destroy()
+            
+        # 2. Re-fetch stats
+        self.weak_passwords = get_weak_passwords_count(self.fernet, self.fake_mode)
+        self.cloud_backup = is_cloud_backup_enabled()
+        self.otp_enabled = is_otp_enabled()
+        
+        # 3. Re-draw Content
+        self._draw_content()
+
+    def update_ui_view(self):
+        """
+        Seamlessly update UI elements without rebuilding.
+        Uses cached references in self.ui_state.
+        """
+        # 1. Re-fetch stats
+        self.weak_passwords = get_weak_passwords_count(self.fernet, self.fake_mode)
+        self.cloud_backup = is_cloud_backup_enabled()
+        self.otp_enabled = is_otp_enabled()
+        
+        # 2. Recalculate Score
+        score = self._calculate_security_score()
+        
+        # 3. Update Hero Section
+        if self.ui_state.get('hero_score'):
+            # Color Logic
+            if score >= 90:
+                color = "#27ae60"
+                text_status = "Excellent"
+                icon = "🛡️"
+            elif score >= 70:
+                color = "#f39c12"
+                text_status = "Good"
+                icon = "🛡️"
+            else:
+                color = "#e74c3c"
+                text_status = "At Risk"
+                icon = "⚠️"
+                
+            self.ui_state['hero_score'].config(text=f"{score}/100", fg=self.theme_colors['fg'])
+            self.ui_state['hero_status'].config(text=text_status, fg=color)
+            self.ui_state['hero_icon'].config(text=icon, fg=color)
+            if self.ui_state.get('hero_card'):
+                 self.ui_state['hero_card'].config(highlightbackground=color)
+                 
+        # 4. Update Checklist Items
+        for item in self.ui_state.get('checklist', []):
+            is_success = False
+            if item['id'] == 'weak_passwords':
+                is_success = self.weak_passwords == 0
+                text = item['success_text'] if is_success else f"{self.weak_passwords} weak passwords found"
+            elif item['id'] == 'otp':
+                is_success = self.otp_enabled
+                text = item['success_text'] if is_success else item['failure_text']
+            elif item['id'] == 'backup':
+                is_success = self.cloud_backup
+                text = item['success_text'] if is_success else item['failure_text']
+            elif item['id'] == 'autolock':
+                is_success = get_idle_lock_minutes() > 0
+                text = item['success_text'] if is_success else item['failure_text']
+            
+            # Update Item UI
+            icon_char = "✔" if is_success else "❌"
+            color = "#27ae60" if is_success else "#e74c3c"
+            
+            item['icon_label'].config(text=icon_char, fg=color)
+            item['text_label'].config(text=text, fg=self.theme_colors['fg'] if is_success else color)
+            
+        # 5. Update Features (2FA Button)
+        otp_feat = self.ui_state['features'].get('otp')
+        if otp_feat and otp_feat.get('btn'):
+             if self.otp_enabled:
+                 otp_feat['btn'].config(text="DISABLE 2FA", bg="#e74c3c")
+             else:
+                 otp_feat['btn'].config(text="ENABLE 2FA", bg="#27ae60")
+
+    def _draw_content(self):
+        """Draw all content widgets into scrollable frame"""
         # Use scrollable_frame as parent for content
         main_frame = self.scrollable_frame
         
@@ -245,59 +518,50 @@ class SecurityHealthScreen:
         )
         subtitle_label.pack(anchor="w", pady=(4, 0))
         
+        # --- HERO SECTION (NEW) ---
+        self._create_hero_section(main_frame)
+        
         # Security features container
         features_frame = tk.Frame(main_frame, bg=self.theme_colors['bg_secondary'])
         features_frame.pack(fill="both", expand=True)
         
         # Security features list
-        features = [
+        # Define Sections and their features
+        # 1. 🔑 Account Protection
+        account_features = [
             {
                 "icon": "🔐",
                 "image": self.icon_vault,
-                "title": "Master Password Strength",
+                "title": "Master Password", # simplified title
                 "status": "Strong",
                 "status_type": "success",
                 "description": "Primary access key used to encrypt your vault",
                 "actions": [
                     {
                         "text": "Change Password",
-                        "bg": "#3498db",
+                        "type": "primary",
                         "cmd": lambda: change_master_password(self.controller)
                     }
                 ] if not self.fake_mode else []
             },
             {
-                "icon": "⚠️",
-                "image": self.icon_weak,
-                "title": "Weak Passwords",
-                "status": f"{self.weak_passwords} Found",
-                "status_type": "warning" if self.weak_passwords > 0 else "success",
-                "description": "Passwords with low security score (< 70)",
-                "action_text": "View Weak Passwords",
-                "action_cmd": None  # Could link to filter view
-            },
-            {
-                "icon": "☁️",
-                "image": self.icon_cloud,
-                "title": "Cloud Backup",
-                "status": "Enabled" if self.cloud_backup else "Local Only",
-                "status_type": "success" if self.cloud_backup else "warning",
-                "description": "Backups are synced to OneDrive" if self.cloud_backup else "Backups are stored locally only",
+                "icon": "🔑",
+                "image": self.icon_mobile,
+                "title": "Two-Factor Authentication",
+                "status": "Enabled" if self.otp_enabled else "Disabled",
+                "status_type": "success" if self.otp_enabled else "warning",
+                "description": "Additional security layer for vault access",
+                "replace_status_with_action": True,
                 "actions": [
                     {
-                        "text": "Backup Now",
-                        "bg": "#3498db",
-                        "cmd": lambda: manual_backup(self.controller)
+                        "text": "DISABLE 2FA" if self.otp_enabled else "ENABLE 2FA",
+                        "type": "danger" if self.otp_enabled else "primary",
+                        "cmd": self._handle_2fa_toggle
                     },
                     {
-                        "text": "Export",
-                        "bg": "#2c3e50",
-                        "cmd": lambda: gui_export(self.controller)
-                    },
-                    {
-                        "text": "Import",
-                        "bg": "#2c3e50",
-                        "cmd": lambda: gui_import(self.controller)
+                        "text": "Regenerate Codes",
+                        "type": "secondary",
+                        "cmd": lambda: regenerate_recovery_codes(self.controller)
                     }
                 ] if not self.fake_mode else []
             },
@@ -311,98 +575,142 @@ class SecurityHealthScreen:
                 "is_editable": not self.fake_mode,
                 "current_val": str(get_idle_lock_minutes())
             },
+             {
+                "icon": "⚠️",
+                "image": self.icon_weak,
+                "title": "Weak Passwords",
+                "status": f"{self.weak_passwords} Found",
+                "status_type": "warning" if self.weak_passwords > 0 else "success",
+                "description": "Passwords with low security score (< 70)",
+                "action_text": "View Weak Passwords",
+                "action_cmd": None 
+            }
+        ]
+
+        # 2. 💾 Backup & Recovery
+        backup_features = [
             {
-                "icon": "📋",
-                "image": self.icon_clipboard,
-                "title": "Clipboard Clear",
-                "status": "ON",
-                "status_type": "success",
-                "description": f"Passwords are automatically cleared from clipboard after {CLIPBOARD_CLEAR_SEC} seconds"
-            },
-            {
-                "icon": "🔑",
-                "image": self.icon_mobile,
-                "title": "Two-Factor Authentication",
-                "status": "Enabled" if self.otp_enabled else "Disabled",
-                "status_type": "success" if self.otp_enabled else "info",
-                "description": "Additional security layer for vault access" if self.otp_enabled else "Enable 2FA for enhanced security",
-                "replace_status_with_action": True,
+                "icon": "☁️",
+                "image": self.icon_cloud,
+                "title": "Cloud Backup",
+                "status": "Enabled" if self.cloud_backup else "Local Only",
+                "status_type": "success" if self.cloud_backup else "warning",
+                "description": "Backups are synced to OneDrive" if self.cloud_backup else "Backups are stored locally only",
                 "actions": [
                     {
-                        "text": "DISABLE 2FA" if self.otp_enabled else "ENABLE 2FA",
-                        "bg": "#e74c3c" if self.otp_enabled else "#27ae60", # Red if disable, Green if enable
-                        "cmd": self._handle_2fa_toggle
+                        "text": "Backup Now",
+                        "type": "primary",
+                        "cmd": lambda: manual_backup(self.controller)
+                    },
+                    { # Import/Export technically part of backup controls
+                        "text": "Export",
+                        "type": "secondary",
+                        "cmd": lambda: gui_export(self.controller)
                     },
                     {
-                        "text": "Regenerate Codes",
-                        "bg": "#f39c12", # Orange
-                        "cmd": lambda: regenerate_recovery_codes(self.controller)
+                        "text": "Import",
+                        "type": "secondary",
+                        "cmd": lambda: gui_import(self.controller)
                     }
                 ] if not self.fake_mode else []
             }
         ]
         
-        # Add Decoy Vault Feature (New)
         if not self.fake_mode:
-            features.append({
+            backup_features.append({
                 "icon": "🎭", 
-                "image": self.icon_lock, # Re-using lock icon or similar
+                "image": self.icon_lock,
                 "title": "Decoy Vault",
-                "status": "Configured" if self.master_password else "Ready", # Generic status
+                "status": "Configured" if self.master_password else "Ready",
                 "status_type": "info",
                 "description": "Create a fake vault to show under duress",
                 "actions": [
                     {
                         "text": "Configure Decoy",
-                        "bg": "#9b59b6", # Purple
+                        "type": "primary",
                         "cmd": lambda: open_decoy_settings(self.controller)
                     }
                 ]
             })
 
-            # 🔔 Notifications (New)
-            features.append({
+        # 3. 🧹 Privacy Controls
+        privacy_features = [
+             {
+                "icon": "📋",
+                "image": self.icon_clipboard,
+                "title": "Clipboard Clear",
+                "status": "ON",
+                "status_type": "success",
+                "description": f"Passwords cleared after {CLIPBOARD_CLEAR_SEC}s"
+            }
+        ]
+        
+        if not self.fake_mode:
+            privacy_features.append({
                 "icon": "🔔",
                 "image": self.icon_notification,
                 "title": "Email Notifications",
                 "status": "Configured",
                 "status_type": "info",
                 "description": "Manage security alerts sent to your email",
-                "is_notification_card": True # Custom renderer flag
+                "is_notification_card": True
             })
-            
-            # 🚨 Emergency Action (Critical)
-            features.append({
-                "icon": "🚨",
-                "image": self.icon_alert,
-                "title": "I Suspect a Breach",
-                "status": "EMERGENCY",
-                "status_type": "danger", # Custom type for red text if needed
-                "description": "Trigger emergency lockdown: Revoke all devices, clear sessions, and force password reset.",
-                "replace_status_with_action": True,
-                "actions": [
-                    {
-                        "text": "TRIGGER LOCKDOWN",
-                        "bg": "#e74c3c", # Red
-                        "cmd": lambda: trigger_emergency_lockdown(self.controller)
-                    }
-                ]
-            })
-        
-        # Create feature cards
-        row_idx = 0
-        for i, feature in enumerate(features):
-            card = self._create_feature_card(features_frame, feature)
-            card.grid(row=i // 2, column=i % 2, padx=15, pady=15, sticky="nsew")
-            row_idx = i // 2
-        
-        # Configure grid weights (Columns only, let rows auto-size)
-        features_frame.grid_columnconfigure(0, weight=1)
-        features_frame.grid_columnconfigure(1, weight=1)
 
-        # ---- Trusted Devices List ----
+        # 4. 🚨 Emergency & Devices
+        emergency_features = []
+        # Note: Trusted Devices will be rendered here via _render_section logic if we pass empty list but prompt trusted devices
+        
+        # Render Logic
+        self._render_section(main_frame, "🔑 Account Protection", account_features)
+        self._render_section(main_frame, "💾 Backup & Recovery", backup_features)
+        self._render_section(main_frame, "🧹 Privacy Controls", privacy_features)
+        
+        # Trusted Devices Section (Renamed slightly for clarity if it's just devices now)
+        self._render_section(main_frame, "📱 Trusted Devices", emergency_features, include_trusted_devices=True)
+        
+        # --- BREACH PROTOCOL (ISOLATED) ---
         if not self.fake_mode:
-            self._render_trusted_devices_section(main_frame)
+             self._render_breach_protocol(main_frame)
+       
+    def _render_section(self, parent, title, features, include_trusted_devices=False):
+        if not features and not include_trusted_devices: return
+
+        # Section Container
+        section_frame = tk.Frame(parent, bg=self.theme_colors['bg_secondary'])
+        section_frame.pack(fill="x", pady=(10, 20))
+        
+        # Header
+        header = tk.Label(
+            section_frame, 
+            text=title, 
+            font=("Segoe UI", 16, "bold"),
+            bg=self.theme_colors['bg_secondary'],
+            fg=self.theme_colors['fg']
+        )
+        header.pack(anchor="w", padx=0, pady=(0, 10))
+        
+        # Grid Container
+        grid_frame = tk.Frame(section_frame, bg=self.theme_colors['bg_secondary'])
+        grid_frame.pack(fill="x")
+        
+        # Grid Cards
+        for i, feature in enumerate(features):
+            card = self._create_feature_card(grid_frame, feature)
+            card.grid(row=i // 2, column=i % 2, padx=10, pady=10, sticky="nsew")
+        
+        # Uniform Row Heights
+        num_rows = (len(features) + 1) // 2
+        for r in range(num_rows):
+            grid_frame.grid_rowconfigure(r, weight=1, uniform="card_row")
+            
+        grid_frame.grid_columnconfigure(0, weight=1, uniform="card_col")
+        grid_frame.grid_columnconfigure(1, weight=1, uniform="card_col")
+        
+        # Trusted Devices Table (Special Case)
+        if include_trusted_devices and not self.fake_mode:
+            # Add spacer
+            tk.Frame(section_frame, bg=self.theme_colors['bg_secondary'], height=20).pack()
+            self._render_trusted_devices_section(section_frame)
         
         # Back button
         # Back button moved to sticky footer
@@ -417,15 +725,8 @@ class SecurityHealthScreen:
         else:
             enable_otp(self)
             
-        # Refresh Status (Local Update Only)
-        self.otp_enabled = is_otp_enabled()
-        
-        # Update Button only if it exists (no full page refresh)
-        if hasattr(self, 'otp_toggle_btn'):
-             if self.otp_enabled:
-                 self.otp_toggle_btn.config(text="DISABLE 2FA", bg="#e74c3c")
-             else:
-                 self.otp_toggle_btn.config(text="ENABLE 2FA", bg="#27ae60")
+        # Seamless Update
+        self.update_ui_view()
         
         # Also update global controller state silently if needed
         # if self.controller: ...
@@ -585,23 +886,7 @@ class SecurityHealthScreen:
                 return frame
 
             # Callback specific for Email
-            def on_email_toggle(state):
-                if state:
-                    # Show contents
-                    if hasattr(self, 'email_status_label'):
-                        self.email_status_label.pack(side="left")
-                    if config_btn:
-                        config_btn.pack(side="right")
-                else:
-                    # Hide contents (Frame stays size)
-                    if hasattr(self, 'email_status_label'):
-                        self.email_status_label.pack_forget()
-                    if config_btn:
-                        config_btn.pack_forget()
-
-            add_toggle("Enable Email Notifications", "email_notifications_enabled", True, callback=on_email_toggle)
-
-            # --- Configure Button ---
+            # --- Create Widgets FIRST ---
             current_email = get_alert_email()
             email_status = current_email if current_email else "Not Configured"
             email_color = self.theme_colors['fg_secondary'] if current_email else "#e74c3c"
@@ -613,7 +898,6 @@ class SecurityHealthScreen:
                 bg=self.theme_colors['bg_card'],
                 fg=email_color
             )
-            # pack handled by callback
             
             config_btn = tk.Button(
                 config_frame,
@@ -626,9 +910,24 @@ class SecurityHealthScreen:
                 padx=8,
                 cursor="hand2"
             )
-            # pack handled by callback
-            
-            # Initial State Trigger
+
+            # Callback specific for Email
+            def on_email_toggle(state):
+                if state:
+                    # Show contents
+                    if self.email_status_label:
+                        self.email_status_label.pack(side="left")
+                    if config_btn:
+                        config_btn.pack(side="right")
+                else:
+                    # Hide contents (Frame stays size)
+                    if self.email_status_label:
+                        self.email_status_label.pack_forget()
+                    if config_btn:
+                        config_btn.pack_forget()
+
+            # Create Toggle (Triggers callback immediately)
+            add_toggle("Enable Email Notifications", "email_notifications_enabled", True, callback=on_email_toggle)
             on_email_toggle(get_notification_setting("email_notifications_enabled", True))
 
         elif feature.get("is_editable"):
@@ -722,22 +1021,19 @@ class SecurityHealthScreen:
                 btn_frame = tk.Frame(title_frame, bg=self.theme_colors['bg_card'])
                 btn_frame.pack(fill="x", pady=(2, 0))
                 
-                btn = tk.Button(
+                btn = StyledButton(
                     btn_frame,
                     text=action["text"],
-                    font=font.Font(family="Segoe UI", size=9, weight="bold"),
-                    bg=action["bg"],
-                    fg="white",
-                    relief="flat",
-                    cursor="hand2",
                     command=action["cmd"],
-                    width=22,
-                    pady=5
+                    button_type=action.get("type", "primary"),
+                    theme_colors=self.theme_colors
                 )
                 btn.pack(side="left")
                 
                 if feature["title"] == "Two-Factor Authentication":
                     self.otp_toggle_btn = btn
+                    # Store ref for 2FA button
+                    self.ui_state['features']['otp'] = {'btn': btn, 'status_label': None}
                 
             else:
                 # Standard status label
@@ -753,6 +1049,14 @@ class SecurityHealthScreen:
                     anchor="w"
                 )
                 status_label.pack(fill="x", pady=(2, 0))
+                
+                # Store ref if needed (e.g. for Weak Passwords count if we updated it live)
+                if feature["title"] == "Two-Factor Authentication":
+                     # This path is taken if replace_status_with_action is False (not current case for 2FA but safe to handle)
+                     # Actually 2FA uses replace_status_with_action=True, so logic is in 'if' block above.
+                     pass
+                elif feature["title"] == "Weak Passwords":
+                     self.ui_state['features']['weak_passwords'] = {'status_label': status_label}
         
         # Description
         desc_font = font.Font(family="Segoe UI", size=10)
@@ -782,17 +1086,12 @@ class SecurityHealthScreen:
             action_frame.pack(fill="x", pady=(12, 0))
             
             for action in bottom_actions:
-                tk.Button(
+                StyledButton(
                     action_frame,
                     text=action["text"],
-                    font=font.Font(family="Segoe UI", size=9, weight="bold"),
-                    bg=action["bg"],
-                    fg="white",
-                    relief="flat",
-                    cursor="hand2",
                     command=action["cmd"],
-                    padx=12,
-                    pady=4
+                    button_type=action.get("type", "primary"),
+                    theme_colors=self.theme_colors
                 ).pack(side="right", padx=(5, 0))
         
         return card
@@ -800,28 +1099,7 @@ class SecurityHealthScreen:
     def _render_trusted_devices_section(self, parent):
         """Render the list of trusted devices using Grid layout"""
         
-        # Header
-        header = tk.Frame(parent, bg=self.theme_colors['bg_secondary'])
-        header.pack(fill="x", pady=(30, 10))
-        
-        if self.icon_devices:
-            tk.Label(
-                header,
-                text=" Trusted Devices",
-                image=self.icon_devices,
-                compound="left",
-                font=("Segoe UI", 16, "bold"),
-                bg=self.theme_colors['bg_secondary'],
-                fg=self.theme_colors['fg']
-            ).pack(side="left")
-        else:
-            tk.Label(
-                header,
-                text="📱 Trusted Devices",
-                font=("Segoe UI", 16, "bold"),
-                bg=self.theme_colors['bg_secondary'],
-                fg=self.theme_colors['fg']
-            ).pack(side="left")
+        # Header removed - already rendered by _render_section
         
         # Card container
         card = tk.Frame(
@@ -839,7 +1117,7 @@ class SecurityHealthScreen:
         content.pack(fill="both", expand=True)
         
         # Headers
-        cols = ["Device Name", "First Seen", "Last Login", "Actions"]
+        cols = ["Device", "Last Active", "Revoke"] # Simplified
         for i, col in enumerate(cols):
             tk.Label(
                 content,
@@ -860,26 +1138,52 @@ class SecurityHealthScreen:
                 font=("Segoe UI", 10, "italic"),
                 bg=self.theme_colors['bg_card'],
                 fg=self.theme_colors['fg_secondary']
-            ).grid(row=1, column=0, columnspan=4, pady=20)
+            ).grid(row=1, column=0, columnspan=3, pady=20)
             return
+
+        from gui.vault_actions import time_ago
 
         for idx, dev in enumerate(devices):
             d_hash, d_name, first, last = dev
             row_idx = idx + 1
             
-            # Format times
-            first_fmt = first.replace("T", " ")[:16]
-            last_fmt = last.replace("T", " ")[:16]
+            # Icon Logic
+            display_icon = "💻" # Default PC
+            if "mobile" in d_name.lower() or "phone" in d_name.lower():
+                display_icon = "📱"
+            elif "chrome" in d_name.lower():
+                display_icon = "🌐"
+
+            # Last Active Badge Logic
+            last_active_str = time_ago(last)
             
-            # Name
-            tk.Label(content, text=d_name, font=("Segoe UI", 10), bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg']).grid(row=row_idx, column=0, sticky="w", padx=10, pady=8)
+            # --- Column 0: Device with Icon ---
+            dev_frame = tk.Frame(content, bg=self.theme_colors['bg_card'])
+            dev_frame.grid(row=row_idx, column=0, sticky="w", padx=10, pady=8)
             
-            # First
-            tk.Label(content, text=first_fmt, font=("Segoe UI", 10), bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg_secondary']).grid(row=row_idx, column=1, sticky="w", padx=10, pady=8)
+            tk.Label(dev_frame, text=display_icon, font=("Segoe UI Emoji", 14), bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg']).pack(side="left", padx=(0, 8))
             
-            # Last
-            tk.Label(content, text=last_fmt, font=("Segoe UI", 10), bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg_secondary']).grid(row=row_idx, column=2, sticky="w", padx=10, pady=8)
+            # Name Stack
+            name_stack = tk.Frame(dev_frame, bg=self.theme_colors['bg_card'])
+            name_stack.pack(side="left")
+            tk.Label(name_stack, text=d_name, font=("Segoe UI", 10, "bold"), bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg']).pack(anchor="w")
+            tk.Label(name_stack, text="Windows • Unknown Location", font=("Segoe UI", 8), bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg_secondary']).pack(anchor="w")
+
+
+            # --- Column 1: Last Active Badge ---
+            badge_frame = tk.Frame(content, bg=self.theme_colors['bg_secondary'], padx=8, pady=2) # Pill shape-ish
+            badge_frame.grid(row=row_idx, column=1, sticky="w", padx=10, pady=8)
+            # determine color based on recency?
+            tk.Label(
+                badge_frame, 
+                text=last_active_str, 
+                font=("Segoe UI", 9), 
+                bg=self.theme_colors['bg_secondary'], 
+                fg=self.theme_colors['fg']
+            ).pack()
             
+            
+            # --- Column 2: Revoke Icon ---
             # Action (Revoke)
             def do_revoke(dh=d_hash):
                 if ask_yesno(self.root, "Revoke Device", "Are you sure you want to revoke this device?\nIt will be treated as NEW on next login."):
@@ -887,17 +1191,22 @@ class SecurityHealthScreen:
                     if self.controller:
                         self.controller.show_security_health()
             
-            tk.Button(
+            btn_revoke = tk.Label(
                 content,
-                text="Revoke",
-                font=("Segoe UI", 9),
-                bg="#e74c3c",
-                fg="white",
-                relief="flat",
-                cursor="hand2",
-                command=do_revoke,
-                width=10
-            ).grid(row=row_idx, column=3, sticky="w", padx=10, pady=8)
+                text="🗑️",
+                font=("Segoe UI Emoji", 12),
+                bg=self.theme_colors['bg_card'],
+                fg="#e74c3c", # Danger Red
+                cursor="hand2"
+            )
+            btn_revoke.grid(row=row_idx, column=2, sticky="w", padx=10, pady=8)
+            btn_revoke.bind("<Button-1>", lambda e, dh=d_hash: do_revoke(dh))
+            
+            
+        # Configure columns
+        content.grid_columnconfigure(0, weight=3) 
+        content.grid_columnconfigure(1, weight=1)
+        content.grid_columnconfigure(2, weight=1)
             
         # Configure columns to resize nicely
         content.grid_columnconfigure(0, weight=2) # Device Name gets more space
@@ -947,15 +1256,19 @@ class SecurityHealthScreen:
             # Optional: Show toast or feedback
             from gui.toast import show_toast
             show_toast(self.root, f"✅ Auto-lock set to {minutes} minutes", "success", duration=2000)
+            
+            # Seamless Update
+            self.update_ui_view()
         except Exception as e:
             print(f"Error setting idle time: {e}")
     
     def _get_status_color(self, status_type):
         """Get color based on status type"""
         colors = {
-            "success": "#27ae60",  # Green
-            "warning": "#f39c12",  # Orange
-            "info": "#3498db"      # Blue
+            "success": "#27ae60",  # Green (Safe/Enabled)
+            "warning": "#f39c12",  # Orange (Warning)
+            "info": "#3498db",     # Blue (Neutral)
+            "danger": "#e74c3c"    # Red (Critical/Emergency)
         }
         return colors.get(status_type, self.theme_colors['fg_secondary'])
     

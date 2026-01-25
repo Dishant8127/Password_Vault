@@ -263,10 +263,8 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
     security_export = payload.get("security_export", {})
     
     # DEBUG: Trace backup content
-    print(f"DEBUG: Restore Payload Keys: {list(payload.keys())}")
-    print(f"DEBUG: Security Export Present: {bool(security_export)}")
     if security_export:
-        print(f"DEBUG: Security Table Keys: {list(security_export.get('security_table', {}).keys())}")
+        pass
     
     if not security_export:
         print("WARNING: this backup does not contain security settings (2FA/SMTP).")
@@ -320,7 +318,7 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
             if real_secret:
                 decrypted_ok = True
         except Exception as e:
-            print(f"DEBUG: 2FA Decrypt Failed: {e}")
+            pass
 
         # 2. Verify (TOTP or Recovery Code)
         is_valid_totp = False
@@ -331,16 +329,15 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
              # Fallback: Check Recovery Code
              input_hash = hashlib.sha256(otp_code.encode()).hexdigest()
              
-             print(f"DEBUG: Checking Recovery Code. Input Hash: {input_hash}")
-             print(f"DEBUG: Available Backup Hashes ({len(backup_recovery_hashes)}): {backup_recovery_hashes}")
+
              
              if input_hash in backup_recovery_hashes:
                  # ✅ Valid Recovery Code
-                 print("DEBUG: Recovery Code Used!")
+
                  used_recovery_hash = input_hash
              else:
                  # ❌ Fail
-                 print("DEBUG: Recovery Code Mismatch")
+
                  if not decrypted_ok:
                       raise Invalid2FAError("2FA Data Corrupt & Invalid Recovery Code")
                  raise Invalid2FAError("Invalid 2FA Code or Recovery Code")
@@ -381,7 +378,7 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
             c.execute("DELETE FROM recovery_codes WHERE code_hash = ?", (used_recovery_hash,))
             conn.commit()
             conn.close()
-            print(f"DEBUG: Consumed recovery code: {used_recovery_hash[:8]}...")
+
         except Exception as e:
             print(f"WARNING: Failed to consume recovery code: {e}")
 

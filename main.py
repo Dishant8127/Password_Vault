@@ -78,28 +78,71 @@ def main():
                 # We need imports locally to avoid early triggering
                 # from gui.modern_dialogs import ask_yesno, ask_string, show_error, show_info  <-- REMOVED
                 
-                if ask_yesno(temp_root, "Backup Detected", f"We found a backup file:\n{os.path.basename(backup_path)}\n\nWould you like to restore your passwords?"):
+                from datetime import datetime
+                mod_time = os.path.getmtime(backup_path)
+                file_size = os.path.getsize(backup_path) / 1024 # KB
+                backup_date = datetime.fromtimestamp(mod_time).strftime('%b %d, %Y at %I:%M %p')
+                
+                # Note: "Contains" count requires decryption, so we show Size instead.
+                msg = (
+                    f"📂 Backup Found: {os.path.basename(backup_path)}\n"
+                    f"📅 Created: {backup_date}\n"
+                    f"📦 Size: {file_size:.1f} KB\n\n"
+                    "Restoring will replace your current vault with this backup.\n\n"
+                    "Since this is a new installation, would you like to restore your passwords from this backup?"
+                )
+                
+                if ask_yesno(
+                    temp_root, 
+                    "Restore Backup?", 
+                    msg, 
+                    icon="♻️", 
+                    icon_color="#3498db", # Blue for information/action (not warning)
+                    yes_label="Restore Backup", 
+                    no_label="Cancel"
+                ):
                      # Password Loop
-                     for _ in range(3):
-                         pwd = ask_string(temp_root, "Decrypt Backup", "Enter the Master Password for this backup:", password=True)
+                     for attempt in range(3):
+                         remaining = 2 - attempt
+                         
+                         prompt_msg = (
+                             f"File: {os.path.basename(backup_path)}\n\n"
+                             "Enter the Master Password that was used to create this backup.\n"
+                             "(This is usually your main vault password)\n\n"
+                             "🔒 This password is used only to decrypt the backup locally."
+                         )
+                         
+                         pwd = ask_string(
+                             temp_root, 
+                             "Decrypt Backup", 
+                             prompt_msg, 
+                             password=True,
+                             ok_label="Decrypt & Restore"
+                         )
                          if not pwd:
                              break # User skipped
                              
                          try:
                              restore_from_vault(pwd, backup_path, clear_existing=True)
-                             show_info(temp_root, "Success", "Vault restored successfully! ✅\n\nPlease log in with your password.")
+                             show_info(temp_root, "Success", f"Vault restored successfully! ✅\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
                              break # Done
                              
                          except Requires2FAError:
                              # 🔐 2FA Required for Restore
-                             otp_code = ask_string(temp_root, "2FA Required", "Enter your 2FA Code (Authenticator):")
+                             from gui.modern_dialogs import ask_otp
+                             otp_code = ask_otp(
+                                 temp_root, 
+                                 "2FA Required", 
+                                 "Enter your 2FA Code (Authenticator):",
+                                 ok_label="Verify Code"
+                             )
                              if not otp_code:
                                  break # Cancelled
                                  
                              try:
                                  # Retry with OTP
                                  restore_from_vault(pwd, backup_path, clear_existing=True, otp_code=otp_code)
-                                 show_info(temp_root, "Success", "Vault restored successfully! ✅\n\nPlease log in with your password.")
+                                 show_info(temp_root, "Success", f"Vault restored successfully! ✅\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
                                  break
                              except Invalid2FAError:
                                  show_error(temp_root, "Failed", "❌ Invalid 2FA Code.")
@@ -107,7 +150,10 @@ def main():
                                  show_error(temp_root, "Failed", f"❌ Restore Failed: {e}")
                                  
                          except Exception:
-                             show_error(temp_root, "Failed", "❌ Incorrect Password or Corrupt Backup.")
+                             if remaining > 0:
+                                 show_error(temp_root, "Decryption Failed", f"❌ Incorrect Password.\n\n{remaining} attempts remaining.")
+                             else:
+                                 show_error(temp_root, "Restore Failed", "❌ Incorrect Password.\n\nBackup could not be decrypted.")
                 
                 temp_root.destroy()
             except Exception as e:
@@ -191,6 +237,10 @@ def main():
 
             # 🛡️ LOG SUCCESSFUL LOGIN
             try:
+                # Save Last Login Time 🕒
+                from core.prefs import save_last_login
+                save_last_login()
+
                 # Callback for email errors (threaded)
                 def on_email_fail(err_msg):
                     # Schedule toast on main thread

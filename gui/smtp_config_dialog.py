@@ -2,7 +2,7 @@ import tkinter as tk
 from tkinter import ttk, font
 import smtplib
 import threading
-from gui.modern_dialogs import ModernDialog, show_error, show_info, ask_string
+from gui.modern_dialogs import ModernDialog, show_error, show_info, ask_string, ask_otp
 from core.database import (
     get_smtp_credentials, set_smtp_credentials, 
     get_alert_email, set_alert_email,
@@ -122,6 +122,14 @@ class NotificationConfigDialog(ModernDialog):
             command=self._open_smtp_config,
             padx=12, pady=8
         ).pack(fill="x")
+        
+        tk.Label(
+            self.container,
+            text="Used for sending security alerts and backups.",
+            font=("Segoe UI", 8),
+            bg=self.theme_colors['bg_secondary'],
+            fg=self.theme_colors['fg_secondary']
+        ).pack(pady=(2, 0))
 
     def _start_old_email_verification(self):
         """Step 1: Verify ownership of OLD email"""
@@ -161,7 +169,7 @@ class NotificationConfigDialog(ModernDialog):
         attempts = 0
         
         while attempts < max_attempts:
-            user_code = ask_string(self, "Verify Email", msg, password=False)
+            user_code = ask_otp(self, "Verify Email", msg, ok_label="Verify Code")
             
             if not user_code:
                 return # Cancelled
@@ -240,11 +248,11 @@ class NotificationConfigDialog(ModernDialog):
         attempts = 0
         
         while attempts < max_attempts:
-            code = ask_string(
+            code = ask_otp(
                 self, 
                 "Verify Identity", 
                 "Enter code from Authenticator App:",
-                password=False
+                ok_label="Confirm Identity"
             )
             
             if not code:
@@ -345,6 +353,16 @@ class SmtpConfigDialog(ModernDialog):
         )
         self.pwd_entry.pack(side="left", fill="x", expand=True)
 
+        # 🔒 Security Note
+        tk.Label(
+            form_frame,
+            text="🔒 App passwords are stored encrypted and never emailed.",
+            font=("Segoe UI", 8),
+            bg=self.theme_colors['bg_secondary'],
+            fg=self.theme_colors['fg_secondary'],
+            anchor="w"
+        ).pack(fill="x", pady=(4, 0))
+
         # Load existing
         curr_user, curr_pass = get_smtp_credentials(self.fernet)
         if curr_user: self.email_var.set(curr_user)
@@ -440,5 +458,5 @@ class SmtpConfigDialog(ModernDialog):
         except Exception as e:
             print(f"Backup trigger failed: {e}")
             
-        show_info(self, "Saved", "Sender Account Saved!\nBackup updated.")
+        show_info(self, "Saved", "Sender Account Saved!\nBackup updated.", ok_label="Done")
         self.destroy()

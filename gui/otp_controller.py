@@ -2,7 +2,9 @@
 
 import tkinter as tk
 from tkinter import simpledialog, filedialog
-from gui.modern_dialogs import show_info, show_error, show_warning, ask_yesno, ask_string
+import tkinter as tk
+from tkinter import simpledialog, filedialog
+from gui.modern_dialogs import show_info, show_error, show_warning, ask_yesno, ask_string, OTPFrame, ask_otp
 
 from core.otp import (
     generate_otp_secret,
@@ -111,6 +113,15 @@ def enable_otp(self):
     left = tk.Frame(container, bg=theme_colors['bg_secondary'])
     left.grid(row=0, column=0, padx=15, pady=10, sticky="n")
 
+    # Step 1 Label
+    tk.Label(
+        left,
+        text="Step 1 of 2 – Scan QR",
+        font=("Segoe UI", 10, "bold"),
+        bg=theme_colors['bg_secondary'],
+        fg=theme_colors['fg']
+    ).pack(pady=(0, 10))
+
     img = tk.PhotoImage(data=qr_png)
     qr_label = tk.Label(left, image=img)
     qr_label.image = img
@@ -128,6 +139,15 @@ def enable_otp(self):
     right = tk.Frame(container, bg=theme_colors['bg_secondary'])
     right.grid(row=0, column=1, padx=15, pady=10, sticky="n")
 
+    # Step 2 Label
+    tk.Label(
+        right,
+        text="Step 2 of 2 – Verify code",
+        font=("Segoe UI", 10, "bold"),
+        bg=theme_colors['bg_secondary'],
+        fg=theme_colors['fg']
+    ).pack(anchor="w", pady=(0, 10))
+
     tk.Label(
         right,
         text="Enter 6-digit OTP",
@@ -136,29 +156,23 @@ def enable_otp(self):
         fg=theme_colors['fg']
     ).pack(anchor="w")
 
-    otp_var = tk.StringVar()
-
-    def only_digits(*args):
-        value = otp_var.get()
-        otp_var.set("".join(ch for ch in value if ch.isdigit())[:6])
-
-    otp_var.trace_add("write", only_digits)
-
-    otp_entry = tk.Entry(
+    # ----- REPLACED WITH OTP FRAME -----
+    otp_frame = OTPFrame(
         right,
-        textvariable=otp_var,
-        width=25,
-        font=("Segoe UI", 11),
-        bg=theme_colors['entry_bg'],
-        fg=theme_colors['entry_fg'],
-        insertbackground=theme_colors['entry_fg'],
-        relief="flat",
-        highlightthickness=1,
-        highlightbackground=theme_colors['border'],
-        highlightcolor=theme_colors['button_bg']
+        bg=theme_colors['bg_secondary'],
+        fg=theme_colors['fg'],
+        entry_bg=theme_colors['entry_bg'],
+        border_color=theme_colors['border'],
+        focus_color=theme_colors['button_bg']
     )
-    otp_entry.pack(pady=8, ipady=3)
-    otp_entry.focus_set()
+    otp_frame.pack(pady=8)
+    
+    # Auto-submit support
+    def auto_submit_callback():
+        verify_and_finish()
+    otp_frame.on_complete = auto_submit_callback
+    
+    otp_frame.focus_first()
 
     tk.Label(
         right,
@@ -169,15 +183,12 @@ def enable_otp(self):
     ).pack(anchor="w", pady=(0, 10))
 
     def verify_and_finish():
-        otp = otp_var.get().strip()
+        otp = otp_frame.get_otp()
 
         if not verify_otp(secret, otp):
             # 🔐 AUTO WIPE (UI + memory best effort)
-            otp_var.set("")
-            otp = None
-            otp_entry.delete(0, tk.END)
-            otp_entry.focus_set()
-
+            otp_frame.clear()
+            
             from gui.toast import show_toast
             show_toast(win, "❌ Invalid OTP. Please try again.", "warning", duration=3000)
             return
@@ -203,193 +214,219 @@ def enable_otp(self):
 
         win.destroy()
 
-        from gui.modern_dialogs import ask_yesno, ask_string
+        win.destroy()
+
+        from gui.modern_dialogs import ModernDialog
         from gui.toast import show_toast
         
-        choice = ask_yesno(
-            self.root,
-            "Recovery Codes",
-            "2FA enabled successfully.\n\n"
-            "Do you want to SAVE recovery codes as a password-protected PDF?\n\n"
-            "Strongly recommended."
-        )
-
-        pdf_saved = False
-        if choice:
-            out = filedialog.asksaveasfilename(
-                title="Save Recovery Codes PDF",
-                defaultextension=".pdf",
-                filetypes=[("PDF file", "*.pdf")]
-            )
-
-            if out:
-                pdf_pwd = ask_string(
-                    self.root,
-                    "PDF Password",
-                    "Enter password for PDF (NOT master password):",
-                    password=True
-                )
-
-                if pdf_pwd:
-                    export_recovery_codes_pdf(codes, out, pdf_pwd)
-                    pdf_saved = True
-                    show_toast(
-                        self.root,
-                        "✅ Recovery codes saved securely. Store it OFFLINE.",
-                        "success",
-                        duration=4000
-                    )
+        # Enhanced Recovery Dialog
+        codes_dlg = ModernDialog(self.root, "Recovery Codes (Action Required)", width=600, height=650)
         
-        # Show recovery codes dialog (always show, even if PDF was saved)
-        from gui.modern_dialogs import ModernDialog
-        from tkinter import font
-        codes_dlg = ModernDialog(self.root, "Recovery Codes (SAVE NOW)", width=550, height=450)
+        # 1. Title & Shield
+        header_frame = tk.Frame(codes_dlg.container, bg=codes_dlg.theme_colors['bg_secondary'])
+        header_frame.pack(fill="x", pady=(0, 16))
         
-        # Title
-        title_font = font.Font(family="Segoe UI", size=14, weight="bold")
-        title_label = tk.Label(
-            codes_dlg.container,
-            text="Recovery Codes",
-            font=title_font,
+        tk.Label(
+            header_frame,
+            text="🛡️ Recovery Codes",
+            font=("Segoe UI", 16, "bold"),
             bg=codes_dlg.theme_colors['bg_secondary'],
-            fg=codes_dlg.theme_colors['fg']
-        )
-        title_label.pack(anchor="w", pady=(0, 8))
-        
-        # Warning text
-        warning_label = tk.Label(
+            fg="#3498db" if get_theme() == "dark" else "#2980b9"
+        ).pack(side="left")
+
+        # 2. Warning Description
+        tk.Label(
             codes_dlg.container,
-            text="⚠️ Save these codes securely! Each code can be used only once.",
-            font=font.Font(family="Segoe UI", size=9),
+            text="Save these codes securely immediately. They are the ONLY way to access your account if you lose your authenticator. Each code can function once.",
+            font=("Segoe UI", 10),
             bg=codes_dlg.theme_colors['bg_secondary'],
-            fg="#f39c12",
-            wraplength=500,
+            fg=codes_dlg.theme_colors['fg'],
+            wraplength=550,
             justify="left"
-        )
-        warning_label.pack(anchor="w", pady=(0, 12))
+        ).pack(anchor="w", pady=(0, 16))
         
-        # Codes display
-        codes_frame = tk.Frame(
-            codes_dlg.container,
-            bg=codes_dlg.theme_colors['bg_card'],
-            relief="flat",
-            bd=1,
-            highlightbackground=codes_dlg.theme_colors['border'],
-            highlightthickness=1
-        )
-        codes_frame.pack(fill="both", expand=True, pady=(0, 16))
+        # 3. Code Display area
+        code_frame = tk.Frame(codes_dlg.container, bg=codes_dlg.theme_colors['bg_card'], padx=20, pady=20, relief="flat", bd=1)
+        code_frame.pack(fill="both", expand=True, pady=(0, 16))
         
-        codes_text = "\n".join(codes)
-        codes_label = tk.Label(
-            codes_frame,
-            text=codes_text,
-            font=font.Font(family="Courier New", size=11, weight="bold"),
-            bg=codes_dlg.theme_colors['bg_card'],
-            fg=codes_dlg.theme_colors['fg'],
-            justify="left",
-            wraplength=500,
-            padx=16,
-            pady=16
-        )
-        codes_label.pack(fill="both", expand=True)
+        code_font = font.Font(family="Consolas", size=14, weight="bold")
         
-        # Buttons
-        btn_frame = tk.Frame(codes_dlg.container, bg=codes_dlg.theme_colors['bg_secondary'])
-        btn_frame.pack(fill="x")
+        for i, code in enumerate(codes):
+            row = tk.Frame(code_frame, bg=codes_dlg.theme_colors['bg_card'])
+            row.pack(fill="x", pady=6)
+            
+            tk.Label(
+                row, 
+                text=f"{i+1}.", 
+                font=("Segoe UI", 10), 
+                bg=codes_dlg.theme_colors['bg_card'], 
+                fg=codes_dlg.theme_colors['fg_secondary'],
+                width=3
+            ).pack(side="left")
+            
+            tk.Label(
+                row, 
+                text=code, 
+                font=code_font, 
+                bg=codes_dlg.theme_colors['bg_card'], 
+                fg=codes_dlg.theme_colors['fg'],
+                width=24
+            ).pack(side="left")
         
-        def save_pdf_from_dialog():
-            """Helper function to save PDF from dialog"""
+        # 4. Action Buttons (PDF & Copy)
+        action_frame = tk.Frame(codes_dlg.container, bg=codes_dlg.theme_colors['bg_secondary'])
+        action_frame.pack(fill="x", pady=(0, 20))
+        
+        def copy_codes():
+            try:
+                import pyperclip
+                pyperclip.copy(codes_text)
+                show_toast(codes_dlg, "✅ Copied all codes to clipboard", "success")
+            except ImportError:
+                # Fallback
+                self.root.clipboard_clear()
+                self.root.clipboard_append(codes_text)
+                show_toast(codes_dlg, "✅ Copied to clipboard", "success")
+
+        def save_pdf():
             out = filedialog.asksaveasfilename(
                 title="Save Recovery Codes PDF",
                 defaultextension=".pdf",
-                filetypes=[("PDF file", "*.pdf")]
+                filetypes=[("PDF file", "*.pdf")],
+                parent=codes_dlg
             )
-            
             if out:
+                from gui.modern_dialogs import ask_string
                 pdf_pwd = ask_string(
-                    self.root,
+                    codes_dlg,
                     "PDF Password",
                     "Enter password for PDF (NOT master password):",
-                    password=True
+                    password=True,
+                    ok_label="Encrypt & Download"
                 )
-                
                 if pdf_pwd:
                     export_recovery_codes_pdf(codes, out, pdf_pwd)
-                    show_toast(
-                        self.root,
-                        "✅ Recovery codes saved securely. Store it OFFLINE.",
-                        "success",
-                        duration=4000
-                    )
-                    codes_dlg.destroy()
-        
-        if not pdf_saved:
-            save_pdf_btn = tk.Button(
-                btn_frame,
-                text="💾 Save as PDF",
-                font=font.Font(family="Segoe UI", size=10, weight="bold"),
-                bg=codes_dlg.theme_colors['button_bg'],
-                fg=codes_dlg.theme_colors['button_fg'],
-                relief="flat",
-                bd=0,
-                activebackground=codes_dlg.theme_colors['button_hover'],
-                activeforeground=codes_dlg.theme_colors['button_fg'],
-                cursor="hand2",
-                command=save_pdf_from_dialog,
-                padx=24,
-                pady=8
-            )
-            save_pdf_btn.pack(side="left", padx=(0, 8))
-        
-        close_btn = tk.Button(
-            btn_frame,
-            text="Close",
-            font=font.Font(family="Segoe UI", size=10),
+                    show_toast(codes_dlg, "✅ Saved PDF securely", "success")
+
+        tk.Button(
+            action_frame,
+            text="📋 Copy All Codes",
+            command=copy_codes,
+            font=("Segoe UI", 10),
             bg=codes_dlg.theme_colors['bg_card'],
             fg=codes_dlg.theme_colors['fg'],
-            relief="flat",
+             relief="flat",
             bd=1,
             highlightbackground=codes_dlg.theme_colors['border'],
             highlightthickness=1,
+            padx=16, pady=8, cursor="hand2"
+        ).pack(side="left", padx=(0, 12))
+
+        tk.Button(
+            action_frame,
+            text="💾 Download PDF...",
+            command=save_pdf,
+            font=("Segoe UI", 10),
+            bg=codes_dlg.theme_colors['bg_card'],
+            fg=codes_dlg.theme_colors['fg'],
+             relief="flat",
+            bd=1,
+            highlightbackground=codes_dlg.theme_colors['border'],
+            highlightthickness=1,
+            padx=16, pady=8, cursor="hand2"
+        ).pack(side="left")
+
+        # 5. Confirmation Checkbox
+        confirm_var = tk.BooleanVar(value=False)
+        
+        confirm_cb = tk.Checkbutton(
+            codes_dlg.container,
+            text="I have saved these codes securely",
+            variable=confirm_var,
+            font=("Segoe UI", 11, "bold"),
+            bg=codes_dlg.theme_colors['bg_secondary'],
+            fg=codes_dlg.theme_colors['fg'],
+            selectcolor=codes_dlg.theme_colors['bg_secondary'],
             activebackground=codes_dlg.theme_colors['bg_secondary'],
             activeforeground=codes_dlg.theme_colors['fg'],
-            cursor="hand2",
-            command=codes_dlg.destroy,
-            padx=24,
-            pady=8
+            command=lambda: toggle_done()
         )
-        close_btn.pack(side="right")
+        confirm_cb.pack(anchor="w", pady=(0, 16))
         
-        # Bind Enter to close
-        codes_dlg.bind("<Return>", lambda e: codes_dlg.destroy())
-        codes_dlg.focus_set()
+        # 6. Done Button (Disabled by default)
+        done_btn = tk.Button(
+            codes_dlg.container,
+            text="Done",
+            font=("Segoe UI", 10, "bold"),
+            bg="#95a5a6", # Start disabled
+            fg=codes_dlg.theme_colors['button_fg'],
+            relief="flat",
+            state="disabled",
+            cursor="arrow",
+            command=codes_dlg.destroy,
+            padx=32, pady=10
+        )
+        done_btn.pack(anchor="e")
         
+        def toggle_done():
+            if confirm_var.get():
+                done_btn.config(
+                    state="normal", 
+                    bg=codes_dlg.theme_colors['button_bg'],
+                    cursor="hand2"
+                )
+            else:
+                done_btn.config(
+                    state="disabled", 
+                    bg="#95a5a6",
+                    cursor="arrow"
+                )
+
+        # Remove default bindings to force checkbox
+        codes_dlg.unbind("<Return>")
+        # Block closing without confirmation? Maybe too aggressive, but 'Done' is the main way.
+        codes_dlg.protocol("WM_DELETE_WINDOW", lambda: show_toast(codes_dlg, "⚠️ Please confirm you saved codes", "warning"))
+
+        def safe_close():
+             if confirm_var.get():
+                codes_dlg.destroy()
+             else:
+                show_toast(codes_dlg, "⚠️ Please confirm you saved codes", "warning")
+        
+        codes_dlg.protocol("WM_DELETE_WINDOW", safe_close)
+        done_btn.config(command=safe_close) # Double ensure
+
         self.root.wait_window(codes_dlg)
 
         show_toast(self.root, "✅ Two-factor authentication enabled", "success", duration=3000)
 
-    # 🚀 Auto verify when 6 digits entered
-    def auto_verify(*args):
-        if len(otp_var.get()) == 6:
-            verify_and_finish()
-
-    otp_var.trace_add("write", auto_verify)
-
-    tk.Button(
+    # Verify Button (Disabled by default)
+    verify_btn = tk.Button(
         right,
         text="Verify OTP",
         width=20,
         command=verify_and_finish,
         font=("Segoe UI", 10),
-        bg=theme_colors['button_bg'],
+        bg="#95a5a6", # Start DISABLED
         fg=theme_colors['button_fg'],
         relief="flat",
         bd=0,
+        state="disabled",
         activebackground=theme_colors['button_hover'],
         activeforeground=theme_colors['button_fg'],
-        cursor="hand2",
+        cursor="arrow",
         pady=5
-    ).pack(pady=10)
+    )
+    verify_btn.pack(pady=10)
+
+    # Link OTPFrame change to button state
+    def on_otp_change():
+        if len(otp_frame.get_otp()) == 6:
+            verify_btn.config(state="normal", bg=theme_colors['button_bg'], cursor="hand2")
+        else:
+            verify_btn.config(state="disabled", bg="#95a5a6", cursor="arrow")
+    
+    otp_frame.on_change = on_otp_change
 
     win.wait_window()
 
@@ -413,7 +450,11 @@ def disable_otp(self):
     confirm_text = ask_string(
         self.root,
         "Disable OTP",
-        "Type DISABLE to confirm:"
+        "Type DISABLE to confirm:",
+        step="Step 1/3",
+        step_color="#e74c3c", # Red for danger/warning
+        ok_label="Confirm Disable",
+        warning="⚠️ Disabling two-factor authentication reduces your account security.\nYou can re-enable OTP at any time."
     )
 
     if confirm_text is None:
@@ -434,7 +475,10 @@ def disable_otp(self):
         self.root,
         "Master Password",
         "Re-enter master password:",
-        password=True
+        password=True,
+        step="Step 2/3",
+        step_color="#3498db", # Blue for identity
+        ok_label="Verify Password"
     )
 
     if mp_input is None:
@@ -476,11 +520,13 @@ def disable_otp(self):
             show_toast(self.root, "⚠️ OTP Data Corrupted - Force Disabling", "warning", duration=4000)
 
         if secret:
-            otp_input = ask_string(
+            otp_input = ask_otp(
                 self.root,
                 "OTP Verification",
                 "Enter 6-digit OTP:",
-                password=False 
+                step="Step 3/3",
+                step_color="#9b59b6", # Purple for security/2FA
+                ok_label="Verify OTP"
             )
 
             if otp_input is None:
@@ -501,9 +547,19 @@ def disable_otp(self):
     self.used_recovery_login = False
     self.otp_enabled = False
 
+    # 🔄 IMMEDIATE BACKUP (Persistence)
+    # Ensure backup also removes OTP secret
+    try:
+        from core.backup import auto_export_backup
+        auto_export_backup(self.fernet)
+    except Exception as e:
+        print(f"Backup trigger failed: {e}")
+
     show_info(
         self.root,
         "OTP Disabled",
-        "Two-factor authentication disabled.\n"
-        "You can now set up a NEW OTP."
+        "Two-factor authentication disabled.\n\n"
+        "We recommend enabling OTP again for maximum security.",
+        ok_label="Done",
+        type="success"
     )

@@ -39,7 +39,8 @@ def regenerate_recovery_codes(self):
         self.root,
         "Confirm",
         "Enter master password to continue:",
-        password=True
+        password=True,
+        ok_label="Verify Password"
     )
 
     if pw is None:
@@ -58,7 +59,9 @@ def regenerate_recovery_codes(self):
         self.root,
         "Warning",
         "This will INVALIDATE all existing recovery codes.\n\n"
-        "Do you want to continue?"
+        "Do you want to continue?",
+        yes_label="Continue Anyway",
+        no_label="Cancel"
     )
 
     if not confirm:
@@ -108,7 +111,7 @@ class RecoveryCodesDialog(tk.Toplevel):
         self.colors = get_theme_colors(self.theme)
         
         self.title("Backup Recovery Codes")
-        self.geometry("500x650")
+        self.geometry("600x680")
         self.resizable(False, False)
         self.configure(bg=self.colors['bg_secondary'])
         
@@ -130,10 +133,13 @@ class RecoveryCodesDialog(tk.Toplevel):
         tk.Label(
             header, 
             text="⚠️ IMPORTANT", 
-            font=("Segoe UI", 16, "bold"), 
+            font=("Segoe UI", 24, "bold"), 
             bg=self.colors['bg_card'], 
             fg="#EF4444"
         ).pack(anchor="w")
+
+        # Red Accent Line
+        tk.Frame(header, bg="#EF4444", height=4).pack(fill="x", pady=(4, 0), anchor="w")
         
         tk.Label(
             header, 
@@ -179,19 +185,40 @@ class RecoveryCodesDialog(tk.Toplevel):
         footer = tk.Frame(self, bg=self.colors['bg_card'], padx=20, pady=20)
         footer.pack(fill="x")
         
-        # 1. Download PDF Action
+        # Actions Frame
+        actions_row = tk.Frame(footer, bg=self.colors['bg_card'])
+        actions_row.pack(fill="x", pady=(0, 15))
+
+        # 1A. Copy Action
+        self.btn_copy = tk.Button(
+            actions_row,
+            text="📋 Copy All",
+            font=("Segoe UI", 11),
+            bg=self.colors['bg_secondary'],
+            fg=self.colors['fg'],
+            relief="flat",
+            bd=1,
+            highlightbackground=self.colors['border'],
+            highlightthickness=1,
+            padx=15, pady=10,
+            cursor="hand2",
+            command=self._copy_all
+        )
+        self.btn_copy.pack(side="left", fill="x", expand=True, padx=(0, 8))
+
+        # 1B. Download PDF Action
         self.btn_save = tk.Button(
-            footer,
-            text="📥 Download PDF (Recommended)",
+            actions_row,
+            text="📥 Download PDF",
             font=("Segoe UI", 11, "bold"),
             bg="#3B82F6", # Blue
             fg="white",
             relief="flat",
-            padx=20, pady=10,
+            padx=15, pady=10,
             cursor="hand2",
             command=self._save_pdf
         )
-        self.btn_save.pack(fill="x", pady=(0, 15))
+        self.btn_save.pack(side="left", fill="x", expand=True)
         
         # 2. Confirmation Checkbox
         self.var_confirm = tk.BooleanVar(value=False)
@@ -248,6 +275,20 @@ class RecoveryCodesDialog(tk.Toplevel):
                 cursor="arrow"
             )
 
+    def _copy_all(self):
+        codes_text = "\n".join(self.codes)
+        try:
+            from gui.toast import show_toast
+            import pyperclip
+            pyperclip.copy(codes_text)
+            show_toast(self, "✅ Copied", "success", duration=2000)
+        except ImportError:
+            self.clipboard_clear()
+            self.clipboard_append(codes_text)
+            show_toast(self, "✅ Copied", "success", duration=2000)
+        except Exception as e:
+            show_error(self, "Error", f"Failed to copy: {e}")
+
     def _save_pdf(self):
         out = filedialog.asksaveasfilename(
             title="Save Recovery Codes PDF",
@@ -259,12 +300,13 @@ class RecoveryCodesDialog(tk.Toplevel):
                 self,
                 "PDF Password",
                 "Enter password for PDF (DO NOT use master password):",
-                password=True
+                password=True,
+                ok_label="Encrypt & Download"
             )
             if pdf_pwd:
                 try:
                     export_recovery_codes_pdf(self.codes, out, pdf_pwd)
-                    show_info(self, "Saved", "PDF Saved Securely.")
+                    show_info(self, "Saved", "PDF Saved Securely.", ok_label="Done")
                     self.var_confirm.set(True) # Auto-check confirmation
                     self._check_status()
                 except Exception as e:

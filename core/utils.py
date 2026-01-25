@@ -178,7 +178,7 @@ def windows_secure_copy(text: str) -> bool:
             user32.CloseClipboard()
             
     except Exception as e:
-        print(f"DEBUG: Windows Secure Copy Failed: {e}")
+        # print(f"DEBUG: Windows Secure Copy Failed: {e}")
         return False
 
 
@@ -242,20 +242,32 @@ def copy_and_clear(text: str, timeout: int = CLIPBOARD_CLEAR_SEC) -> bool:
 # 🔑 PASSWORD UTILITIES
 # =========================================================
 
-def generate_password(length: int = DEFAULT_PWD_LENGTH) -> str:
+def generate_password(length: int = DEFAULT_PWD_LENGTH, use_upper=True, use_digits=True, use_symbols=True) -> str:
     """
-    Generate strong random password.
+    Generate strong random password with configurable complexity.
     """
-    chars = string.ascii_letters + string.digits + string.punctuation
+    chars = string.ascii_lowercase
+    if use_upper:
+        chars += string.ascii_uppercase
+    if use_digits:
+        chars += string.digits
+    if use_symbols:
+        chars += string.punctuation
+        
+    # Fallback if nothing selected (shouldn't happen in UI but safe practice)
+    if not chars:
+        chars = string.ascii_lowercase
 
     while True:
         pwd = "".join(secrets.choice(chars) for _ in range(length))
-        if (
-            any(c.islower() for c in pwd)
-            and any(c.isupper() for c in pwd)
-            and any(c.isdigit() for c in pwd)
-            and any(not c.isalnum() for c in pwd)
-        ):
+        
+        # Simple validation: checks if password includes at least one of each SELECTED type
+        valid = True
+        if use_upper and not any(c.isupper() for c in pwd): valid = False
+        if use_digits and not any(c.isdigit() for c in pwd): valid = False
+        if use_symbols and not any(not c.isalnum() for c in pwd): valid = False
+        
+        if valid:
             return pwd
 
 

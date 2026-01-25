@@ -11,6 +11,8 @@ import tkinter as tk
 from tkinter import ttk, font
 from gui.theme import get_theme, get_theme_colors
 import os
+import ctypes
+from gui.components.buttons import GradientButton
 
 
 class ModernLoginScreen:
@@ -78,19 +80,24 @@ class ModernLoginScreen:
     
     def _create_ui(self):
         """Create the modern login UI"""
-        # Main container (centered)
-        main_frame = tk.Frame(self.root, bg=self.theme_colors['bg_secondary'])
-        main_frame.pack(fill="both", expand=True)
+        # Main background canvas (for gradient)
+        self.canvas = tk.Canvas(self.root, highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
         
-        # Card container (centered)
+        # Bind resize to update gradient
+        self.canvas.bind("<Configure>", self._update_gradient)
+        
+        # Card container (Placed on Canvas window)
         self.card = tk.Frame(
-            main_frame,
+            self.canvas,
             bg=self.theme_colors['bg_card'],
             relief="flat",
             bd=1,
             highlightbackground=self.theme_colors['border'],
             highlightthickness=1
         )
+        # Using place relative to canvas wrapper isn't enough if canvas is the root geometry
+        # But we can use place on the canvas widget itself
         self.card.place(relx=0.5, rely=0.5, anchor="center")
         
         # Card content frame
@@ -179,13 +186,14 @@ class ModernLoginScreen:
         self.pw_entry.pack(side="left", fill="both", expand=True, padx=12, pady=12)
         
         # Focus effects - Keep border black
+        # Focus effects - Cyan Glow
         def on_focus_in(e):
-            # entry_frame.config(highlightbackground="#000000")
-            pass
-        
+            # Cyan highlight
+            entry_frame.config(highlightbackground=self.theme_colors['button_bg'], highlightthickness=1)
+            
         def on_focus_out(e):
-            # entry_frame.config(highlightbackground="#000000")
-            pass
+            # Reset to black border
+            entry_frame.config(highlightbackground="#000000", highlightthickness=1)
         
         self.pw_entry.bind("<FocusIn>", on_focus_in)
         self.pw_entry.bind("<FocusOut>", on_focus_out)
@@ -213,41 +221,65 @@ class ModernLoginScreen:
         self.toggle_btn.bind("<Enter>", lambda e: self.toggle_btn.config(bg=hover_bg))
         self.toggle_btn.bind("<Leave>", lambda e: self.toggle_btn.config(bg=self.theme_colors['bg_secondary']))
         
-        # Idle lock message
-        idle_font = font.Font(family="Segoe UI", size=9)
-        idle_label = tk.Label(
+        # OTP Placeholder (Reserved Space)
+        self.otp_frame = tk.Frame(content, bg=self.theme_colors['bg_card'])
+        self.otp_frame.pack(fill="x", pady=(0, 0)) # Hidden by default
+        
+        # Status / Error Message Area
+        self.status_label = tk.Label(
             content,
-            text="Vault auto-locks after idle",
-            font=idle_font,
+            text="",
+            font=("Segoe UI", 9),
             bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg_secondary']
+            fg="#e74c3c", # Red for errors
+            wraplength=300
         )
-        idle_label.pack(pady=(8, 0))
+        self.status_label.pack(pady=(4, 0))
+
+        # Caps Lock Warning (Hidden by default)
+        self.caps_warning = tk.Label(
+            content,
+            text="⚠️ CAPS LOCK IS ON",
+            font=("Segoe UI", 8, "bold"),
+            bg=self.theme_colors['bg_card'],
+            fg="#f39c12" # Warning Orange
+        )
+        # self.caps_warning.pack() # Packed dynamically
+        
+        # Bind Caps Lock Check
+        self.pw_entry.bind("<KeyPress>", self._check_caps_lock)
+        self.pw_entry.bind("<KeyRelease>", self._check_caps_lock)
+        self.pw_entry.bind("<FocusIn>", self._check_caps_lock)
+
+
         
         # Login button
         button_frame = tk.Frame(content, bg=self.theme_colors['bg_card'])
         button_frame.pack(fill="x", pady=(24, 0))
         
-        self.login_btn = tk.Button(
+        self.login_btn = GradientButton(
             button_frame,
             text="Unlock Vault",
-            font=font.Font(family="Segoe UI", size=11, weight="bold"),
-            bg=self.theme_colors['button_bg'],
-            fg=self.theme_colors['button_fg'],
-            relief="flat",
-            bd=0,
-            activebackground=self.theme_colors['button_hover'],
-            activeforeground=self.theme_colors['button_fg'],
-            cursor="hand2",
             command=self._handle_login,
-            padx=24,
-            pady=12
+            width=300,
+            height=45,
+            color_start="#00E5FF", # Cyan
+            color_end="#2979FF"    # Blue
         )
-        self.login_btn.pack(fill="x")
+        self.login_btn.pack()
         
-        # Hover effect for login button
-        self.login_btn.bind("<Enter>", lambda e: self.login_btn.config(bg=self.theme_colors['button_hover']))
-        self.login_btn.bind("<Leave>", lambda e: self.login_btn.config(bg=self.theme_colors['button_bg']))
+        # Footer Info
+        footer_text = "Press Enter ↵ to unlock\nVault auto-locks after idle"
+        idle_font = font.Font(family="Segoe UI", size=8)
+        self.info_label = tk.Label(
+            content,
+            text=footer_text,
+            font=idle_font,
+            bg=self.theme_colors['bg_card'],
+            fg=self.theme_colors['fg_secondary'],
+            justify="center"
+        )
+        self.info_label.pack(pady=(16, 0))
         
         # Initially set card opacity to 0 for animation (if supported)
         try:
@@ -295,9 +327,68 @@ class ModernLoginScreen:
         """Handle login attempt"""
         password = self.pw_var.get()
         if password:
-            self.result = password
             self.on_success(password)
-    
+            
+    def _check_caps_lock(self, event=None):
+        """Check if Caps Lock is active and show/hide warning"""
+        try:
+            # multiple ways to check, but GetKeyState is reliable on Windows
+            hllDll = ctypes.WinDLL("User32.dll")
+            VK_CAPITAL = 0x14
+            is_on = hllDll.GetKeyState(VK_CAPITAL) & 1
+            
+            if is_on:
+                self.caps_warning.pack(before=self.status_label, pady=(0, 4))
+            else:
+                self.caps_warning.pack_forget()
+        except:
+            pass
+
+    def _update_gradient(self, event=None):
+        """Draw a subtle vertical gradient background"""
+        if not self.canvas:
+            return
+            
+        width = self.canvas.winfo_width()
+        height = self.canvas.winfo_height()
+        
+        # If too small, skip
+        if width < 10 or height < 10:
+            return
+            
+        # Clean existing
+        self.canvas.delete("gradient")
+        
+        # Colors
+        color_top = self.theme_colors.get('bg_gradient_top', "#1a252f") # Fallback dark blue/grey
+        color_bottom = self.theme_colors['bg_secondary'] # Standard dark background
+        
+        # Interpolate
+        r1, g1, b1 = self.root.winfo_rgb(color_top)
+        r2, g2, b2 = self.root.winfo_rgb(color_bottom)
+        
+        # Normalize to 0-255
+        r1, g1, b1 = r1//256, g1//256, b1//256
+        r2, g2, b2 = r2//256, g2//256, b2//256
+        
+        steps = 100 # Smooth enough
+        for i in range(steps):
+             r = int(r1 + (r2 - r1) * i / steps)
+             g = int(g1 + (g2 - g1) * i / steps)
+             b = int(b1 + (b2 - b1) * i / steps)
+             color = f"#{r:02x}{g:02x}{b:02x}"
+             
+             y0 = int(i * height / steps)
+             y1 = int((i + 1) * height / steps)
+             
+             self.canvas.create_rectangle(
+                 0, y0, width, y1 + 1, # +1 to avoid gaps
+                 fill=color, outline=color, tags="gradient"
+             )
+        
+        # Raise card to top
+        self.card.lift()
+
     def _handle_cancel(self):
         """Handle cancel/escape"""
         if self.on_cancel:

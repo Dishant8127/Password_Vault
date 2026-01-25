@@ -32,7 +32,10 @@ from gui.dashboard import DashboardScreen
 from gui.theme import get_theme, toggle_theme, get_theme_colors, apply_title_bar_theme
 
 # ---------------- Security Health ---------------- 
+# ---------------- Security Health ---------------- 
 from gui.security_health import SecurityHealthScreen
+from gui.components.vault_list import VaultList
+from gui.components.buttons import StyledButton
 
 
 import ctypes  # For Windows title bar customization
@@ -322,12 +325,18 @@ class VaultGUI:
         
         # ---- Theme Toggle REMOVED ----
 
+        # ---- CRUD (Styled Buttons) ----
+        # Add (Primary)
+        StyledButton(ctrl, text="✚ Add", command=lambda: add_dialog(self), button_type="primary").pack(side="left", padx=4)
         
-        # ---- CRUD ----
-        ttk.Button(ctrl, text="Add", command=lambda: add_dialog(self)).pack(side="left", padx=4)
-        ttk.Button(ctrl, text="Edit", command=lambda: edit_selected(self)).pack(side="left", padx=4)
-        ttk.Button(ctrl, text="Delete", command=lambda: delete_selected(self)).pack(side="left", padx=4)
-        ttk.Button(ctrl, text="Generate Password", command=lambda: show_generated(self)).pack(side="left", padx=4)
+        # Edit (Secondary)
+        StyledButton(ctrl, text="✎ Edit", command=lambda: edit_selected(self), button_type="secondary").pack(side="left", padx=4)
+        
+        # Delete (Danger)
+        StyledButton(ctrl, text="🗑 Delete", command=lambda: delete_selected(self), button_type="danger").pack(side="left", padx=4)
+        
+        # Generate (Secondary)
+        StyledButton(ctrl, text="⚡ Generate Password", command=lambda: show_generated(self), button_type="secondary").pack(side="left", padx=4)
 
         # ---- OTP (Moved to Dashboard) ----
 
@@ -379,45 +388,93 @@ class VaultGUI:
         category_combo.bind("<<ComboboxSelected>>", lambda e: refresh_list(self))
         
         # Search
-        ttk.Label(filter_search_fr, text="Search:").pack(side="left", padx=(12, 4))
+        # Search (Custom UI)
+        # Search Frame (Container for Icon + Entry)
+        search_frame = tk.Frame(filter_search_fr, bg=theme_colors['entry_bg'], bd=1, relief="solid")
+        # Remove border color or set it to border color if possible, tk.Frame border is simple.
+        # Let's rely on inner entry style
+        
+        # Icon
+        lbl_search_icon = tk.Label(search_frame, text="🔍", bg=theme_colors['entry_bg'], fg=theme_colors['fg_secondary'], font=("Segoe UI Emoji", 10))
+        lbl_search_icon.pack(side="left", padx=(8, 4))
+        
         self.search_var = tk.StringVar()
-        ent = ttk.Entry(filter_search_fr, textvariable=self.search_var)
-        ent.pack(side="left", fill="x", expand=True, padx=6)
-        # Instant search as user types
-        ent.bind("<KeyRelease>", lambda e: refresh_list(self))
-        ent.bind("<Return>", lambda e: refresh_list(self))
-        ttk.Button(filter_search_fr, text="Clear", command=lambda: clear_search(self)).pack(side="left", padx=4)
+        
+        # Custom Entry
+        # We need to manually handle placeholder behavior
+        
+        def on_focus_in(event):
+            if self.search_var.get() == "Search by service or email...":
+                self.search_var.set("")
+                ent.config(fg=theme_colors['entry_fg'])
+
+        def on_focus_out(event):
+            if self.search_var.get() == "":
+                self.search_var.set("Search by service or email...")
+                ent.config(fg=theme_colors['fg_secondary']) # Dim text
+
+        ent = tk.Entry(
+            search_frame, 
+            textvariable=self.search_var,
+            bg=theme_colors['entry_bg'],
+            fg=theme_colors['fg_secondary'], # Start dim
+            font=("Segoe UI", 10),
+            relief="flat",
+            bd=0
+        )
+        ent.pack(side="left", fill="x", expand=True, pady=4, padx=(0, 8))
+        
+        # Initial Placeholder
+        self.search_var.set("Search by service or email...")
+        
+        ent.bind("<FocusIn>", on_focus_in)
+        ent.bind("<FocusOut>", on_focus_out)
+        
+        # Bind search
+        def on_search_change(*args):
+             val = self.search_var.get()
+             if val != "Search by service or email...":
+                 refresh_list(self)
+                 
+        self.search_var.trace("w", on_search_change)
+        
+        search_frame.pack(side="left", fill="x", expand=True, padx=6, pady=2)
+        
+        # Clear Button
+        # Logic needs to reset to placeholder
+        def custom_clear():
+            self.search_var.set("Search by service or email...")
+            ent.config(fg=theme_colors['fg_secondary'])
+            self.root.focus() # Remove focus from entry
+            refresh_list(self)
+
+        StyledButton(filter_search_fr, text="✕", command=custom_clear, button_type="neutral", width=2).pack(side="left", padx=4)
 
         # ---------------- Table ----------------
-        # ---------------- Table ----------------
-        # ---------------- Table ----------------
-        cols = ("id", "favorite", "service", "login", "updated")
-        # Use displaycolumns to hide ID column strictly (prevents visual gap/artifact)
-        display_cols = ("favorite", "service", "login", "updated")
-        self.tree = ttk.Treeview(frm, columns=cols, displaycolumns=display_cols, show="tree headings")
+        # Using Custom VaultList for Soft Rows
         
-        # Configure Column #0 (Strength - Combined Icon+Text)
-        self.tree.column("#0", width=110, minwidth=100, stretch=False, anchor="w")
-        self.tree.heading("#0", text="Strength")
+        # Define callback wrapper for row click
+        def on_row_select(entry_id):
+            # No-op for now, actions rely on get_selected_id
+            pass
+            
+        def on_row_double_click(entry_id):
+             view_selected(self)
 
-        self.tree.heading("id", text="ID")
-        self.tree.heading("favorite", text="Favorite")
-        self.tree.heading("service", text="Service")
-        self.tree.heading("login", text="Login")
-        self.tree.heading("updated", text="Updated")
+        def on_row_right_click(event, entry_id):
+             self._show_context_menu(event, entry_id)
 
-        self.tree.column("id", width=50, anchor="center")
-        self.tree.column("favorite", width=40, anchor="center")
-        self.tree.column("service", width=200, anchor="center")
-        self.tree.column("login", width=200, anchor="center")
-        self.tree.column("updated", width=100, anchor="center")
+        self.vault_list = VaultList(
+            frm, 
+            theme_colors,
+            on_select=on_row_select,
+            on_double_click=on_row_double_click,
+            on_right_click=on_row_right_click
+        )
+        self.vault_list.pack(fill="both", expand=True, pady=6)
         
-        
-        # ID column is hidden via displaycolumns, so no need to configure its width here
-        # self.tree.column("id", width=0, stretch=False) 
-        # self.tree.heading("id", text="")
-
-        self.tree.pack(fill="both", expand=True, pady=6)
+        # Alias for compatibility if needed, but better to update calls
+        # self.tree = self.vault_list 
         
         # Result count label
         result_frame = ttk.Frame(frm)
@@ -430,18 +487,8 @@ class VaultGUI:
         )
         self.result_count_label.pack(side="left")
         
-        # Bind double-click to view
-        self.tree.bind("<Double-1>", lambda e: view_selected(self))
-        
-        # Bind click on favorite column to toggle favorite
-        # Bind click on favorite column to toggle favorite - DISABLED per user request
-        # self.tree.bind("<Button-1>", self._handle_favorite_click)
-        
-        # Bind right-click for context menu
-        self.tree.bind("<Button-3>", self._show_context_menu)
-        
         # Bind Delete key
-        self.tree.bind("<Delete>", lambda e: delete_selected(self))
+        self.root.bind("<Delete>", lambda e: delete_selected(self))
 
         # ---------------- Bottom ----------------
         # ---------------- Bottom Navigation Bar ----------------
@@ -458,9 +505,9 @@ class VaultGUI:
         left_frame = ttk.Frame(bottom)
         left_frame.grid(row=0, column=0, sticky="w")
         
-        ttk.Button(left_frame, text="View Details", command=lambda: view_selected(self)).pack(side="left", padx=4)
-        ttk.Button(left_frame, text="Copy Password", command=lambda: copy_password_selected(self)).pack(side="left", padx=4)
-        ttk.Button(left_frame, text="Refresh", command=lambda: refresh_list(self)).pack(side="left", padx=4)
+        StyledButton(left_frame, text="👁 View Details", command=lambda: view_selected(self), button_type="primary").pack(side="left", padx=4)
+        StyledButton(left_frame, text="📋 Copy Password", command=lambda: copy_password_selected(self), button_type="primary").pack(side="left", padx=4)
+        StyledButton(left_frame, text="↻ Refresh", command=lambda: refresh_list(self), button_type="neutral").pack(side="left", padx=4)
 
         # --- CENTER: Navigation ---
         center_frame = ttk.Frame(bottom)
@@ -470,22 +517,22 @@ class VaultGUI:
         dash_icon = self.icons.get('dashboard_small')
         sec_icon = self.icons.get('security_small')
         
-        btn_dash = ttk.Button(center_frame, text=" Dashboard", command=self.show_dashboard)
-        if dash_icon:
-            btn_dash.config(image=dash_icon, compound="left")
-        btn_dash.pack(side="left", padx=6, ipadx=8, ipady=2)
+        # Using StyledButton for Nav too? Or keep ttk?
+        # User request focused on Hierarchy. Let's keep these prominent but maybe secondary type logic or custom.
+        # Let's use StyledButton with type 'primary' (Blue) for Dashboard/Security to match theme.
         
-        btn_sec = ttk.Button(center_frame, text=" Security Health", command=self.show_security_health)
-        if sec_icon:
-            btn_sec.config(image=sec_icon, compound="left")
-        btn_sec.pack(side="left", padx=6, ipadx=8, ipady=2)
+        btn_dash = StyledButton(center_frame, text="Dashboard", command=self.show_dashboard, button_type="primary", icon=dash_icon)
+        btn_dash.pack(side="left", padx=6)
+        
+        btn_sec = StyledButton(center_frame, text="Security Health", command=self.show_security_health, button_type="primary", icon=sec_icon)
+        btn_sec.pack(side="left", padx=6)
 
         # --- RIGHT: App Controls ---
         right_frame = ttk.Frame(bottom)
         right_frame.grid(row=0, column=2, sticky="e")
         
-        # Explicit Lock Button (User Request)
-        ttk.Button(right_frame, text="🔒 Lock", command=lambda: lock_vault(self, reason="idle")).pack(side="right", padx=4)
+        # Explicit Lock Button (Neutral/Danger?) Using Primary (Blue) commonly or Neutral.
+        StyledButton(right_frame, text="🔒 Lock", command=lambda: lock_vault(self, reason="idle"), button_type="primary").pack(side="right", padx=4)
 
 
     def logout(self):
@@ -603,14 +650,14 @@ class VaultGUI:
             image="icon_favorite.png" # Explicitly use favorite icon
         )
     
-    def _show_context_menu(self, event):
+    def _show_context_menu(self, event, entry_id=None):
         """Show right-click context menu"""
-        item = self.tree.identify_row(event.y)
-        if not item:
-            return
-        
+        if entry_id is None:
+             # Legacy fallback or if called without ID
+             return
+             
         # Select the item
-        self.tree.selection_set(item)
+        self.vault_list.handle_row_click(entry_id)
         
         # Create context menu
         menu = tk.Menu(self.root, tearoff=0)

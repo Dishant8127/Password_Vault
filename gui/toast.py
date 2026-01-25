@@ -179,9 +179,45 @@ class ToastNotification:
             # Animate in
             self._animate_in()
             
+            # Animate Icon (Pop effect)
+            if self.toast_type == "success":
+                self._animate_icon()
+            
             # Auto-hide after duration
             self.toast_window.after(self.duration, self._animate_out)
     
+    def _animate_icon(self):
+        """Animate icon pop/bounce"""
+        if not hasattr(self, 'icon_label'): return
+        
+        # Only animate text icons for smoothness
+        # Images would need complex resizing
+        try:
+            start_size = 1
+            target_size = 18
+            
+            def _pop(step):
+                if step > 8:
+                    return
+                
+                # Overshoot logic (bounce)
+                if step <= 6:
+                    # Grow to 22 (overshoot)
+                    size = int(start_size + (22 - start_size) * (step / 6))
+                else:
+                    # Settle back to 18
+                    size = int(22 - (22 - 18) * ((step - 6) / 2))
+                
+                try:
+                    self.icon_label.configure(font=font.Font(family="Segoe UI", size=size))
+                    self.toast_window.after(30, lambda: _pop(step + 1))
+                except:
+                    pass
+            
+            _pop(0)
+        except:
+            pass
+
     def _get_bg_color(self):
         """Get background color based on type"""
         colors = {
@@ -191,7 +227,7 @@ class ToastNotification:
             "error": "#fadbd8"
         }
         return colors.get(self.toast_type, "#f8f9fa")
-    
+
     def _get_icon(self):
         """Get icon emoji based on type"""
         if hasattr(self, 'icon') and self.icon:
@@ -235,7 +271,7 @@ class ToastNotification:
         y = screen_height - toast_height - margin - stack_offset
         
         self.toast_window.geometry(f"{toast_width}x{toast_height}+{x}+{y}")
-    
+
     def _animate_in(self):
         """Animate toast sliding in and fading"""
         def fade_step(alpha):

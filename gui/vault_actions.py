@@ -73,11 +73,12 @@ def refresh_list(self):
             except Exception:
                  pass
 
-        for r in self.tree.get_children():
-            self.tree.delete(r)
+
 
         rows = fetch_all_entries(fake=self.fake_mode)
-        search_term = self.search_var.get().lower() if hasattr(self, 'search_var') else ""
+        raw_search = self.search_var.get().lower() if hasattr(self, 'search_var') else ""
+        search_term = raw_search if raw_search != "search by service or email..." else ""
+        
         category_filter = getattr(self, 'category_filter_var', None)
         selected_category = category_filter.get() if category_filter else "All"
         favorites_only = getattr(self, 'favorites_only_var', None)
@@ -154,57 +155,58 @@ def refresh_list(self):
         # Sort: favorites first, then by service name
         entries_data.sort(key=lambda x: (not x["is_favorite"], x["payload"].get("service", "").lower()))
         
-        # Insert entries (favorites first)
+        # Prepare data for VaultList
+        render_data = []
         match_count = 0
+        
         for entry_data in entries_data:
             payload = entry_data["payload"]
             id_ = entry_data["id"]
             is_favorite = entry_data["is_favorite"]
             
             # Get values
-            favorite = "⭐" if is_favorite else ""
             service = payload.get("service", "")
             login = mask_login(payload.get("login", ""))
             password = payload.get("password", "")
             strength_score = password_strength_score(password)
             strength_emoji, strength_str = get_strength_display(strength_score)
-            strength_display = f"{strength_emoji} {strength_str}"
             
             # Use updated_at if available, otherwise created_at
             updated_time = payload.get("updated_at") or payload.get("created_at", "")
             updated = time_ago(updated_time)
 
-            # Select icon based on score
-            icon = self.icons.get('dot_red')
+            # Strength Color
+            strength_color = "#e74c3c" # Red
             if strength_score >= 80:
-                icon = self.icons.get('dot_green')
+                strength_color = "#27ae60" # Green
             elif strength_score >= 50:
-                icon = self.icons.get('dot_yellow')
+                strength_color = "#f39c12" # Yellow
 
-            self.tree.insert(
-                "",
-                "end",
-                iid=str(id_),
-                text=strength_str,
-                image=icon,
-                values=(
-                    id_,
-                    favorite,
-                    service,
-                    login,
-                    updated,
-                ),
-            )
+            # Format: 🟢 Strong (90%)
+            render_data.append({
+                "id": id_,
+                "favorite": is_favorite,
+                "service": service,
+                "login": login,
+                "password": password, # Passed for Quick Peek
+                "updated": updated,
+                "strength_text": f"{strength_emoji} {strength_str} ({strength_score}%)",
+                "strength_color": strength_color
+            })
             match_count += 1
         
-            # Update result count if label exists
-            if hasattr(self, 'result_count_label'):
-                if match_count == 0:
-                    self.result_count_label.config(text="No results found")
-                elif search_term or selected_category != "All":
-                    self.result_count_label.config(text=f"Showing {match_count} result{'s' if match_count != 1 else ''}")
-                else:
-                    self.result_count_label.config(text=f"Total: {match_count} password{'s' if match_count != 1 else ''}")
+        # Render to VaultList
+        if hasattr(self, 'vault_list'):
+             self.vault_list.render(render_data)
+        
+        # Update result count if label exists
+        if hasattr(self, 'result_count_label'):
+            if match_count == 0:
+                self.result_count_label.config(text="No results found")
+            elif search_term or selected_category != "All":
+                self.result_count_label.config(text=f"Showing {match_count} result{'s' if match_count != 1 else ''}")
+            else:
+                self.result_count_label.config(text=f"Total: {match_count} password{'s' if match_count != 1 else ''}")
     
     finally:
         self._is_refreshing = False
@@ -376,9 +378,8 @@ def add_dialog(self):
             
             # 3. Highlight New Entry
             try:
-                self.tree.see(str(new_id))
-                self.tree.selection_set(str(new_id))
-                self.tree.focus(str(new_id))
+                self.vault_list.see(new_id)
+                self.vault_list.handle_row_click(new_id)
             except Exception:
                 pass
 
@@ -456,9 +457,8 @@ def edit_selected(self):
         
         # Restore selection
         try:
-            self.tree.see(str(entry_id))
-            self.tree.selection_set(str(entry_id))
-            self.tree.focus(str(entry_id))
+            self.vault_list.see(entry_id)
+            self.vault_list.handle_row_click(entry_id)
         except Exception:
             pass
         
@@ -482,8 +482,43 @@ def delete_selected(self):
     if not entry_id:
         return
 
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    table = "fake_entries" if self.fake_mode else "entries"
+    c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
+    row = c.fetchone()
+    conn.close()
+    
+    if not row:
+        return
+
+    blob = row[0]
+    payload = (
+        safe_decrypt_fake(self.fernet, blob)
+        if self.fake_mode and safe_decrypt_fake
+        else decrypt_entry(self.fernet, blob)
+    )
+    
+    service = payload.get("service", "Unknown Service")
+    login = payload.get("login", "")
+    
+    # Contextual Message
+    msg = f"You are about to permanently delete:\n🔐 {service}"
+    if login:
+        msg += f" – {login}"
+    msg += "\n\nType DELETE to confirm:"
+
     from gui.modern_dialogs import ask_string
-    confirm = ask_string(self.root, "Confirm Deletion", "Type DELETE to confirm:")
+    confirm = ask_string(
+        self.root, 
+        "Confirm Deletion", 
+        msg, 
+        ok_label="Delete Permanently", 
+        danger=True,
+        warning="⚠️ This action is irreversible.\nThe password will be permanently removed from your vault.",
+        validation_match="DELETE",
+        placeholder="Type DELETE"
+    )
     if confirm != "DELETE":
         return
 
@@ -529,6 +564,9 @@ def _post_change(self):
 # HELPERS
 # -----------------------------------------------------
 def get_selected_id(self):
+    if hasattr(self, 'vault_list'):
+         return self.vault_list.get_selected_id()
+    # Fallback for legacy (if any)
     sel = self.tree.selection()
     return int(self.tree.item(sel[0])["values"][0]) if sel else None
 
@@ -538,7 +576,7 @@ def view_selected(self):
         return
 
     import tkinter as tk
-    from tkinter import ttk
+    from tkinter import ttk, font
 
     # fetch encrypted data
     import sqlite3
@@ -549,9 +587,15 @@ def view_selected(self):
     c = conn.cursor()
     table = "fake_entries" if self.fake_mode else "entries"
     c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
-    blob = c.fetchone()[0]
+    row = c.fetchone()
     conn.close()
-
+    
+    if not row:
+        from gui.modern_dialogs import show_error
+        show_error(self.root, "Error", "Entry not found in database.")
+        return
+        
+    blob = row[0]
     payload = decrypt_entry(self.fernet, blob)
 
     # ---------------- UI ----------------
@@ -559,12 +603,17 @@ def view_selected(self):
     if getattr(self, 'details_window', None) and self.details_window.winfo_exists():
         self.details_window.destroy()
 
+    from gui.theme import get_theme, apply_title_bar_theme, get_theme_colors
+    current_theme = get_theme()
+    colors = get_theme_colors(current_theme)
+
     win = tk.Toplevel(self.root)
     self.details_window = win
     win.title("Entry Details")
     win.resizable(False, False)
+    win.configure(bg=colors['bg_secondary'])
     
-    # Make modal (block interaction with main window)
+    # Make modal
     win.transient(self.root)
     win.grab_set()
     win.focus_force()
@@ -574,58 +623,203 @@ def view_selected(self):
     win.bind("<Escape>", lambda e: win.destroy())
 
     # Apply Title Bar Theme
-    from gui.theme import get_theme, apply_title_bar_theme, THEMES
-    current_theme = get_theme()
-    win.update() # Ensure HWND valid
+    win.update()
     apply_title_bar_theme(win, current_theme == "dark")
-    
-    # Fix Window Background (prevents white footer)
-    bg_color = THEMES[current_theme]["bg"]
-    win.configure(bg=bg_color)
 
-    frm = ttk.Frame(win, padding=10)
-    frm.pack(fill="both", expand=True)
+    # Main Container
+    container = tk.Frame(win, bg=colors['bg_secondary'], padx=24, pady=20)
+    container.pack(fill="both", expand=True)
 
-    row = 0
-    password_value = payload.get("password", "")
-    password_var = tk.StringVar(value="********")
+    # ========================================
+    # 🔐 CREDENTIAL INFORMATION
+    # ========================================
+    cred_title = tk.Label(
+        container,
+        text="🔐 Credential Information",
+        font=font.Font(family="Segoe UI", size=12, weight="bold"),
+        bg=colors['bg_secondary'],
+        fg=colors['fg']
+    )
+    cred_title.pack(anchor="w", pady=(0, 12))
 
-    for key, value in payload.items():
-        ttk.Label(frm, text=f"{key}:").grid(row=row, column=0, sticky="w", pady=3)
+    cred_frame = tk.Frame(container, bg=colors['bg_card'], highlightthickness=1, highlightbackground=colors['border'])
+    cred_frame.pack(fill="x", pady=(0, 16))
 
-        if key == "password":
-            ttk.Label(frm, textvariable=password_var).grid(row=row, column=1, sticky="w")
+    row_num = 0
+    def add_row(label_text, value_text, is_password=False, copyable=False):
+        nonlocal row_num
+        lbl = tk.Label(cred_frame, text=label_text, font=("Segoe UI", 10), bg=colors['bg_card'], fg=colors['fg_secondary'], anchor="e", width=12)
+        lbl.grid(row=row_num, column=0, sticky="e", padx=(12, 8), pady=8)
 
-            def toggle_password():
-                if password_var.get() == "********":
-                    password_var.set(password_value)
+        if is_password:
+            pwd_var = tk.StringVar(value="••••••••")
+            pwd_lbl = tk.Label(cred_frame, textvariable=pwd_var, font=("Segoe UI", 11, "bold"), bg=colors['bg_card'], fg=colors['fg'])
+            pwd_lbl.grid(row=row_num, column=1, sticky="w", pady=8)
 
-                    # ⏱ Auto-hide after 10 seconds
-                    def auto_hide():
-                        if password_var.get() == password_value:
-                            password_var.set("********")
-
-                    win.after(10_000, auto_hide)
-
-                else:
-                    password_var.set("********")
-
-            ttk.Button(frm, text="Show / Hide", command=toggle_password).grid(
-                row=row, column=2, padx=6
+            toggle_btn = tk.Button(
+                cred_frame, text="👁", font=("Segoe UI", 10),
+                bg=colors['bg_card'], fg=colors['button_bg'], bd=0, relief="flat", cursor="hand2"
             )
+            toggle_btn.grid(row=row_num, column=2, padx=4)
 
-            ttk.Button(
-                frm,
-                text="Copy",
-                command=lambda: copy_and_clear(password_value)
-            ).grid(row=row, column=3, padx=6)
+            copy_btn = tk.Button(
+                cred_frame, text="📋", font=("Segoe UI", 10),
+                bg=colors['bg_card'], fg=colors['button_bg'], bd=0, relief="flat", cursor="hand2",
+                command=lambda: (copy_and_clear(value_text), show_toast(self.root, f"Password copied ({CLIPBOARD_CLEAR_SEC}s)", "success", 2000))
+            )
+            copy_btn.grid(row=row_num, column=3, padx=(0, 12))
+            
+            # Add tooltip
+            from gui.components.tooltips import ToolTip
+            ToolTip(copy_btn, f"Copy password\nClipboard will auto-clear in {CLIPBOARD_CLEAR_SEC}s")
 
+            def toggle():
+                if pwd_var.get() == "••••••••":
+                    pwd_var.set(value_text)
+                    toggle_btn.configure(text="�")
+                    # Auto-hide after 10s
+                    def auto_hide():
+                        if pwd_var.get() == value_text:
+                            pwd_var.set("••••••••")
+                            toggle_btn.configure(text="👁")
+                    win.after(10000, auto_hide)
+                else:
+                    pwd_var.set("••••••••")
+                    toggle_btn.configure(text="👁")
+
+            toggle_btn.configure(command=toggle)
         else:
-            ttk.Label(frm, text=str(value)).grid(row=row, column=1, sticky="w", columnspan=3)
+            # Make Service name bold and larger
+            val_font = ("Segoe UI", 11)
+            if label_text == "Service:":
+                val_font = ("Segoe UI", 12, "bold")
+            val_lbl = tk.Label(cred_frame, text=str(value_text) if value_text else "—", font=val_font, bg=colors['bg_card'], fg=colors['fg'])
+            val_lbl.grid(row=row_num, column=1, sticky="w", pady=8, columnspan=3)
+        row_num += 1
 
-        row += 1
+    # Add Credential Rows
+    add_row("Service:", payload.get("service", ""))
+    add_row("Login:", payload.get("login", ""))
+    add_row("Password:", payload.get("password", ""), is_password=True)
+    add_row("Category:", payload.get("category", "Personal"))
+    
+    tags = payload.get("tags", [])
+    if isinstance(tags, list):
+        tags = ", ".join(tags) if tags else "—"
+    add_row("Tags:", tags)
 
-    ttk.Button(win, text="Close", command=win.destroy).pack(pady=6)
+    # Notes (if any)
+    notes = payload.get("notes", "")
+    if notes:
+        add_row("Notes:", notes)
+
+    # ========================================
+    # DIVIDER
+    # ========================================
+    divider = tk.Frame(container, bg=colors['border'], height=1)
+    divider.pack(fill="x", pady=(12, 12))
+
+    # ========================================
+    # 🕒 METADATA (Smaller, Lighter)
+    # ========================================
+    meta_title = tk.Label(
+        container,
+        text="🕒 Metadata",
+        font=font.Font(family="Segoe UI", size=9, weight="bold"),
+        bg=colors['bg_secondary'],
+        fg=colors['fg_secondary']
+    )
+    meta_title.pack(anchor="w", pady=(8, 8))
+
+    meta_frame = tk.Frame(container, bg=colors['bg_secondary'])
+    meta_frame.pack(fill="x")
+
+    created = payload.get("created_at", "—")
+    updated = payload.get("updated_at", "—")
+    favorite = payload.get("favorite", False)
+
+    # Format dates if possible
+    if created and created != "—":
+        try:
+            from datetime import datetime
+            dt = datetime.fromisoformat(created)
+            created = dt.strftime("%b %d, %Y")
+        except:
+            pass
+    if updated and updated != "—":
+        updated = time_ago(updated)
+
+    meta_text = f"Created: {created}  •  Last updated: {updated}  •  Favorite: {'⭐ Yes' if favorite else 'No'}"
+    meta_lbl = tk.Label(
+        meta_frame,
+        text=meta_text,
+        font=("Segoe UI", 9),
+        bg=colors['bg_secondary'],
+        fg=colors['fg_secondary']
+    )
+    meta_lbl.pack(anchor="w")
+
+    # Action Buttons
+    btn_frame = tk.Frame(container, bg=colors['bg_secondary'])
+    btn_frame.pack(fill="x", pady=(20, 0))
+
+    # Close Button (Right)
+    close_btn = tk.Button(
+        btn_frame,
+        text="Close",
+        font=("Segoe UI", 10),
+        bg=colors['bg_card'],
+        fg=colors['fg'],
+        relief="flat",
+        bd=1,
+        highlightbackground=colors['border'],
+        highlightthickness=1,
+        cursor="hand2",
+        command=win.destroy,
+        padx=24,
+        pady=6
+    )
+    close_btn.pack(side="right")
+
+    # Edit Button (Left)
+    def on_edit():
+        win.destroy()
+        edit_selected(self)
+
+    edit_btn = tk.Button(
+        btn_frame,
+        text="✏️ Edit",
+        font=("Segoe UI", 10),
+        bg=colors['button_bg'],
+        fg=colors['button_fg'],
+        relief="flat",
+        bd=0,
+        cursor="hand2",
+        command=on_edit,
+        padx=16,
+        pady=6
+    )
+    edit_btn.pack(side="left", padx=(0, 8))
+
+    # Delete Button (Left, Danger)
+    def on_delete():
+        win.destroy()
+        delete_selected(self)
+
+    delete_btn = tk.Button(
+        btn_frame,
+        text="🗑️ Delete",
+        font=("Segoe UI", 10),
+        bg="#e74c3c",
+        fg="#ffffff",
+        relief="flat",
+        bd=0,
+        cursor="hand2",
+        command=on_delete,
+        padx=16,
+        pady=6
+    )
+    delete_btn.pack(side="left")
 
 
 def copy_password_selected(self):
@@ -660,10 +854,13 @@ def copy_password_selected(self):
 # -----------------------------------------------------
 def show_generated(self):
     pwd = generate_password()
-    if ask_yesno(
-        self.root,
-        "Generated Password",
-        f"{pwd}\n\nCopy to clipboard?"
-    ):
+    from gui.modern_dialogs import show_generated_password_dialog
+    if show_generated_password_dialog(self.root, pwd):
         copy_and_clear(pwd)
+        show_toast(
+            self.root,
+            f"✅ Password copied. Clipboard will clear in {CLIPBOARD_CLEAR_SEC}s.",
+            "success",
+            duration=3000
+        )
 

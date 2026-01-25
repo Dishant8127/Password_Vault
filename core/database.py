@@ -459,9 +459,6 @@ def force_clear_all_otp():
     conn.close()
 
 
-
-
-
 def save_recovery_codes(codes: list[str]):
     """
     Store hashed recovery codes (overwrite old ones).
@@ -470,7 +467,7 @@ def save_recovery_codes(codes: list[str]):
     c = conn.cursor()
     c.execute("DELETE FROM recovery_codes")
 
-    print(f"DEBUG: Saving {len(codes)} recovery codes to DB")
+
     for code in codes:
         h = hashlib.sha256(code.encode()).hexdigest()
         c.execute(
@@ -742,8 +739,7 @@ def get_full_security_export():
         return base64.b64encode(val).decode('ascii')
 
     data['meta_table'] = {k: safely_encode(v) for k, v in meta_rows}
-    print(f"DEBUG: Security Export - Meta Keys: {list(data['meta_table'].keys())}")
-    print(f"DEBUG: Security Export - Security Keys: {list(data['security_table'].keys())}")
+
     
     conn.close()
     return data
@@ -771,7 +767,7 @@ def restore_security_import(data):
         
     # 2. Restore Meta Table
     meta_data = data.get('meta_table', {})
-    print(f"DEBUG: Security Import - Meta Keys: {list(meta_data.keys())}")
+
     for k, v_b64 in meta_data.items():
         if v_b64:
             try:

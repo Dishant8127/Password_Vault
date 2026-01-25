@@ -1,0 +1,180 @@
+import tkinter as tk
+from gui.theme import get_theme_colors
+
+class StyledButton(tk.Button):
+    def __init__(self, parent, text, command, button_type="primary", width=None, icon=None, theme_colors=None):
+        self.button_type = button_type
+        self.theme_colors = theme_colors or get_theme_colors()
+        self.original_width = width
+        
+        # Define Colors based on type
+        self.colors = self._get_colors(button_type)
+        
+        super().__init__(
+            parent,
+            text=text,
+            command=command,
+            font=("Segoe UI", 10, "bold"),
+            bg=self.colors['bg'],
+            fg=self.colors['fg'],
+            activebackground=self.colors['hover'],
+            activeforeground=self.colors['fg'],
+            relief="flat",
+            bd=0,
+            cursor="hand2",
+            padx=16,
+            pady=8,
+            width=width
+        )
+        
+        # Icon support (if passed as image)
+        if icon:
+            self.config(image=icon, compound="left", padx=12)
+            self.image = icon # Keep reference
+            
+        # Bind Hover Effects
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+
+    def _get_colors(self, btn_type):
+        if btn_type == "primary":
+            return {
+                "bg": "#3498db", # Blue
+                "fg": "#ffffff",
+                "hover": "#5dade2" # Lighter Blue (Glow)
+            }
+        elif btn_type == "secondary":
+            # White/Light Gray
+            return {
+                "bg": "#ecf0f1", 
+                "fg": "#2c3e50",
+                "hover": "#ffffff" # White (Glow)
+            }
+        elif btn_type == "danger":
+             return {
+                "bg": "#e74c3c", # Red
+                "fg": "#ffffff",
+                "hover": "#ec7063" # Lighter Red (Glow)
+            }
+        elif btn_type == "success":
+             return {
+                "bg": "#2ecc71", # Green
+                "fg": "#ffffff",
+                "hover": "#58d68d" # Lighter Green (Glow)
+            }
+        else: # Neutral/Default
+            return {
+                "bg": self.theme_colors['button_bg'],
+                "fg": self.theme_colors['button_fg'],
+                "hover": self.theme_colors['button_hover']
+            }
+
+    def _on_enter(self, event):
+        self.config(bg=self.colors['hover'])
+
+    def _on_leave(self, event):
+        self.config(bg=self.colors['bg'])
+
+class GradientButton(tk.Canvas):
+    def __init__(self, parent, text, command, width=200, height=50, color_start="#00E5FF", color_end="#2979FF", text_color="#FFFFFF"):
+        super().__init__(parent, width=width, height=height, bg=parent["bg"], highlightthickness=0, cursor="hand2")
+        self.command = command
+        self.text = text
+        self.width = width
+        self.height = height
+        self.color_start = color_start
+        self.color_end = color_end
+        self.text_color = text_color
+        
+        # State
+        self._pressed = False
+        self._hovered = False
+        
+        # Initial Draw
+        self._draw()
+        
+        # Bindings
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<Button-1>", self._on_press)
+        self.bind("<ButtonRelease-1>", self._on_release)
+        
+    def _draw(self):
+        self.delete("all")
+        
+        # Determine current colors based on state
+        c_start = self.color_start
+        c_end = self.color_end
+        
+        # Draw Gradient (Horizontal)
+        # We'll simulate a gradient with thin vertical lines
+        steps = 40
+        w = self.width
+        h = self.height
+        
+        # Shrink if pressed
+        pad = 0
+        if self._pressed:
+            pad = 2
+            w -= 4
+            h -= 4
+            
+        r1, g1, b1 = self.winfo_rgb(c_start)
+        r2, g2, b2 = self.winfo_rgb(c_end)
+        
+        # Normalize
+        r1, g1, b1 = r1//256, g1//256, b1//256
+        r2, g2, b2 = r2//256, g2//256, b2//256
+        
+        # Brighten on hover logic
+        bright_boost = 30 if self._hovered else 0
+
+        for i in range(steps):
+             r = int(r1 + (r2 - r1) * i / steps)
+             g = int(g1 + (g2 - g1) * i / steps)
+             b = int(b1 + (b2 - b1) * i / steps)
+             
+             # Apply boost
+             r = min(255, r + bright_boost)
+             g = min(255, g + bright_boost)
+             b = min(255, b + bright_boost)
+             
+             color = f"#{r:02x}{g:02x}{b:02x}"
+             
+             x0 = pad + (i * w / steps)
+             x1 = pad + ((i + 1) * w / steps)
+             
+             self.create_rectangle(
+                 x0, pad, x1, h + pad,
+                 fill=color, outline="", tags="bg"
+             )
+             
+        # Text
+        font_spec = ("Segoe UI", 11, "bold")
+        self.create_text(
+            self.width/2, self.height/2,
+            text=self.text,
+            fill=self.text_color,
+            font=font_spec,
+            tags="text"
+        )
+        
+    def _on_enter(self, e):
+        self._hovered = True
+        self._draw()
+        
+    def _on_leave(self, e):
+        self._hovered = False
+        self._pressed = False
+        self._draw()
+        
+    def _on_press(self, e):
+        self._pressed = True
+        self._draw()
+        
+    def _on_release(self, e):
+        if self._pressed:
+            self._pressed = False
+            self._draw()
+            if self.command:
+                self.command()

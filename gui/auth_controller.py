@@ -113,9 +113,10 @@ def lock_vault(self, reason="startup"):
             pw = ask_string(
                 self.root,
                 "Vault Locked",
-                "Enter Master Password:",
+                "🔐 Vault locked due to inactivity.",
                 password=True,
-                allow_empty=False
+                allow_empty=False,
+                ok_label="Unlock Vault"
             )
 
             if pw is None:
@@ -226,12 +227,20 @@ def lock_vault(self, reason="startup"):
         return True
 
     except Exception:
-        show_error(
-            self.root,
-            "Authentication Failed",
-            "Unable to verify authentication."
-        )
-        self.root.quit()
+        # Safety check - don't show dialog if window is destroyed
+        try:
+            if self.root.winfo_exists():
+                show_error(
+                    self.root,
+                    "Authentication Failed",
+                    "Unable to verify authentication."
+                )
+        except:
+            pass
+        try:
+            self.root.quit()
+        except:
+            pass
 
 
 
@@ -287,10 +296,12 @@ def change_master_password(self):
             # But simpler to just warn and return for now to prevent lockout loops if key is weird.
             pass
 
-    # 1️⃣ Ask CURRENT master password (auto-focus fixed)
+    # 1️⃣ Ask CURRENT master password (Blue accent - verification)
     dlg_cur = MasterPasswordDialog(
         self.root,
-        title="Enter CURRENT master password"
+        title="Verify Your Identity",
+        prompt="Enter your CURRENT master password:",
+        ok_label="Verify Password"
     )
     cur = dlg_cur.result
 
@@ -302,27 +313,33 @@ def change_master_password(self):
         show_toast(self.root, "❌ Incorrect password", "warning", duration=3000)
         return
 
-    # 2️⃣ Ask NEW master password
-    dlg_new1 = MasterPasswordDialog(
+    # 2️⃣ Ask NEW master password (Dual Dialog with Inline Confirmation)
+    dlg_new = MasterPasswordDialog(
         self.root,
-        title="Enter NEW master password"
+        title="Set New Master Password",
+        prompt="Enter your NEW master password:",
+        ok_label="Set New Master Password",
+        accent_color="#27ae60",  # Green
+        show_strength=True,
+        confirm_password=True
     )
-    new1 = dlg_new1.result
+    new_password = dlg_new.result
 
-    if not new1:
+    if not new_password:
         return
-
-    # 3️⃣ Confirm NEW master password
-    dlg_new2 = MasterPasswordDialog(
-        self.root,
-        title="Confirm NEW master password"
-    )
-    new2 = dlg_new2.result
-
-    if not new2 or new1 != new2:
-        from gui.toast import show_toast
-        show_toast(self.root, "❌ Passwords do not match", "warning", duration=3000)
-        return
+        
+    # No need to manually check match, dialog handles it internally
+    
+    # 3️⃣ Re-encrypt all entries with new key
+    try:
+        if self.db_manager.change_master_password(self.master_password, new_password):
+            self.master_password = new_password
+            from gui.toast import show_toast
+            show_toast(self.root, "✅ Master password updated successfully!", "success", duration=4000)
+        else:
+            show_error(self.root, "Error", "Failed to update master password.")
+    except Exception as e:
+        show_error(self.root, "Error", f"An error occurred: {str(e)}")
 
     # 4️⃣ Re-encrypt all entries with new key
     try:
@@ -451,7 +468,8 @@ def open_decoy_settings(self):
         self.root,
         "Confirm",
         "Re-enter master password:",
-        password=True
+        password=True,
+        ok_label="Verify Master Password"
     )
 
     if pw is None:

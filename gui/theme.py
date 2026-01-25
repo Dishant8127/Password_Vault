@@ -31,31 +31,33 @@ THEMES = {
         "entry_bg": "#ffffff",
         "entry_fg": "#2c3e50",
         "entry_border": "#d0d0d0",
-        "button_bg": "#3498db",
+        "button_bg": "#00BCD4", # Cyan
         "button_fg": "#ffffff",
-        "button_hover": "#2980b9",
+        "button_hover": "#00ACC1",
         "tree_bg": "#ffffff",
         "tree_fg": "#2c3e50",
-        "tree_select": "#e3f2fd",
+        "tree_select": "#E0F7FA", # Light Cyan
+        "bg_gradient_top": "#e3f2fd", # Subtle Blue White
     },
     "dark": {
         "name": "Dark",
         "icon": "🌙",
-        "bg": "#1a1a1a",
+        "bg": "#121212", # Darker bg
         "fg": "#e0e0e0",
-        "bg_secondary": "#2d2d2d",
+        "bg_secondary": "#1e1e1e",
         "fg_secondary": "#b0b0b0",
-        "bg_card": "#2d2d2d",
-        "border": "#404040",
-        "entry_bg": "#2d2d2d",
+        "bg_card": "#1e1e1e",
+        "border": "#333333",
+        "entry_bg": "#1e1e1e",
         "entry_fg": "#e0e0e0",
-        "entry_border": "#505050",
-        "button_bg": "#3498db",
-        "button_fg": "#ffffff",
-        "button_hover": "#2980b9",
-        "tree_bg": "#2d2d2d",
+        "entry_border": "#333333",
+        "button_bg": "#00E5FF", # Neon Blue
+        "button_fg": "#000000", # Black text on neon
+        "button_hover": "#00B8CC",
+        "tree_bg": "#1e1e1e",
         "tree_fg": "#e0e0e0",
-        "tree_select": "#404040",
+        "tree_select": "#004D40", # Dark Teal
+        "bg_gradient_top": "#2c3e50", # Subtle Blue Grey
     }
 }
 
