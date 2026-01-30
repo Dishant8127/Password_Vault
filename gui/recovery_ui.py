@@ -115,8 +115,10 @@ class RecoveryCodesDialog(tk.Toplevel):
         self.resizable(False, False)
         self.configure(bg=self.colors['bg_secondary'])
         
-        # Apply Title Bar Theme
-        apply_title_bar_theme(self, self.theme == "dark")
+        # 🐛 Fix: White Title Bar Issue
+        # We must wait for window to be mapped before applying DWM attributes.
+        # Hide initially
+        self.attributes("-alpha", 0.0)
         
         # Modal
         self.transient(parent)
@@ -124,6 +126,14 @@ class RecoveryCodesDialog(tk.Toplevel):
         
         self._create_ui()
         self._center_window()
+        
+        # Apply Theme and Reveal safely
+        def safe_reveal():
+            self.update()
+            apply_title_bar_theme(self, self.theme == "dark")
+            self.attributes("-alpha", 1.0)
+            
+        self.after(50, safe_reveal)
         
     def _create_ui(self):
         # Header
@@ -253,11 +263,27 @@ class RecoveryCodesDialog(tk.Toplevel):
 
     def _center_window(self):
         self.update_idletasks()
-        w = self.winfo_width()
-        h = self.winfo_height()
-        x = (self.winfo_screenwidth() // 2) - (w // 2)
-        y = (self.winfo_screenheight() // 2) - (h // 2)
-        self.geometry(f"{w}x{h}+{x}+{y}")
+        # Explicit dimensions from init
+        width = 600
+        height = 680
+        
+        try:
+            # Try to center relative to parent (Main Window)
+            parent_x = self.master.winfo_rootx()
+            parent_y = self.master.winfo_rooty()
+            parent_w = self.master.winfo_width()
+            parent_h = self.master.winfo_height()
+            
+            x = parent_x + (parent_w // 2) - (width // 2)
+            y = parent_y + (parent_h // 2) - (height // 2)
+        except Exception:
+            # Fallback to screen center
+            sw = self.winfo_screenwidth()
+            sh = self.winfo_screenheight()
+            x = (sw - width) // 2
+            y = (sh - height) // 2
+            
+        self.geometry(f"{width}x{height}+{int(x)}+{int(y)}")
 
     def _check_status(self):
         if self.var_confirm.get():

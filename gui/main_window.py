@@ -35,7 +35,7 @@ from gui.theme import get_theme, toggle_theme, get_theme_colors, apply_title_bar
 # ---------------- Security Health ---------------- 
 from gui.security_health import SecurityHealthScreen
 from gui.components.vault_list import VaultList
-from gui.components.buttons import StyledButton
+from gui.components.buttons import StyledButton, ModernButton
 
 
 import ctypes  # For Windows title bar customization
@@ -448,7 +448,7 @@ class VaultGUI:
             self.root.focus() # Remove focus from entry
             refresh_list(self)
 
-        StyledButton(filter_search_fr, text="✕", command=custom_clear, button_type="neutral", width=2).pack(side="left", padx=4)
+        StyledButton(filter_search_fr, text="✕", command=custom_clear, button_type="neutral", width=None, padx=10, pady=2).pack(side="left", padx=4)
 
         # ---------------- Table ----------------
         # Using Custom VaultList for Soft Rows
@@ -491,8 +491,9 @@ class VaultGUI:
         self.root.bind("<Delete>", lambda e: delete_selected(self))
 
         # ---------------- Bottom ----------------
+        # ---------------- Bottom ----------------
         # ---------------- Bottom Navigation Bar ----------------
-        bottom = ttk.Frame(frm)
+        bottom = tk.Frame(frm, bg=theme_colors['bg'])
         bottom.pack(fill="x", pady=(10, 20)) # Added bottom padding for consistency with other screens
         
         # Configure grid columns (Left: Weight 1, Center: Weight 0, Right: Weight 1)
@@ -502,7 +503,7 @@ class VaultGUI:
         bottom.columnconfigure(2, weight=1)
         
         # --- LEFT: Action Buttons ---
-        left_frame = ttk.Frame(bottom)
+        left_frame = tk.Frame(bottom, bg=theme_colors['bg'])
         left_frame.grid(row=0, column=0, sticky="w")
         
         StyledButton(left_frame, text="👁 View Details", command=lambda: view_selected(self), button_type="primary").pack(side="left", padx=4)
@@ -510,25 +511,47 @@ class VaultGUI:
         StyledButton(left_frame, text="↻ Refresh", command=lambda: refresh_list(self), button_type="neutral").pack(side="left", padx=4)
 
         # --- CENTER: Navigation ---
-        center_frame = ttk.Frame(bottom)
+        center_frame = tk.Frame(bottom, bg=theme_colors['bg'])
         center_frame.grid(row=0, column=1)
         
         # Prominent navigation buttons
         dash_icon = self.icons.get('dashboard_small')
         sec_icon = self.icons.get('security_small')
         
-        # Using StyledButton for Nav too? Or keep ttk?
-        # User request focused on Hierarchy. Let's keep these prominent but maybe secondary type logic or custom.
-        # Let's use StyledButton with type 'primary' (Blue) for Dashboard/Security to match theme.
+        # User requested "Dashboard button style" (Pill shape)
+        # Using ModernButton from shared components
         
-        btn_dash = StyledButton(center_frame, text="Dashboard", command=self.show_dashboard, button_type="primary", icon=dash_icon)
-        btn_dash.pack(side="left", padx=6)
+        colors = get_theme_colors(self.current_theme)
+        # Primary Blue colors
+        nav_bg = "#3498db"
+        nav_hover = "#2980b9"
         
-        btn_sec = StyledButton(center_frame, text="Security Health", command=self.show_security_health, button_type="primary", icon=sec_icon)
-        btn_sec.pack(side="left", padx=6)
+        btn_dash = ModernButton(
+            center_frame, 
+            text="Dashboard", 
+            command=self.show_dashboard, 
+            image=dash_icon,
+            bg_color=nav_bg,
+            hover_color=nav_hover,
+            width=200, # Same size
+            height=45
+        )
+        btn_dash.pack(side="left", padx=8)
+        
+        btn_sec = ModernButton(
+            center_frame, 
+            text="Security Health", 
+            command=self.show_security_health, 
+            image=sec_icon,
+            bg_color=nav_bg,
+            hover_color=nav_hover,
+            width=200, # Same size
+            height=45
+        )
+        btn_sec.pack(side="left", padx=8)
 
         # --- RIGHT: App Controls ---
-        right_frame = ttk.Frame(bottom)
+        right_frame = tk.Frame(bottom, bg=theme_colors['bg'])
         right_frame.grid(row=0, column=2, sticky="e")
         
         # Explicit Lock Button (Neutral/Danger?) Using Primary (Blue) commonly or Neutral.

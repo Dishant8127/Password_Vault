@@ -107,43 +107,68 @@ def lock_vault(self, reason="startup"):
 
     try:
         # ================= IDLE LOCK =================
+        # ================= IDLE LOCK =================
         if reason == "idle":
             self.is_locked = True
-            from gui.modern_dialogs import ask_string
-            pw = ask_string(
-                self.root,
-                "Vault Locked",
-                "🔐 Vault locked due to inactivity.",
-                password=True,
-                allow_empty=False,
-                ok_label="Unlock Vault"
-            )
+            
+            # Helper to show the dialog logic
+            def _show_idle_lock_dialog_internal():
+                from gui.modern_dialogs import ask_string
+                pw = ask_string(
+                    self.root,
+                    "Vault Locked",
+                    "🔐 Vault locked due to inactivity.",
+                    password=True,
+                    allow_empty=False,
+                    ok_label="Unlock Vault"
+                )
 
-            if pw is None:
-                # User closed/canceled -> Logout
-                if hasattr(self, 'logout'):
-                    self.logout()
-                else:
-                    self.root.destroy()
-                return
+                if pw is None:
+                    # User closed/canceled -> Logout
+                    if hasattr(self, 'logout'):
+                        self.logout()
+                    else:
+                        self.root.destroy()
+                    return
 
-            if pw != self.master_password:
-                from gui.toast import show_toast
-                show_toast(self.root, "❌ Incorrect master password", "warning", duration=3000)
-                # Logout on incorrect password to be safe/consistent
-                if hasattr(self, 'logout'):
-                    self.logout()
-                else:
-                    self.root.destroy()
-                return False
+                if pw != self.master_password:
+                    from gui.toast import show_toast
+                    show_toast(self.root, "❌ Incorrect master password", "warning", duration=3000)
+                    # Logout on incorrect password to be safe/consistent
+                    if hasattr(self, 'logout'):
+                        self.logout()
+                    else:
+                        self.root.destroy()
+                    return False
 
-            # ✅ unlock successful
-            # Reset OTP verification flag so user needs to verify again
-            if hasattr(self, 'otp_verified_in_session'):
-                self.otp_verified_in_session = False
-            self.is_locked = False
-            reset_idle_timer(self)
-            return True
+                # ✅ unlock successful
+                # Reset OTP verification flag so user needs to verify again
+                if hasattr(self, 'otp_verified_in_session'):
+                    self.otp_verified_in_session = False
+                self.is_locked = False
+                reset_idle_timer(self)
+                return True
+
+            # 🛑 CHECK STATE: If minimized, defer dialog to avoid intrusive popup/freeze
+            if self.root.state() == 'iconic':
+                def on_window_restore(event):
+                    # trigger only if root matches and state is normal
+                    if event.widget == self.root and self.root.state() != 'iconic':
+                         # Unbind immediately
+                         if hasattr(self, '_restore_bind_id'):
+                             self.root.unbind('<Map>', self._restore_bind_id)
+                             del self._restore_bind_id
+                         
+                         # Show dialog now that we are visible
+                         # Use after_idle to ensure restart is clean
+                         self.root.after_idle(lambda: _show_idle_lock_dialog_internal())
+                
+                # Bind to Map event (Window Shown/Restored)
+                self._restore_bind_id = self.root.bind('<Map>', on_window_restore, add="+")
+                return True
+            else:
+                # Normal state: show immediately
+                return _show_idle_lock_dialog_internal()
 
         # ================= STARTUP LOCK =================
         enc_otp = load_security_value("otp_secret")

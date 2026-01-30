@@ -1,3 +1,4 @@
+
 import PyInstaller.__main__
 import sys
 import os
@@ -52,7 +53,7 @@ PyInstaller.__main__.run([
     "--name=Password_Vault",
 
     # 🔥 IMPORTANT: onedir for speed
-    "--onefile",
+    "--onedir",
 
     # GUI app (no console)
     "--noconsole",                        #fff
@@ -62,17 +63,17 @@ PyInstaller.__main__.run([
 
     # Assets & icon
     f"--add-data={add_data}",
-    "--icon=assets/app_icon.ico",
+    "--icon=assets/app_icon_final.ico",
 
     # Clean build
     "--clean",
     "--noconfirm",
 
-    # Tkinter / PIL fixes
+    # Tkinter / PIL fixes - standard hooks are sufficient usually
     "--hidden-import=PIL._tkinter_finder",
-    "--collect-all=gui",
-    "--collect-all=tkinter",
-    "--collect-all=PIL",
+    # "--collect-all=gui",     <-- REDUNDANT & SLOW
+    # "--collect-all=tkinter", <-- REDUNDANT & SLOW
+    # "--collect-all=PIL",     <-- REDUNDANT & SLOW
     
     # Ensure root path is included
     "--paths=.",

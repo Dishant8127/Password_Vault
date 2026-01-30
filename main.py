@@ -58,6 +58,16 @@ import types
 # ... (existing imports)
 
 def main():
+    # Setup Root
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1) # 🖥️ Make DPI aware
+    except Exception:
+        pass # Fallback for non-Windows or older Windows
+
+    root = tk.Tk()
+    root.withdraw() # Hide initially
+    set_app_icon(root) # Set icon early
+
     # Check if this is a fresh install (DB missing)
     is_fresh_install = not os.path.exists(DB_FILE)
 
@@ -70,13 +80,9 @@ def main():
         backup_path = find_latest_backup()
         if backup_path and os.path.exists(backup_path):
             try:
-                # Need a temporary root to show dialogs (before main loop)
-                temp_root = tk.Tk()
-                temp_root.withdraw()
-                # Center dummy logic if needed, but simple dialogs confirm placement relative to screen if parent is None/withdrawn
+                # Use main root for dialogs (it's withdrawn but works as parent)
                 
-                # We need imports locally to avoid early triggering
-                # from gui.modern_dialogs import ask_yesno, ask_string, show_error, show_info  <-- REMOVED
+                # We need imports locally if not at top, but they are at top now.
                 
                 from datetime import datetime
                 mod_time = os.path.getmtime(backup_path)
@@ -92,8 +98,11 @@ def main():
                     "Since this is a new installation, would you like to restore your passwords from this backup?"
                 )
                 
+                # Force root to be updated so dialog centers correctly?
+                # Dialogs usually center on screen if parent is withdrawn.
+                
                 if ask_yesno(
-                    temp_root, 
+                    root, 
                     "Restore Backup?", 
                     msg, 
                     icon="♻️", 
@@ -113,7 +122,7 @@ def main():
                          )
                          
                          pwd = ask_string(
-                             temp_root, 
+                             root, 
                              "Decrypt Backup", 
                              prompt_msg, 
                              password=True,
@@ -124,14 +133,14 @@ def main():
                              
                          try:
                              restore_from_vault(pwd, backup_path, clear_existing=True)
-                             show_info(temp_root, "Success", f"Vault restored successfully! ✅\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
+                             show_info(root, "Success", f"Vault restored successfully! ✅\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
                              break # Done
                              
                          except Requires2FAError:
                              # 🔐 2FA Required for Restore
                              from gui.modern_dialogs import ask_otp
                              otp_code = ask_otp(
-                                 temp_root, 
+                                 root, 
                                  "2FA Required", 
                                  "Enter your 2FA Code (Authenticator):",
                                  ok_label="Verify Code"
@@ -142,40 +151,30 @@ def main():
                              try:
                                  # Retry with OTP
                                  restore_from_vault(pwd, backup_path, clear_existing=True, otp_code=otp_code)
-                                 show_info(temp_root, "Success", f"Vault restored successfully! ✅\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
+                                 show_info(root, "Success", f"Vault restored successfully! ✅\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
                                  break
                              except Invalid2FAError:
-                                 show_error(temp_root, "Failed", "❌ Invalid 2FA Code.")
+                                 show_error(root, "Failed", "❌ Invalid 2FA Code.")
                              except Exception as e:
-                                 show_error(temp_root, "Failed", f"❌ Restore Failed: {e}")
+                                 show_error(root, "Failed", f"❌ Restore Failed: {e}")
                                  
                          except Exception:
                              if remaining > 0:
-                                 show_error(temp_root, "Decryption Failed", f"❌ Incorrect Password.\n\n{remaining} attempts remaining.")
+                                 show_error(root, "Decryption Failed", f"❌ Incorrect Password.\n\n{remaining} attempts remaining.")
                              else:
-                                 show_error(temp_root, "Restore Failed", "❌ Incorrect Password.\n\nBackup could not be decrypted.")
+                                 show_error(root, "Restore Failed", "❌ Incorrect Password.\n\nBackup could not be decrypted.")
                 
-                temp_root.destroy()
             except Exception as e:
                 print(f"Auto-Restore Error: {e}") 
 
 
-    # Setup Root
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1) # 🖥️ Make DPI aware
-    except Exception:
-        pass # Fallback for non-Windows or older Windows
-
-    root = tk.Tk()
-    root.withdraw() # Hide initially
-    
-    # 📏 Geometry & Sizing
+    # 📏 Geometry & Sizing (Configure main root now)
     root.geometry("1200x800")
     root.minsize(1100, 750) 
     root.resizable(True, True)
     current_theme = get_theme()
     apply_title_bar_theme(root, current_theme == "dark")
-    set_app_icon(root)
+    # set_app_icon(root) # Already set above
 
     # Late imports to avoid circular deps
     from gui.login_screen import ModernLoginScreen

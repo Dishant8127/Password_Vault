@@ -98,6 +98,8 @@ class ModernDialog(tk.Toplevel):
                 if step > steps:
                     self.geometry(f"{target_width}x{target_height}+{self.winfo_x()}+{self.winfo_y()}")
                     self.attributes("-alpha", 1.0)
+                    # 🔧 Fix: Ensure title bar theme is applied once window is fully visible
+                    apply_title_bar_theme(self, self.current_theme == "dark")
                     return
                 
                 progress = step / steps
@@ -192,137 +194,7 @@ class ModernDialog(tk.Toplevel):
         pass
 
 
-class ModernInputDialog(ModernDialog):
-    """Modern input dialog with theme support"""
-    
-    def __init__(self, parent, title, prompt, password=False, width=450, height=180, step=None, ok_label="OK"):
-        self.result = None
-        self.password = password
-        super().__init__(parent, title, width, height, step=step)
-        
-        # Title
-        title_font = font.Font(family="Segoe UI", size=14, weight="bold")
-        title_label = tk.Label(
-            self.container,
-            text=title,
-            font=title_font,
-            bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['fg']
-        )
-        title_label.pack(anchor="w", pady=(0, 12))
-        
-        # Prompt
-        prompt_label = tk.Label(
-            self.container,
-            text=prompt,
-            font=font.Font(family="Segoe UI", size=10),
-            bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['fg_secondary'],
-            wraplength=400,
-            justify="left"
-        )
-        prompt_label.pack(anchor="w", pady=(0, 16))
-        
-        # Input frame
-        input_frame = ttk.Frame(self.container)
-        input_frame.pack(fill="x", pady=(0, 20))
-        
-        self.input_var = tk.StringVar()
-        
-        # Show/Hide button for password
-        if password:
-            self._showing = False
-            self.toggle_btn = tk.Button(
-                input_frame,
-                text="👁",
-                font=font.Font(family="Segoe UI", size=10),
-                bg=self.theme_colors['bg_card'],
-                fg=self.theme_colors['fg'],
-                relief="flat",
-                bd=1,
-                highlightbackground=self.theme_colors['border'],
-                highlightthickness=1,
-                activebackground=self.theme_colors['bg_secondary'],
-                activeforeground=self.theme_colors['fg'],
-                cursor="hand2",
-                command=self._toggle_password,
-                padx=12,
-                pady=4
-            )
-            self.toggle_btn.pack(side="right", padx=(8, 0))
 
-        self.input_entry = ttk.Entry(
-            input_frame,
-            textvariable=self.input_var,
-            width=40,
-            show="●" if password else ""
-        )
-        self.input_entry.pack(side="left", fill="x", expand=True)
-        self.input_entry.focus_set()
-        
-        # Buttons
-        btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
-        btn_frame.pack(fill="x")
-        
-        ok_btn = tk.Button(
-            btn_frame,
-            text=ok_label,
-            font=font.Font(family="Segoe UI", size=10, weight="bold"),
-            bg=self.theme_colors['button_bg'],
-            fg=self.theme_colors['button_fg'],
-            relief="flat",
-            bd=0,
-            activebackground=self.theme_colors['button_hover'],
-            activeforeground=self.theme_colors['button_fg'],
-            cursor="hand2",
-            command=self._ok,
-            padx=24,
-            pady=8
-        )
-        ok_btn.pack(side="right", padx=(8, 0))
-        
-        cancel_btn = tk.Button(
-            btn_frame,
-            text="Cancel",
-            font=font.Font(family="Segoe UI", size=10),
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg'],
-            relief="flat",
-            bd=1,
-            highlightbackground=self.theme_colors['border'],
-            highlightthickness=1,
-            activebackground=self.theme_colors['bg_secondary'],
-            activeforeground=self.theme_colors['fg'],
-            cursor="hand2",
-            command=self._cancel,
-            padx=24,
-            pady=8
-        )
-        cancel_btn.pack(side="right")
-        
-        # Bind Enter key
-        self.input_entry.bind("<Return>", lambda e: self._ok())
-        self.bind("<Escape>", lambda e: self._cancel())
-    
-    def _toggle_password(self):
-        """Toggle password visibility"""
-        if self._showing:
-            self.input_entry.config(show="●")
-            self.toggle_btn.config(text="👁")
-        else:
-            self.input_entry.config(show="")
-            self.toggle_btn.config(text="🙈")
-        self._showing = not self._showing
-    
-    def _ok(self):
-        """OK button clicked"""
-        self.result = self.input_var.get()
-        self.destroy()
-    
-    def _cancel(self):
-        """Cancel button clicked"""
-        self.result = None
-        self.destroy()
 
 
 class ModernConfirmDialog(ModernDialog):
@@ -1381,7 +1253,7 @@ class ModernGeneratedPasswordDialog(ModernDialog):
         # Message
         msg_lbl = tk.Label(
             content_frame,
-            text=f"Copy password to clipboard?\nThe clipboard will be cleared automatically after 45 seconds.",
+            text=f"Copy password to clipboard?\nThe clipboard will be cleared automatically after 15 seconds.",
             font=font.Font(family="Segoe UI", size=11),
             bg=self.theme_colors['bg_secondary'],
             fg=self.theme_colors['fg'],

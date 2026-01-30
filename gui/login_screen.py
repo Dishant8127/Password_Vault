@@ -12,7 +12,7 @@ from tkinter import ttk, font
 from gui.theme import get_theme, get_theme_colors
 import os
 import ctypes
-from gui.components.buttons import GradientButton
+from gui.components.buttons import ModernButton
 
 
 class ModernLoginScreen:
@@ -257,29 +257,23 @@ class ModernLoginScreen:
         button_frame = tk.Frame(content, bg=self.theme_colors['bg_card'])
         button_frame.pack(fill="x", pady=(24, 0))
         
-        self.login_btn = GradientButton(
+        
+        # Use ModernButton for consistency and reliability
+        self.login_btn = ModernButton(
             button_frame,
             text="Unlock Vault",
             command=self._handle_login,
             width=300,
             height=45,
-            color_start="#00E5FF", # Cyan
-            color_end="#2979FF"    # Blue
+            bg_color="#00E5FF", # Cyan to Blue specific
+             hover_color="#2979FF",
+             parent_bg=self.theme_colors['bg_card'],
+             shape="rect"
         )
         self.login_btn.pack()
         
-        # Footer Info
-        footer_text = "Press Enter ↵ to unlock\nVault auto-locks after idle"
-        idle_font = font.Font(family="Segoe UI", size=8)
-        self.info_label = tk.Label(
-            content,
-            text=footer_text,
-            font=idle_font,
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg_secondary'],
-            justify="center"
-        )
-        self.info_label.pack(pady=(16, 0))
+        # Footer Info (Removed per user request)
+        # footer_text = "Press Enter ↵ to unlock\nVault auto-locks after idle"
         
         # Initially set card opacity to 0 for animation (if supported)
         try:
@@ -371,7 +365,7 @@ class ModernLoginScreen:
         r1, g1, b1 = r1//256, g1//256, b1//256
         r2, g2, b2 = r2//256, g2//256, b2//256
         
-        steps = 100 # Smooth enough
+        steps = 20 # Optimized for performance (visually similar)
         for i in range(steps):
              r = int(r1 + (r2 - r1) * i / steps)
              g = int(g1 + (g2 - g1) * i / steps)

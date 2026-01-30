@@ -32,7 +32,7 @@ from gui.otp_controller import enable_otp, disable_otp
 from gui.auth_controller import change_master_password, open_decoy_settings, trigger_emergency_lockdown
 from gui.recovery_ui import regenerate_recovery_codes
 from gui.modern_dialogs import ask_yesno, show_info, ask_string, show_error, show_toast
-from gui.components.buttons import StyledButton
+from gui.components.buttons import StyledButton, ModernButton
 
 
 try:
@@ -349,10 +349,13 @@ class SecurityHealthScreen:
             lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
         )
         
-        canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw", width=canvas.winfo_reqwidth())
+        self.frame_id = canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
         
-        # Update canvas frame width on window resize
-        wrapper.bind("<Configure>", lambda e: canvas.itemconfig(canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw"), width=e.width))
+        # Update canvas frame width on canvas resize (to fit width)
+        def _configure_frame(event):
+             canvas.itemconfig(self.frame_id, width=event.width)
+             
+        canvas.bind("<Configure>", _configure_frame)
 
         canvas.configure(yscrollcommand=scrollbar.set)
         
@@ -360,7 +363,7 @@ class SecurityHealthScreen:
         footer_frame = tk.Frame(wrapper, bg=self.theme_colors['bg_secondary'])
         footer_frame.pack(side="bottom", fill="x", pady=20) # Reduced bottom padding to 10px
         
-        StyledButton(footer_frame, text="← Back to Dashboard", command=self._go_back).pack()
+        ModernButton(footer_frame, text="← Back to Dashboard", command=self._go_back, width=220, height=45).pack()
         
         # Hover effect removed - handled by StyledButton
         pass
@@ -476,7 +479,7 @@ class SecurityHealthScreen:
              if self.otp_enabled:
                  otp_feat['btn'].config(text="DISABLE 2FA", bg="#e74c3c")
              else:
-                 otp_feat['btn'].config(text="ENABLE 2FA", bg="#27ae60")
+                 otp_feat['btn'].config(text="ENABLE 2FA", bg="#3498db")
 
     def _draw_content(self):
         """Draw all content widgets into scrollable frame"""

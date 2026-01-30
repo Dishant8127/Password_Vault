@@ -224,7 +224,48 @@ class VaultRow(tk.Frame):
         
         for w in [self.fav_lbl, self.service_lbl, self.login_lbl, self.time_lbl, self.eye_btn]:
             w.config(bg=color)
-        # Badge bg is NOT updated to preserve its color
+    def update_data(self, new_data):
+        """Update row content efficiently without recreation"""
+        if self.entry_data == new_data:
+            return # No changes
+            
+        old_data = self.entry_data
+        self.entry_data = new_data
+        
+        # 1. Fav Icon
+        is_fav = new_data.get('favorite', False)
+        if old_data.get('favorite') != is_fav:
+            self.fav_lbl.config(text="⭐" if is_fav else "")
+            
+        # 2. Service & Login
+        if old_data.get('service') != new_data.get('service'):
+            self.service_lbl.config(text=new_data.get('service', 'Unknown'))
+            # Regenerate avatar color if service name changed
+            self.avatar.service_name = new_data.get('service', 'Unknown')
+            self.avatar.render()
+            
+        if old_data.get('login') != new_data.get('login'):
+            # Only update if not currently revealed or just reset it
+            self.login_lbl.config(text=new_data.get('login', ''))
+            self.password_raw = new_data.get('password', '')
+            if self.is_revealed:
+                # If revealed, update the revealed text too? 
+                # Or just reset to hidden for security on update
+                self.is_revealed = False
+                self.eye_btn.config(text="👁", fg=self.theme_colors['fg_secondary'])
+                self.login_lbl.config(fg=self.theme_colors['fg_secondary'])
+        
+        # 3. Password / Eye
+        if old_data.get('password') != new_data.get('password'):
+             self.password_raw = new_data.get('password', '')
+             
+        # 4. Strength Badge
+        if old_data.get('strength_text') != new_data.get('strength_text'):
+             self.badge_lbl.config(text=new_data.get('strength_text', ''), bg=new_data.get('strength_color', '#95a5a6'))
+             
+        # 5. Time
+        if old_data.get('updated') != new_data.get('updated'):
+             self.time_lbl.config(text=new_data.get('updated', ''))
 
 
 class VaultList(tk.Frame):
@@ -304,14 +345,14 @@ class VaultList(tk.Frame):
         self.canvas.yview_scroll(int(-1*(event.delta/120)), "units")
 
     def render(self, entries):
-        # clean up
-        for widget in self.scroll_frame.winfo_children():
-            widget.destroy()
-        self.rows.clear()
+        # Smart Rendering (Diff) to prevent flickering
         
-        # Render rows
         if not entries:
-            # Empty State
+            # Clear all
+            for widget in self.scroll_frame.winfo_children():
+                widget.destroy()
+            self.rows.clear()
+            
             tk.Label(
                 self.scroll_frame, 
                 text="No passwords found", 
@@ -321,21 +362,48 @@ class VaultList(tk.Frame):
             ).pack(pady=40)
             return
 
-        for entry in entries:
-             row = VaultRow(
-                 self.scroll_frame, 
-                 entry, 
-                 self.theme_colors, 
-                 self.handle_row_click,
-                 self.on_double_click,
-                 self.on_right_click
-             )
-             row.pack(fill="x", pady=2, padx=5) # Gap between rows
-             self.rows[entry['id']] = row
+        # 1. Identify IDs
+        current_ids = set(self.rows.keys())
+        new_ids = {e['id'] for e in entries}
         
-        # Restore selection if possible
+        # 2. Remove deleted rows
+        to_remove = current_ids - new_ids
+        for mid in to_remove:
+            self.rows[mid].destroy()
+            del self.rows[mid]
+            
+        # 3. Update existing or Create new
+        # We must repack ALL rows to ensure correct sort order
+        # So we unpack all first? Or just pack in order. 
+        # Pack order determines display order.
+        
+        for widget in self.scroll_frame.winfo_children():
+            widget.pack_forget()
+            
+        for entry in entries:
+            eid = entry['id']
+            if eid in self.rows:
+                # Update
+                row = self.rows[eid]
+                row.update_data(entry)
+            else:
+                # Create
+                row = VaultRow(
+                     self.scroll_frame, 
+                     entry, 
+                     self.theme_colors, 
+                     self.handle_row_click,
+                     self.on_double_click,
+                     self.on_right_click
+                 )
+                self.rows[eid] = row
+            
+            # Pack in order
+            self.rows[eid].pack(fill="x", pady=2, padx=5)
+        
+        # Restore selection highlight
         if self.selected_id and self.selected_id in self.rows:
-            self.handle_row_click(self.selected_id)
+            self.rows[self.selected_id].set_selected(True)
 
     def handle_row_click(self, entry_id):
         # Deselect old

@@ -2,7 +2,7 @@ import tkinter as tk
 from gui.theme import get_theme_colors
 
 class StyledButton(tk.Button):
-    def __init__(self, parent, text, command, button_type="primary", width=None, icon=None, theme_colors=None):
+    def __init__(self, parent, text, command, button_type="primary", width=None, icon=None, theme_colors=None, padx=16, pady=8):
         self.button_type = button_type
         self.theme_colors = theme_colors or get_theme_colors()
         self.original_width = width
@@ -22,8 +22,8 @@ class StyledButton(tk.Button):
             relief="flat",
             bd=0,
             cursor="hand2",
-            padx=16,
-            pady=8,
+            padx=padx,
+            pady=pady,
             width=width
         )
         
@@ -98,6 +98,137 @@ class GradientButton(tk.Canvas):
         self.bind("<Leave>", self._on_leave)
         self.bind("<Button-1>", self._on_press)
         self.bind("<ButtonRelease-1>", self._on_release)
+
+    def _draw(self):
+        self.delete("all")
+        # Draw gradient manually or simplified
+        # For performance, we'll use a solid pill shape with gradient approximation or just solid colors if complex
+        # But actually, let's keep it simple for now or implement if needed. 
+        # Since we are moving ModernButton, let's just accept ModernButton is better for the user request.
+        pass
+
+    def _on_enter(self, e): pass
+    def _on_leave(self, e): pass
+    def _on_press(self, e): pass
+    def _on_release(self, e): pass
+
+
+class ModernButton(tk.Canvas):
+    """
+    Modern Pill-Shaped Button with animations.
+    Uses Canvas to draw smooth rounded corners.
+    """
+    def __init__(self, parent, text, command=None, image=None, bg_color="#3498db", hover_color="#2980b9", fg_color="white", width=220, height=50, font_size=11, parent_bg=None, shape="pill"):
+        # Determine parent background color safely
+        if parent_bg is None:
+            try:
+                parent_bg = parent['bg']
+            except tk.TclError:
+                parent_bg = parent.cget('background') if hasattr(parent, 'cget') and 'background' in parent.keys() else "#2b2b2b"
+
+        super().__init__(parent, width=width, height=height, bg=parent_bg, highlightthickness=0)
+        self.command = command
+        self.bg_color = bg_color
+        self.hover_color = hover_color
+        self.fg_color = fg_color
+        self.shape = shape
+        
+        self.text = text
+        self.image = image
+        self.font = ("Segoe UI", font_size, "bold")
+        
+        # State
+        self.is_hovering = False
+        
+        # Init Draw
+        self.render()
+        
+        # Bindings
+        self.bind("<Enter>", self.on_enter)
+        self.bind("<Leave>", self.on_leave)
+        self.bind("<Button-1>", self.on_click)
+
+    def render(self):
+        self.delete("all")
+        w = int(self['width'])
+        h = int(self['height'])
+        
+        # 1. Background
+        if self.shape == "rect" or self.shape == "square":
+            # Rectangular (Sharp corners) using butt cap
+            # Line in center, width=height
+            self.bg_id = self.create_line(
+                0, h/2,
+                w, h/2,
+                width=h,
+                fill=self.bg_color,
+                capstyle="butt",
+                tags="action"
+            )
+        else:
+            # Pill Shape (Default)
+            radius = h / 2
+            self.bg_id = self.create_line(
+                radius, h/2,
+                w - radius, h/2,
+                width=h,
+                fill=self.bg_color,
+                capstyle="round",
+                tags="action"
+            )
+        
+        # 2. Content
+        cx, cy = w/2, h/2
+        
+        if self.image:
+             # Measure content
+             try:
+                 from tkinter import font
+                 icon_w = self.image.width()
+             except:
+                 icon_w = 24
+                 
+             f = font.Font(font=self.font)
+             text_w = f.measure(self.text)
+             
+             gap = 12
+             total_w = icon_w + gap + text_w
+             
+             start_x = (w - total_w) / 2
+             icon_x = start_x + (icon_w / 2)
+             text_x = start_x + icon_w + gap
+             
+             self.icon_id = self.create_image(icon_x, cy, image=self.image, anchor="center", tags="action")
+             self.text_id = self.create_text(text_x, cy, text=self.text, fill=self.fg_color, font=self.font, anchor="w", tags="action")
+        else:
+             self.text_id = self.create_text(cx, cy, text=self.text, fill=self.fg_color, font=self.font, tags="action")
+
+    def on_enter(self, e):
+        self.is_hovering = True
+        self.itemconfig(self.bg_id, fill=self.hover_color)
+
+    def on_leave(self, e):
+        self.is_hovering = False
+        self.itemconfig(self.bg_id, fill=self.bg_color)
+            
+    def on_click(self, e):
+        # Ripple Effect
+        self.itemconfig(self.bg_id, fill="white")
+        if hasattr(self, 'text_id'):
+            self.itemconfig(self.text_id, fill=self.bg_color)
+            
+        def restore():
+            if self.is_hovering:
+                self.itemconfig(self.bg_id, fill=self.hover_color)
+            else:
+                self.itemconfig(self.bg_id, fill=self.bg_color)
+            if hasattr(self, 'text_id'):
+                self.itemconfig(self.text_id, fill=self.fg_color)
+            
+            if self.command:
+                self.command()
+
+        self.after(100, restore)
         
     def _draw(self):
         self.delete("all")

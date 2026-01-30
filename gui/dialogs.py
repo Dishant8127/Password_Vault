@@ -325,6 +325,7 @@ class AddEditDialog(simpledialog.Dialog):
                 color=self.theme_colors['fg_secondary'],
                 fg=self.theme_colors['fg'],
                 bg=self.theme_colors['entry_bg'],
+                insertbackground=self.theme_colors['entry_fg'], # Fix cursor color
                 relief="flat",
                 highlightthickness=1,
                 highlightbackground=self.theme_colors['border']
@@ -351,6 +352,7 @@ class AddEditDialog(simpledialog.Dialog):
                 color=self.theme_colors['fg_secondary'],
                 fg=self.theme_colors['fg'],
                 bg=self.theme_colors['entry_bg'],
+                insertbackground=self.theme_colors['entry_fg'], # Fix cursor color
                 relief="flat",
                 highlightthickness=1,
                 highlightbackground=self.theme_colors['border']
