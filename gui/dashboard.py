@@ -162,6 +162,8 @@ def calculate_security_health(total, weak):
 from gui.components.buttons import ModernButton
 
 
+from PIL import Image, ImageTk
+
 class DashboardScreen:
     """
     Modern dashboard screen showing vault statistics
@@ -180,34 +182,31 @@ class DashboardScreen:
         self.current_theme = get_theme()
         self.theme_colors = get_theme_colors(self.current_theme)
         
-        # Load Icons (Colorful)
+        # Load Icons (Colorful) with Resize
         asset_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets")
-        try:
-            self.icon_key = tk.PhotoImage(file=os.path.join(asset_dir, "icon_key.png"))
-            self.icon_weak = tk.PhotoImage(file=os.path.join(asset_dir, "icon_weak.png"))
-            self.icon_fav = tk.PhotoImage(file=os.path.join(asset_dir, "icon_favorite.png"))
-            self.icon_backup = tk.PhotoImage(file=os.path.join(asset_dir, "icon_backup.png"))
-            self.icon_hand = tk.PhotoImage(file=os.path.join(asset_dir, "icon_hand.png"))
-            
-            # Small icons for buttons
-            self.icon_key_small = self.icon_key.subsample(2, 2)
-            self.icon_weak_small = self.icon_weak.subsample(2, 2)
-            self.icon_fav_small = self.icon_fav.subsample(2, 2)
-            self.icon_backup_small = self.icon_backup.subsample(2, 2)
-            # icon_hand is already 48x48
-            
-        except Exception:
-            # Fallback if valid PNGs missing
-            self.icon_key = None
-            self.icon_weak = None
-            self.icon_fav = None
-            self.icon_backup = None
-            self.icon_hand = None
-            self.icon_key_small = None
-            self.icon_weak_small = None
-            self.icon_fav_small = None
-            self.icon_backup_small = None
-            # self.icon_hand_small = None (Removed)
+        
+        def load_icon(name, size=(64, 64)):
+            try:
+                path = os.path.join(asset_dir, name)
+                if os.path.exists(path):
+                     pil_img = Image.open(path)
+                     pil_img = pil_img.resize(size, Image.Resampling.LANCZOS)
+                     return ImageTk.PhotoImage(pil_img)
+            except Exception:
+                pass
+            return None
+
+        self.icon_key = load_icon("icon_key.png")
+        self.icon_weak = load_icon("icon_weak.png")
+        self.icon_fav = load_icon("icon_favorite.png")
+        self.icon_backup = load_icon("icon_backup.png")
+        self.icon_hand = load_icon("icon_hand.png", size=(48, 48)) # Hand slightly smaller
+        
+        # Small icons for buttons (32x32)
+        self.icon_key_small = load_icon("icon_key.png", size=(24, 24))
+        self.icon_weak_small = load_icon("icon_weak.png", size=(24, 24))
+        self.icon_fav_small = load_icon("icon_favorite.png", size=(24, 24))
+        self.icon_backup_small = load_icon("icon_backup.png", size=(24, 24))
         
         # Configure root
         self.root.title("Password_Vault - Dashboard")

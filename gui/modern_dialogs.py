@@ -571,13 +571,23 @@ class ModernInputDialog(ModernDialog):
              def check_caps(event):
                  # Check simple lock state (may vary by OS/driver but standard enough)
                  # 0x0002 is generic lock mask
-                 if event.state & 0x0002:
-                     self.caps_lbl.place(in_=input_frame, relx=1.0, rely=1.0, y=4, anchor="ne")
-                 else:
-                     self.caps_lbl.place_forget()
+                 try:
+                     state = event.state
+                     if isinstance(state, str):
+                         if state.isdigit():
+                             state = int(state)
+                         else:
+                             return # Cannot process non-numeric string state
+                             
+                     if state & 0x0002:
+                         self.caps_lbl.place(in_=input_frame, relx=1.0, rely=1.0, y=4, anchor="ne")
+                     else:
+                         self.caps_lbl.place_forget()
+                 except (TypeError, ValueError, AttributeError):
+                     pass
                      
-             self.input_entry.bind("<KeyPress>", check_caps)
-             self.input_entry.bind("<FocusIn>", lambda e: check_caps(e) or set_border(self.theme_colors['button_bg']))
+             self.input_entry.bind("<KeyPress>", check_caps, add="+")
+             self.input_entry.bind("<FocusIn>", check_caps, add="+")
 
         # Focus Highlighting
         def set_border(color):
@@ -586,8 +596,8 @@ class ModernInputDialog(ModernDialog):
             except:
                 pass
 
-        self.input_entry.bind("<FocusIn>", lambda e: set_border(self.theme_colors['button_bg']))
-        self.input_entry.bind("<FocusOut>", lambda e: set_border(self.theme_colors['border']))
+        self.input_entry.bind("<FocusIn>", lambda e: set_border(self.theme_colors['button_bg']), add="+")
+        self.input_entry.bind("<FocusOut>", lambda e: set_border(self.theme_colors['border']), add="+")
 
         # --- Confirm Password Field (if enabled) ---
         if confirm_password:

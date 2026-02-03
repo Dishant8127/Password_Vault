@@ -123,7 +123,11 @@ class SecurityHealthScreen:
         # New Colorful Icons
         self.icon_notification = load_icon("icon_bell.png")
         self.icon_alert = load_icon("icon_siren.png")
+        self.icon_notification = load_icon("icon_bell.png")
+        self.icon_alert = load_icon("icon_siren.png")
         self.icon_devices = load_icon("icon_devices.png")
+        self.icon_key = load_icon("icon_key.png")
+        self.icon_privacy = load_icon("icon_privacy.png")
         
         # Get security stats
         self.weak_passwords = get_weak_passwords_count(fernet, fake_mode)
@@ -664,33 +668,46 @@ class SecurityHealthScreen:
         # Note: Trusted Devices will be rendered here via _render_section logic if we pass empty list but prompt trusted devices
         
         # Render Logic
-        self._render_section(main_frame, "🔑 Account Protection", account_features)
-        self._render_section(main_frame, "💾 Backup & Recovery", backup_features)
-        self._render_section(main_frame, "🧹 Privacy Controls", privacy_features)
+        # Render Logic
+        self._render_section(main_frame, "Account Protection", account_features, icon_image=self.icon_key)
+        self._render_section(main_frame, "Backup & Recovery", backup_features, icon_image=self.icon_cloud)
+        self._render_section(main_frame, "Privacy Controls", privacy_features, icon_image=self.icon_privacy)
         
         # Trusted Devices Section (Renamed slightly for clarity if it's just devices now)
-        self._render_section(main_frame, "📱 Trusted Devices", emergency_features, include_trusted_devices=True)
+        self._render_section(main_frame, "Trusted Devices", emergency_features, icon_image=self.icon_devices, include_trusted_devices=True)
         
         # --- BREACH PROTOCOL (ISOLATED) ---
         if not self.fake_mode:
              self._render_breach_protocol(main_frame)
        
-    def _render_section(self, parent, title, features, include_trusted_devices=False):
+    def _render_section(self, parent, title, features, icon_image=None, include_trusted_devices=False):
         if not features and not include_trusted_devices: return
 
         # Section Container
         section_frame = tk.Frame(parent, bg=self.theme_colors['bg_secondary'])
         section_frame.pack(fill="x", pady=(10, 20))
         
-        # Header
+        # Header Row
+        header_row = tk.Frame(section_frame, bg=self.theme_colors['bg_secondary'])
+        header_row.pack(anchor="w", pady=(0, 10))
+
+        # Icon (Image or fallback)
+        if icon_image:
+             tk.Label(
+                 header_row, 
+                 image=icon_image, 
+                 bg=self.theme_colors['bg_secondary']
+             ).pack(side="left", padx=(0, 10))
+
+        # Header Text
         header = tk.Label(
-            section_frame, 
+            header_row, 
             text=title, 
             font=("Segoe UI", 16, "bold"),
             bg=self.theme_colors['bg_secondary'],
             fg=self.theme_colors['fg']
         )
-        header.pack(anchor="w", padx=0, pady=(0, 10))
+        header.pack(side="left")
         
         # Grid Container
         grid_frame = tk.Frame(section_frame, bg=self.theme_colors['bg_secondary'])

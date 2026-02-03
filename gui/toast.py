@@ -114,19 +114,18 @@ class ToastNotification:
                         full_path = os.path.join(ASSET_DIR, self.image)
                         if os.path.exists(full_path):
                             try:
-                                img_obj = tk.PhotoImage(file=full_path)
-                                # Resize if too big? Standard is 64x64, might need 32x32 for toast?
-                                # Toast height is 80. 64x64 fits gracefully.
-                                # Let's subsample if needed, but 64 should be okay.
-                                # Actually font size 18 text is roughly 30px height.
-                                # 64px might be big. Let's try subsample(2,2) to make it 32x32 if it's 64.
-                                if img_obj.width() > 48:
-                                    img_obj = img_obj.subsample(2, 2)
+                                # Use PIL for high-quality resize
+                                from PIL import Image, ImageTk
+                                pil_img = Image.open(full_path)
+                                # Resize to standard toast icon size (32x32)
+                                pil_img = pil_img.resize((32, 32), Image.Resampling.LANCZOS)
+                                img_obj = ImageTk.PhotoImage(pil_img)
+                                
                                 ToastNotification._image_cache[self.image] = img_obj
                             except:
                                 pass
                 else:
-                    # Assumed to be PhotoImage
+                    # Assumed to be PhotoImage (or PIL PhotoImage)
                     img_obj = self.image
 
                 if img_obj:

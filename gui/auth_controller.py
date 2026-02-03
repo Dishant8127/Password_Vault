@@ -356,15 +356,7 @@ def change_master_password(self):
     # No need to manually check match, dialog handles it internally
     
     # 3️⃣ Re-encrypt all entries with new key
-    try:
-        if self.db_manager.change_master_password(self.master_password, new_password):
-            self.master_password = new_password
-            from gui.toast import show_toast
-            show_toast(self.root, "✅ Master password updated successfully!", "success", duration=4000)
-        else:
-            show_error(self.root, "Error", "Failed to update master password.")
-    except Exception as e:
-        show_error(self.root, "Error", f"An error occurred: {str(e)}")
+
 
     # 4️⃣ Re-encrypt all entries with new key
     try:
@@ -372,7 +364,7 @@ def change_master_password(self):
         old_f = build_fernet(derive_key(self.master_password, salt))
 
         new_salt = os.urandom(16)
-        new_f = build_fernet(derive_key(new1, new_salt))
+        new_f = build_fernet(derive_key(new_password, new_salt))
 
         conn = sqlite3.connect(DB_FILE)
         c = conn.cursor()
@@ -465,7 +457,7 @@ def change_master_password(self):
         conn.close()
 
         # update runtime keys
-        self.master_password = new1
+        self.master_password = new_password
         self.fernet = new_f
 
         # backup

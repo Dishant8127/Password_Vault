@@ -55,6 +55,7 @@ class NativePlaceholderEntry(tk.Entry):
         self.placeholder = placeholder
         self.placeholder_color = color
         self.default_fg_color = kwargs.get('fg', 'black')
+        self._is_placeholder_active = False
 
         self.bind("<FocusIn>", self.foc_in)
         self.bind("<FocusOut>", self.foc_out)
@@ -62,13 +63,20 @@ class NativePlaceholderEntry(tk.Entry):
         self.put_placeholder()
 
     def put_placeholder(self):
-        self.insert(0, self.placeholder)
-        self['fg'] = self.placeholder_color
+        # Verify if empty logic or just force logic?
+        # Usually checking if empty is better to avoid overwriting existing data
+        # created by external var set. But init assumes empty.
+        current_text = self.get()
+        if not current_text:
+            self.insert(0, self.placeholder)
+            self['fg'] = self.placeholder_color
+            self._is_placeholder_active = True
 
     def foc_in(self, *args):
-        if self['fg'] == self.placeholder_color:
+        if self._is_placeholder_active:
             self.delete('0', 'end')
             self['fg'] = self.default_fg_color
+            self._is_placeholder_active = False
 
     def foc_out(self, *args):
         if not self.get():
@@ -76,6 +84,6 @@ class NativePlaceholderEntry(tk.Entry):
 
     def get_valid_text(self):
         """Returns empty string if placeholder is showing, otherwise text"""
-        if self['fg'] == self.placeholder_color:
+        if self._is_placeholder_active:
             return ""
         return self.get()
