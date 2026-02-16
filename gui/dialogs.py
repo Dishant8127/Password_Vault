@@ -9,7 +9,7 @@ Dialog windows for Password_Vault GUI
 
 import tkinter as tk
 from tkinter import ttk, simpledialog
-from gui.components.buttons import GradientButton
+from gui.components.buttons import GradientButton, ModernCheckbutton
 from gui.components.entries import NativePlaceholderEntry
 from gui.components.tooltips import ToolTip
 from datetime import datetime
@@ -518,13 +518,13 @@ class AddEditDialog(simpledialog.Dialog):
 
         # Checkboxes
         self.use_upper = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts_frame, text="ABC", variable=self.use_upper).pack(side="left", padx=4)
+        ModernCheckbutton(opts_frame, text="ABC", variable=self.use_upper).pack(side="left", padx=4)
         
         self.use_digits = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts_frame, text="123", variable=self.use_digits).pack(side="left", padx=4)
+        ModernCheckbutton(opts_frame, text="123", variable=self.use_digits).pack(side="left", padx=4)
         
         self.use_symbols = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts_frame, text="#$%", variable=self.use_symbols).pack(side="left", padx=4)
+        ModernCheckbutton(opts_frame, text="#$%", variable=self.use_symbols).pack(side="left", padx=4)
         
         # Action Row
         action_frame = tk.Frame(gen_frame, bg=self.theme_colors['bg_secondary'])
@@ -539,7 +539,7 @@ class AddEditDialog(simpledialog.Dialog):
         
         # Auto-copy
         self.auto_copy = tk.BooleanVar(value=True)
-        ttk.Checkbutton(action_frame, text="Auto-copy", variable=self.auto_copy).pack(side="left", padx=8)
+        ModernCheckbutton(action_frame, text="Auto-copy", variable=self.auto_copy).pack(side="left", padx=8)
 
         # =========================================================
         # 📝 Group 4: NOTES

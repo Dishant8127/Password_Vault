@@ -801,6 +801,25 @@ class VaultGUI:
                 arrowcolor=[('active', theme_colors['fg_secondary'])]
             )
             
+            # Combobox Styling (Remove selection highlight)
+            style.configure(
+                'TCombobox',
+                background=theme_colors['bg_secondary'], # Arrow button
+                foreground=theme_colors['entry_fg'],
+                fieldbackground=theme_colors['entry_bg'], # Background when inactive
+                arrowcolor=theme_colors['fg'],
+                selectbackground=theme_colors['entry_bg'], # Eliminate blue selection on focus
+                selectforeground=theme_colors['entry_fg'],
+                borderwidth=0
+            )
+            style.map(
+                'TCombobox', 
+                fieldbackground=[('readonly', theme_colors['entry_bg']), ('disabled', theme_colors['bg'])],
+                selectbackground=[('readonly', theme_colors['entry_bg']), ('!readonly', theme_colors['entry_bg'])],
+                selectforeground=[('readonly', theme_colors['entry_fg']), ('!readonly', theme_colors['entry_fg'])],
+                foreground=[('disabled', theme_colors['fg_secondary'])]
+            )
+            
             # Configure Combobox Dropdown (Popdown)
             self.root.option_add('*TCombobox*Listbox.background', theme_colors['entry_bg'])
             self.root.option_add('*TCombobox*Listbox.foreground', theme_colors['entry_fg'])

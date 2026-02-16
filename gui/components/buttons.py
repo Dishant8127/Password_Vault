@@ -309,3 +309,84 @@ class ModernButton(tk.Canvas):
             self._draw()
             if self.command:
                 self.command()
+
+
+class ModernCheckbutton(tk.Frame):
+    """
+    Custom Checkbutton using Unicode symbols for better control over appearance.
+    Uses a Frame with two labels (Icon + Text) to prevent size jitter.
+    """
+    def __init__(self, parent, text, variable, bg_color=None, fg_color=None, select_color="#00E5FF", font=("Segoe UI", 10), command=None):
+        import tkinter as tk
+        
+        self.variable = variable
+        self.select_color = select_color
+        self.command = command
+        
+        # Determine colors
+        if bg_color is None:
+             try: bg_color = parent.cget("bg")
+             except: bg_color = "#2b2b2b"
+        if fg_color is None:
+             try: fg_color = parent.cget("fg")
+             except: fg_color = "#ffffff"
+             
+        self.bg_default = bg_color
+        self.fg_default = fg_color
+        
+        super().__init__(parent, bg=self.bg_default, cursor="hand2")
+        
+        # Icon Label (Fixed width to prevent jitter)
+        self.icon_label = tk.Label(
+            self, 
+            text="☐", 
+            font=("Segoe UI", 12), # Slightly larger for icon
+            bg=self.bg_default, 
+            fg=self.fg_default,
+            width=2, # Fixed width!
+            anchor="center",
+            cursor="hand2"
+        )
+        self.icon_label.pack(side="left")
+        
+        # Text Label
+        self.text_label = tk.Label(
+            self, 
+            text=text, 
+            font=font, 
+            bg=self.bg_default, 
+            fg=self.fg_default,
+            cursor="hand2"
+        )
+        self.text_label.pack(side="left")
+        
+        # Bind events to all elements
+        for widget in [self, self.icon_label, self.text_label]:
+            widget.bind("<Button-1>", self.toggle)
+        
+        # Trace variable
+        try:
+            self.variable.trace_add("write", self._update)
+        except AttributeError:
+            self.variable.trace("w", self._update)
+            
+        self._update()
+
+    def toggle(self, event=None):
+        new_val = not self.variable.get()
+        self.variable.set(new_val)
+        if self.command:
+            self.command()
+
+    def _update(self, *args):
+        is_checked = self.variable.get()
+        icon = "☑" if is_checked else "☐"
+        
+        self.icon_label.config(text=icon)
+        
+        if is_checked:
+             self.icon_label.config(fg=self.select_color)
+             self.text_label.config(fg=self.select_color)
+        else:
+             self.icon_label.config(fg=self.fg_default)
+             self.text_label.config(fg=self.fg_default)

@@ -129,10 +129,17 @@ class SecurityHealthScreen:
         self.icon_key = load_icon("icon_key.png")
         self.icon_privacy = load_icon("icon_privacy.png")
         
-        # Get security stats
-        self.weak_passwords = get_weak_passwords_count(fernet, fake_mode)
+        # Device Icons (New)
+        self.icon_device_pc = load_icon("icon_device_pc.png", size=(48, 48))
+        self.icon_device_mobile = load_icon("icon_device_mobile.png", size=(48, 48))
+        
+        # Get security stats (Async Placeholder)
+        self.weak_passwords = 0 # Placeholder until async calc
         self.cloud_backup = is_cloud_backup_enabled()
         self.otp_enabled = is_otp_enabled()
+        
+        # Schedule Async Calculation
+        self.root.after(200, self._calculate_stats_async)
         
         # UI State Storage for seamless updates
         self.ui_state = {
@@ -327,6 +334,25 @@ class SecurityHealthScreen:
             theme_colors=self.theme_colors
         ).pack(anchor="w")
 
+    def _calculate_stats_async(self):
+        """
+        Calculate heavy stats in background (simulated via After for now, 
+        or just delayed to let window render first).
+        Ideally this would be threaded, but even delaying it after mainloop start helps UX significantly.
+        """
+        try:
+            # 1. Heavy Calculation
+            self.weak_passwords = get_weak_passwords_count(self.fernet, self.fake_mode)
+            
+            # 2. Update status of Weak Passwords card
+            # We need to find the specific card. 
+            # Since we don't have direct ref to the card widget easily without rebuilding,
+            # we can just call update_ui_view() which refreshes data-driven elements.
+            self.update_ui_view()
+            
+        except Exception as e:
+            print(f"Error in async calc: {e}")
+
     def _setup_layout(self):
         """Setup the scrollable layout structure"""
         # Main container (Canvas wrapper)
@@ -411,8 +437,8 @@ class SecurityHealthScreen:
         for widget in self.scrollable_frame.winfo_children():
             widget.destroy()
             
-        # 2. Re-fetch stats
-        self.weak_passwords = get_weak_passwords_count(self.fernet, self.fake_mode)
+        # 2. Re-fetch stats (Lightweight only)
+        # self.weak_passwords = ... (Handled by async calc now)
         self.cloud_backup = is_cloud_backup_enabled()
         self.otp_enabled = is_otp_enabled()
         
@@ -424,8 +450,8 @@ class SecurityHealthScreen:
         Seamlessly update UI elements without rebuilding.
         Uses cached references in self.ui_state.
         """
-        # 1. Re-fetch stats
-        self.weak_passwords = get_weak_passwords_count(self.fernet, self.fake_mode)
+        # 1. Re-fetch stats (Lightweight)
+        # weak_passwords is treated as static/cached for this view update to avoid lag
         self.cloud_backup = is_cloud_backup_enabled()
         self.otp_enabled = is_otp_enabled()
         
@@ -1168,11 +1194,14 @@ class SecurityHealthScreen:
             row_idx = idx + 1
             
             # Icon Logic
-            display_icon = "💻" # Default PC
+            display_icon = self.icon_device_pc # Default PC
+            is_image = True
+            
             if "mobile" in d_name.lower() or "phone" in d_name.lower():
-                display_icon = "📱"
+                display_icon = self.icon_device_mobile
             elif "chrome" in d_name.lower():
-                display_icon = "🌐"
+                display_icon = "🌐" # Fallback for now until we generate web icon
+                is_image = False
 
             # Last Active Badge Logic
             last_active_str = time_ago(last)
@@ -1181,7 +1210,10 @@ class SecurityHealthScreen:
             dev_frame = tk.Frame(content, bg=self.theme_colors['bg_card'])
             dev_frame.grid(row=row_idx, column=0, sticky="w", padx=10, pady=8)
             
-            tk.Label(dev_frame, text=display_icon, font=("Segoe UI Emoji", 14), bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg']).pack(side="left", padx=(0, 8))
+            if is_image and display_icon:
+                tk.Label(dev_frame, image=display_icon, bg=self.theme_colors['bg_card']).pack(side="left", padx=(0, 8))
+            else:
+                tk.Label(dev_frame, text=display_icon, font=("Segoe UI Emoji", 14), bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg']).pack(side="left", padx=(0, 8))
             
             # Name Stack
             name_stack = tk.Frame(dev_frame, bg=self.theme_colors['bg_card'])
