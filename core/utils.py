@@ -395,8 +395,37 @@ def get_strength_display(score: int) -> tuple[str, str]:
     Returns: (emoji, text) e.g., ("🟢", "Strong")
     """
     if score >= 80:
-        return ("🟢\ufe0f", "Strong")
+        return ("🟢", "Strong")
     elif score >= 50:
-        return ("🟡\ufe0f", "Medium")
+        return ("🟡", "Medium")
     else:
-        return ("🔴\ufe0f", "Weak")
+        return ("🔴", "Weak")
+
+
+def is_password_old(date_str: str) -> bool:
+    """
+    Check if a password is older than PASSWORD_AGE_LIMIT_DAYS.
+    Handles various ISO formats and timezones safely.
+    """
+    try:
+        from core.config import PASSWORD_AGE_LIMIT_DAYS
+        if not date_str or not isinstance(date_str, str):
+            return False
+            
+        # Handle 'Z' suffix manually for older Python versions or strict ISO
+        if date_str.endswith("Z"):
+            date_str = date_str.replace("Z", "+00:00")
+            
+        dt = datetime.fromisoformat(date_str)
+        
+        # Ensure timezone awareness (assume UTC if naive)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+            
+        now = datetime.now(timezone.utc)
+        age_days = (now - dt).days
+        
+        return age_days >= PASSWORD_AGE_LIMIT_DAYS
+    except Exception:
+        # If parsing fails, don't flag as old (fail safe)
+        return False

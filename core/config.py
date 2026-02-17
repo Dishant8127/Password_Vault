@@ -19,6 +19,7 @@ SALT_KEY = "kdf_salt"             # meta table key (DO NOT CHANGE)
 # ---- Password / Clipboard ----
 DEFAULT_PWD_LENGTH = 16
 CLIPBOARD_CLEAR_SEC = 15          # seconds
+PASSWORD_AGE_LIMIT_DAYS = 90     # days before recommendation to change
 
 # ---- Auto-lock ----
 IDLE_LOCK_MINUTES = 5             # default fallback (override in Security Health)
@@ -92,9 +93,9 @@ def detect_onedrive_path():
 _ONE_DRIVE = detect_onedrive_path()
 
 if _ONE_DRIVE:
-    BACKUP_DIR = os.path.join(_ONE_DRIVE, "Password_vault_backups")
+    BACKUP_DIR = os.path.join(_ONE_DRIVE, "simple_vault_backups")
 else:
-    BACKUP_DIR = os.path.join(str(Path.home()), "Password_vault_backups")
+    BACKUP_DIR = os.path.join(str(Path.home()), "simple_vault_backups")
 
 os.makedirs(BACKUP_DIR, exist_ok=True)
 
@@ -116,7 +117,7 @@ def get_app_dir():
     else:
         base = home / ".local" / "share"
 
-    d = base / "password_vault"
+    d = base / "simple_vault"
     d.mkdir(parents=True, exist_ok=True)
     return d
 

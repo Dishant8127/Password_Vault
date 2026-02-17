@@ -113,6 +113,16 @@ def refresh_list(self):
                 if not payload.get("favorite", False):
                     continue
             
+            # Filter by Old Passwords only
+            old_passwords_only = getattr(self, 'old_passwords_only_var', None)
+            show_old_only = old_passwords_only.get() if old_passwords_only else False
+            
+            if show_old_only:
+                updated_str = payload.get("updated_at") or payload.get("created_at")
+                from core.utils import is_password_old
+                if not is_password_old(updated_str):
+                    continue
+            
             # Filter by category (default to "Personal" if not set)
             if selected_category != "All":
                 entry_category = payload.get("category") or "Personal"
@@ -418,6 +428,41 @@ def edit_selected(self):
 
     dlg = AddEditDialog(self.root, payload, self.fernet)
     if dlg.result:
+        # Check if changes were actually made
+        # We compare relevant fields from payload vs dlg.result
+        # dlg.result contains: service, login, password, url, category, notes, tags (and maybe favorite)
+        
+        has_changes = False
+        common_keys = ["service", "login", "password", "url", "category", "notes", "tags", "favorite"]
+        
+        for key in common_keys:
+            old_val = payload.get(key)
+            new_val = dlg.result.get(key)
+            
+            # Normalize: treat None and "" as same for string fields
+            if old_val is None: old_val = ""
+            if new_val is None: new_val = ""
+            
+            # Special handling for tags (list vs list)
+            if key == "tags":
+                if old_val != new_val:
+                    has_changes = True
+                    break
+            else:
+                 # Standard comparison
+                 if str(old_val) != str(new_val):
+                     has_changes = True
+                     break
+        
+        if not has_changes:
+             show_toast(
+                self.root,
+                "No changes made",
+                "info",
+                duration=2000
+             )
+             return
+
         password = dlg.result.get("password", "")
         
         # Check for weak password
@@ -441,10 +486,16 @@ def edit_selected(self):
                     services += f" and {count - 3} more"
                 show_toast(
                     self.root,
-                    f"⚠ This password is already used in {count} account{'s' if count > 1 else ''}: {services}",
+                    "⚠ This password is already used", # Shortened for toast
                     "warning",
                     duration=5000
                 )
+        
+        # Preserve original creation date if missing in result (though encrypt_entry handles it usually)
+        # We just pass the result to update_entry_db which updates 'updated_at'
+        
+        # Merge ID and other system fields just in case, though update_entry_db mainly needs the encrypted blob
+        # Actually encrypt_entry creates a new blob.
         
         update_entry_db(
             entry_id,

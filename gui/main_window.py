@@ -369,9 +369,29 @@ class VaultGUI:
         )
         self.fav_btn.pack(side="left", padx=(0, 12))
         
+        # Old Passwords Filter
+        self.old_passwords_only_var = tk.BooleanVar(value=False)
+        
+        self.old_pwd_btn = tk.Button(
+            filter_search_fr,
+            text="⏳ Old Passwords",
+            font=("Segoe UI", 10),
+            bg=theme_colors['bg_secondary'],
+            fg=theme_colors['fg'],
+            relief="flat",
+            bd=0,
+            padx=12,
+            pady=4,
+            cursor="hand2",
+            command=self._toggle_old_passwords_filter
+        )
+        self.old_pwd_btn.pack(side="left", padx=(0, 12))
+        
         # Hover effects
-        self.fav_btn.bind("<Enter>", lambda e: self._on_fav_hover(True))
-        self.fav_btn.bind("<Leave>", lambda e: self._on_fav_hover(False))
+        self.old_pwd_btn.bind("<Enter>", lambda e: self._on_old_pwd_hover(True))
+        self.old_pwd_btn.bind("<Leave>", lambda e: self._on_old_pwd_hover(False))
+
+        # Category Filter
         
         # Category Filter
         ttk.Label(filter_search_fr, text="Category:").pack(side="left", padx=(0, 4))
@@ -601,6 +621,51 @@ class VaultGUI:
             self.fav_btn.config(bg=colors['button_hover'])
         else:
             self.fav_btn.config(bg=colors['bg_secondary'])
+
+    def _toggle_old_passwords_filter(self):
+        """Toggle old passwords filter state and update UI"""
+        current = self.old_passwords_only_var.get()
+        new_state = not current
+        self.old_passwords_only_var.set(new_state)
+        
+        colors = get_theme_colors(self.current_theme)
+        
+        if new_state:
+            self.old_pwd_btn.config(
+                text="⚠ Old Passwords Only",
+                bg="#e67e22",  # Orange color
+                fg="#ffffff"   # White text
+            )
+        else:
+            self.old_pwd_btn.config(
+                text="⏳ Old Passwords",
+                bg=colors['bg_secondary'],
+                fg=colors['fg']
+            )
+            
+        refresh_list(self)
+
+    def _on_old_pwd_hover(self, entering):
+        """Handle hover effect for old password button"""
+        if self.old_passwords_only_var.get():
+            return # Don't change hover if active
+            
+        colors = get_theme_colors(self.current_theme)
+        if entering:
+            self.old_pwd_btn.config(bg=colors['button_hover'])
+        else:
+            self.old_pwd_btn.config(bg=colors['bg_secondary'])
+
+    def show_old_passwords_view(self):
+        """Switch to vault view and enable old passwords filter"""
+        self.show_vault_view()
+        
+        # Enable filter if not already active
+        if not self.old_passwords_only_var.get():
+            self._toggle_old_passwords_filter()
+            
+        # Ensure other filters are clear? maybe not necessary.
+
 
     
     def _handle_favorite_click(self, event):

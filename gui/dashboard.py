@@ -10,19 +10,20 @@ import tkinter as tk
 from tkinter import ttk, font
 import os
 import sqlite3
-from datetime import datetime
+from datetime import datetime , timezone
 from pathlib import Path
 
 from core.database import DB_FILE, fetch_all_entries
 from core.crypto import decrypt_entry
-from core.utils import password_strength_score
-from core.config import BACKUP_DIR
+from core.utils import password_strength_score, is_password_old
+from core.config import BACKUP_DIR, PASSWORD_AGE_LIMIT_DAYS
 from core.backup import find_latest_backup
 from gui.theme import get_theme, get_theme_colors
 from gui.auth_controller import change_master_password, open_decoy_settings
 from gui.otp_controller import enable_otp, disable_otp
 from gui.recovery_ui import regenerate_recovery_codes
 from gui.backup_ui import manual_backup, gui_export, gui_import
+from gui.components.scroll_frame import ScrollableFrame
 
 
 class ToolTip(object):
@@ -79,7 +80,6 @@ class ToolTip(object):
             tw.destroy()
 
 
-
 def get_username():
     """Get system username for greeting"""
     username = os.getenv("USERNAME") or os.getenv("USER") or "User"
@@ -91,28 +91,71 @@ def get_dashboard_stats(fernet, fake_mode=False):
     """Calculate dashboard statistics"""
     rows = fetch_all_entries(fake=fake_mode)
     
-    total_passwords = len(rows)
-    weak_passwords = 0
-    favorites = 0
-    
-    # Decrypt and analyze passwords
+    entries = []
     for _, _, blob in rows:
         try:
             payload = decrypt_entry(fernet, blob)
-            password = payload.get("password", "")
-            
-            # Check if weak (score < 70)
-            if password:
-                strength = password_strength_score(password)
-                if strength < 70:
-                    weak_passwords += 1
-            
-            # Check if favorite (if favorite field exists)
-            if payload.get("favorite", False):
-                favorites += 1
+            entries.append(payload)
         except Exception:
             continue
+
+    # Calculate Statistics
+    total_passwords = len(entries)
+    weak_passwords = 0
+    favorites = 0
+    old_passwords = 0 
     
+    # Helper for efficient reuse check
+    password_hashes = {}
+    
+    # Prepare list for "Old Passwords" dialog
+    old_entries_for_display = [] # Renamed to avoid conflict with local var old_passwords
+
+    for entry in entries:
+        password = entry.get("password", "")
+        
+        # Check if weak (score < 70)
+        if password:
+            strength = password_strength_score(password)
+            if strength < 70: # Original was < 70, new snippet was < 50. Sticking to original for consistency.
+                weak_passwords += 1
+        
+        # Check if favorite (if favorite field exists)
+        if entry.get("favorite", False):
+            favorites += 1
+            
+        # Reuse (logic from snippet)
+        if password: # Only check reuse for non-empty passwords
+            p_hash = hash(password) # Simple hash for counting
+            if p_hash in password_hashes:
+                password_hashes[p_hash] += 1
+            else:
+                 password_hashes[p_hash] = 1
+
+        # Age Check (Centralized)
+        updated_str = entry.get('updated_at') or entry.get('created_at')
+        if is_password_old(updated_str):
+             old_passwords += 1
+             # Add to list with calculated age for display
+             # (We need to recalculate age just for display "X days old")
+             # Or use a helper that returns age? is_password_old checks boolean.
+             # Let's just recalculate age safely for display if True.
+             try:
+                 safe_str = updated_str
+                 if safe_str.endswith("Z"): safe_str = safe_str.replace("Z", "+00:00")
+                 dt = datetime.fromisoformat(safe_str)
+                 if dt.tzinfo is None: dt = dt.replace(tzinfo=timezone.utc)
+                 age = (datetime.now(timezone.utc) - dt).days
+                 
+                 entry_copy = entry.copy()
+                 entry_copy['days'] = age
+                 old_entries_for_display.append(entry_copy)
+             except:
+                 pass # Should not happen if is_password_old returned True
+    
+    # Calculate reused_count from password_hashes
+    reused_count = sum(count for count in password_hashes.values() if count > 1)
+
     # Get last backup time
     last_backup = get_last_backup_time()
     
@@ -120,7 +163,9 @@ def get_dashboard_stats(fernet, fake_mode=False):
         "total_passwords": total_passwords,
         "weak_passwords": weak_passwords,
         "favorites": favorites,
-        "last_backup": last_backup
+        "last_backup": last_backup,
+        "old_passwords": old_passwords,
+        "reused_passwords": reused_count # Added for completeness, though not used in UI yet
     }
 
 
@@ -270,14 +315,24 @@ class DashboardScreen:
         security_btn.pack(side="left", padx=15)
         
         # -----------------------------------------------
-        # MAIN CONTENT (Fills remaining space)
+        # SCROLLABLE MAIN CONTENT (Fills remaining space)
         # -----------------------------------------------
-        # Main container
-        main_frame = tk.Frame(self.root, bg=self.theme_colors['bg_secondary'])
-        main_frame.pack(fill="both", expand=True, padx=40, pady=(40, 0)) # Remove bottom padding since we have footer
+        # Use simple Frame/Canvas approach or reusable ScrollableFrame if available.
+        # We will use ScrollableFrame for stability.
+        
+        scroll_container = ScrollableFrame(self.root, bg=self.theme_colors['bg_secondary'])
+        scroll_container.pack(fill="both", expand=True, pady=(0, 0)) # Fits above footer
+        
+        main_frame = scroll_container.scrollable_frame
+        # Padding inside the scrollable content
+        inner_padding = tk.Frame(main_frame, bg=self.theme_colors['bg_secondary'])
+        inner_padding.pack(fill="both", expand=True, padx=40, pady=40)
+        
+        # Direct all subsequent widgets to inner_padding or main_frame
+        # We'll use inner_padding as the new parent for content
         
         # Header with greeting and theme toggle
-        header_frame = tk.Frame(main_frame, bg=self.theme_colors['bg_secondary'])
+        header_frame = tk.Frame(inner_padding, bg=self.theme_colors['bg_secondary'])
         header_frame.pack(fill="x", pady=(0, 30))
         
         # Logout Button
@@ -385,12 +440,13 @@ class DashboardScreen:
         )
         last_login_label.pack(side="left")
         
+        
         # Divider 1 (Header Separator)
-        divider1 = tk.Frame(main_frame, bg=self.theme_colors['border'], height=1)
+        divider1 = tk.Frame(inner_padding, bg=self.theme_colors['border'], height=1)
         divider1.pack(fill="x", pady=(20, 0))
         
         # Circular Security Health
-        health_frame = tk.Frame(main_frame, bg=self.theme_colors['bg_card'], relief="flat", bd=1)
+        health_frame = tk.Frame(inner_padding, bg=self.theme_colors['bg_card'], relief="flat", bd=1)
         health_frame.pack(fill="x", pady=(0, 30), padx=0)
         
         health_inner = tk.Frame(health_frame, bg=self.theme_colors['bg_card'], padx=24, pady=20)
@@ -466,6 +522,7 @@ class DashboardScreen:
              )
              health_inner.config(bg=self.theme_colors['bg_card'])
              text_frame.config(bg=self.theme_colors['bg_card'])
+             text_frame.config(bg=self.theme_colors['bg_card'])
              health_title.config(bg=self.theme_colors['bg_card'])
              health_status_label.config(bg=self.theme_colors['bg_card'])
              desc_label.config(bg=self.theme_colors['bg_card'])
@@ -508,11 +565,11 @@ class DashboardScreen:
         self._animate_progress(0, self.security_health)
 
         # Divider 2 (Hero Separator)
-        divider2 = tk.Frame(main_frame, bg=self.theme_colors['border'], height=1)
+        divider2 = tk.Frame(inner_padding, bg=self.theme_colors['border'], height=1)
         divider2.pack(fill="x", pady=(20, 20))
         
         # Stats cards container
-        cards_frame = tk.Frame(main_frame, bg=self.theme_colors['bg_secondary'])
+        cards_frame = tk.Frame(inner_padding, bg=self.theme_colors['bg_secondary'])
         cards_frame.pack(fill="both", expand=True)
         
         # Create 4 cards in a grid
@@ -561,68 +618,282 @@ class DashboardScreen:
         cards_frame.grid_columnconfigure(0, weight=1)
         cards_frame.grid_columnconfigure(1, weight=1)
         
-        # Button Container (Removed - moved to footer)
-
-
-
-
-
-    
-    def _create_stat_card(self, parent, card_data):
-        """Create a single stat card"""
-        card = tk.Frame(
-            parent,
-            bg=self.theme_colors['bg_card'],
-            relief="flat",
-            bd=1,
-            highlightbackground=self.theme_colors['border'],
-            highlightthickness=1
-        )
+        # -----------------------------------------------
+        # RECOMMENDATION CARD (Old Passwords)
+        # -----------------------------------------------
+        old_count = self.stats.get("old_passwords", 0)
+        from core.config import PASSWORD_AGE_LIMIT_DAYS
         
-        # Card content
-        content = tk.Frame(card, bg=self.theme_colors['bg_card'], padx=24, pady=24)
-        content.pack(fill="both", expand=True)
-        
-        # Icon
-        if card_data.get("image"):
-            icon_label = tk.Label(
-                content,
-                image=card_data["image"],
-                bg=self.theme_colors['bg_card']
+        if True: # Always show logic
+            is_secure = (old_count == 0)
+            
+            # Colors and Icon
+            border_col = "#27ae60" if is_secure else "#e67e22"
+            icon_text = "✅" if is_secure else "⚠"
+            icon_col = "#27ae60" if is_secure else "#e67e22"
+            
+            rec_frame = tk.Frame(
+                cards_frame, 
+                bg=self.theme_colors['bg_card'],
+                relief="flat",
+                bd=1,
+                highlightbackground=border_col,
+                highlightthickness=1
             )
-        else:
-            icon_font = font.Font(family="Segoe UI", size=32)
-            icon_label = tk.Label(
-                content,
-                text=card_data["icon"],
-                font=icon_font,
-                bg=self.theme_colors['bg_card']
-            )
-        icon_label.pack(anchor="w", pady=(0, 12))
+            rec_frame.grid(row=2, column=0, columnspan=2, padx=15, pady=15, sticky="ew")
+            
+            # Increased padding to match other cards height
+            rec_inner = tk.Frame(rec_frame, bg=self.theme_colors['bg_card'], padx=25, pady=90)
+            rec_inner.pack(fill="both", expand=True)
+            
+            # Left: Icon + Text
+            left_rec = tk.Frame(rec_inner, bg=self.theme_colors['bg_card'])
+            left_rec.pack(side="left", fill="both", expand=True)
+            
+            # Icon Size increased slightly to balance
+            tk.Label(
+                left_rec, 
+                text=icon_text, 
+                font=("Segoe UI Emoji", 24), 
+                bg=self.theme_colors['bg_card'], 
+                fg=icon_col
+            ).pack(side="left", padx=(0, 20))
+            
+            text_container = tk.Frame(left_rec, bg=self.theme_colors['bg_card'])
+            text_container.pack(side="left", anchor="w")
+            
+            title_text = "All Clear!" if is_secure else "Security Recommendation"
+            
+            tk.Label(
+                text_container, 
+                text=title_text, 
+                font=("Segoe UI", 13, "bold"), 
+                bg=self.theme_colors['bg_card'], 
+                fg=self.theme_colors['fg']
+            ).pack(anchor="w")
+            
+            if is_secure:
+                desc_text = "All your passwords are fresh and up to date."
+            else:
+                desc_text = f"You have {old_count} password{'s' if old_count > 1 else ''} unchanged for over {PASSWORD_AGE_LIMIT_DAYS} days."
+            
+            tk.Label(
+                text_container, 
+                text=desc_text, 
+                font=("Segoe UI", 10), 
+                bg=self.theme_colors['bg_card'], 
+                fg=self.theme_colors['fg_secondary']
+            ).pack(anchor="w")
+            
+            # Right: Action Button
+            if not is_secure:
+                ModernButton(
+                    rec_inner,
+                    text="Review Now",
+                    command=self._show_old_passwords,
+                    bg_color="#e67e22",
+                    hover_color="#d35400",
+                    fg_color="#ffffff",
+                    width=120,
+                    height=36
+                ).pack(side="right")
+            else:
+                 # Optional: "Scan Again" or just empty?
+                 # User just wants to see the box. 
+                 # Maybe a disabled button or no button?
+                 # "No button" is cleaner.
+                 pass
+
+
+    def _show_old_passwords(self):
+        """Show a dialog listing old passwords"""
+        from core.database import fetch_all_entries
+        from core.config import PASSWORD_AGE_LIMIT_DAYS
+        from datetime import datetime, timezone
+        from gui.modern_dialogs import show_info
+        from gui.theme import apply_title_bar_theme
         
-        # Value
-        value_font = font.Font(family="Segoe UI", size=36, weight="bold")
-        value_label = tk.Label(
-            content,
-            text=card_data["value"],
-            font=value_font,
-            bg=self.theme_colors['bg_card'],
-            fg=card_data["color"]
+        # 1. Fetch Data
+        rows = fetch_all_entries(fake=self.fake_mode)
+        old_entries = []
+        now_utc = datetime.now(timezone.utc)
+        
+        for id_, _, blob in rows:
+            try:
+                payload = decrypt_entry(self.fernet, blob)
+                updated_str = payload.get("updated_at") or payload.get("created_at")
+                if is_password_old(updated_str): # Use the centralized check
+                     # Recalculate days for display purposes
+                     if updated_str.endswith("Z"): updated_str = updated_str.replace("Z", "+00:00")
+                     dt = datetime.fromisoformat(updated_str)
+                     if dt.tzinfo is None: dt = dt.replace(tzinfo=timezone.utc)
+                     days = (now_utc - dt).days
+                     old_entries.append({
+                         "id": id_,
+                         "service": payload.get("service", "Unknown"),
+                         "login": payload.get("login", ""),
+                         "days": days
+                     })
+            except:
+                continue
+        
+        if not old_entries:
+            show_info(self.root, "Great Job!", "No old passwords found.")
+            return
+
+        # 2. Show Custom Dialog
+        dialog = tk.Toplevel(self.root)
+        dialog.withdraw() # Hide initially to prevent white flash
+        dialog.title("Old Passwords Review")
+        dialog.geometry("500x400")
+        dialog.configure(bg=self.theme_colors['bg'])
+        dialog.transient(self.root)
+        dialog.grab_set()
+        
+        # Apply Title Bar Theme
+        apply_title_bar_theme(dialog, self.current_theme == "dark")
+        
+        # Center dialog
+        x = self.root.winfo_x() + (self.root.winfo_width() // 2) - 250
+        y = self.root.winfo_y() + (self.root.winfo_height() // 2) - 200
+        dialog.geometry(f"+{x}+{y}")
+        
+        # Header
+        tk.Label(
+            dialog, 
+            text=f"Found {len(old_entries)} Old Passwords", 
+            font=("Segoe UI", 18, "bold"), 
+            bg=self.theme_colors['bg'], 
+            fg=self.theme_colors['fg']
+        ).pack(pady=(25, 20))
+        
+        # FOOTER (Close Button) - Pack first at bottom to ensure visibility
+        footer = tk.Frame(dialog, bg=self.theme_colors['bg'])
+        footer.pack(side="bottom", fill="x", pady=20)
+        
+        # Center container for buttons
+        btn_frame = tk.Frame(footer, bg=self.theme_colors['bg'])
+        btn_frame.pack()
+        
+        ModernButton(
+             btn_frame,
+             text="Close",
+             command=dialog.destroy,
+             bg_color=self.theme_colors['button_bg'],
+             hover_color=self.theme_colors['button_hover'],
+             fg_color=self.theme_colors['button_fg'],
+             width=100,
+             height=40
+        ).pack(side="left", padx=10)
+
+        def go_to_filter():
+            dialog.destroy()
+            if self.controller:
+                self.controller.show_old_passwords_view()
+
+        ModernButton(
+             btn_frame,
+             text="Fix in Vault ↗",
+             command=go_to_filter,
+             bg_color="#e67e22", # Orange to match alert
+             hover_color="#d35400",
+             fg_color="#ffffff",
+             width=140,
+             height=40
+        ).pack(side="left", padx=10)
+
+        # Scrollable List Container (Fills remaining space)
+        list_container = tk.Frame(dialog, bg=self.theme_colors['bg_card'])
+        list_container.pack(fill="both", expand=True, padx=30, pady=(0, 10))
+        
+        # Canvas & Scrollbar
+        canvas = tk.Canvas(list_container, bg=self.theme_colors['bg_card'], highlightthickness=0)
+        
+        # Custom Scrollbar Style or standard? 
+        # ttk Scrollbar usually adapts. If it was cyan, it might be a custom theme issue.
+        # Let's try to style it or just place it cleanly.
+        scrollbar = ttk.Scrollbar(list_container, orient="vertical", command=canvas.yview)
+        
+        scroll_frame = tk.Frame(canvas, bg=self.theme_colors['bg_card'])
+        
+        scroll_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
         )
-        value_label.pack(anchor="w", pady=(0, 4))
         
-        # Title
-        title_font = font.Font(family="Segoe UI", size=11)
-        title_label = tk.Label(
-            content,
-            text=card_data["title"],
-            font=title_font,
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg_secondary']
-        )
-        title_label.pack(anchor="w")
+        canvas.create_window((0, 0), window=scroll_frame, anchor="nw", width=420) # Slightly less than container
+        canvas.configure(yscrollcommand=scrollbar.set)
         
-        return card
+        # Pack list elements
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        
+        # Add a little padding inside the scroll frame
+        tk.Frame(scroll_frame, bg=self.theme_colors['bg_card'], height=10).pack()
+
+        # Items
+        for entry in old_entries:
+            row = tk.Frame(scroll_frame, bg=self.theme_colors['bg_card'])
+            row.pack(fill="x", pady=5, padx=10)
+            
+            # Info
+            info = tk.Frame(row, bg=self.theme_colors['bg_card'])
+            info.pack(side="left", fill="x", expand=True)
+            
+            # Service Name
+            tk.Label(
+                info, 
+                text=entry['service'], 
+                font=("Segoe UI", 12, "bold"), 
+                bg=self.theme_colors['bg_card'], 
+                fg=self.theme_colors['fg']
+            ).pack(anchor="w")
+            
+            # Details (Login + Age)
+            details_frame = tk.Frame(info, bg=self.theme_colors['bg_card'])
+            details_frame.pack(anchor="w", pady=(2, 0))
+            
+            tk.Label(
+                details_frame, 
+                text=entry['login'], 
+                font=("Segoe UI", 10), 
+                bg=self.theme_colors['bg_card'], 
+                fg=self.theme_colors['fg_secondary']
+            ).pack(side="left")
+            
+            tk.Label(
+                details_frame, 
+                text=" • ", 
+                font=("Segoe UI", 10), 
+                bg=self.theme_colors['bg_card'], 
+                fg=self.theme_colors['border']
+            ).pack(side="left")
+            
+            # Age highlight
+            age_color = "#e74c3c" if entry['days'] > 90 else "#f39c12"
+            tk.Label(
+                details_frame, 
+                text=f"{entry['days']} days old", 
+                font=("Segoe UI", 10, "bold"), 
+                bg=self.theme_colors['bg_card'], 
+                fg=age_color
+            ).pack(side="left")
+            
+            # Separator line
+            tk.Frame(scroll_frame, bg=self.theme_colors['border'], height=1).pack(fill="x", padx=10, pady=5)
+            
+        # Mousewheel scrolling
+        def _on_mousewheel(event):
+            if canvas.yview() != (0.0, 1.0):
+                canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+                
+        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        dialog.bind("<Destroy>", lambda e: canvas.unbind_all("<MouseWheel>"))
+        
+        dialog.deiconify() # Show dialog only after everything is ready
+
+
+
     
     def _create_stat_card(self, parent, card_data):
         """Create a single stat card"""
