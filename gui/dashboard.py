@@ -10,7 +10,7 @@ import tkinter as tk
 from tkinter import ttk, font
 import os
 import sqlite3
-from datetime import datetime , timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 from core.database import DB_FILE, fetch_all_entries
@@ -637,7 +637,7 @@ class DashboardScreen:
                 bg=self.theme_colors['bg_card'],
                 relief="flat",
                 bd=1,
-                highlightbackground=border_col,
+                highlightbackground=self.theme_colors['border'], # Default border color
                 highlightthickness=1
             )
             rec_frame.grid(row=2, column=0, columnspan=2, padx=15, pady=15, sticky="ew")
@@ -698,11 +698,61 @@ class DashboardScreen:
                     height=36
                 ).pack(side="right")
             else:
-                 # Optional: "Scan Again" or just empty?
-                 # User just wants to see the box. 
-                 # Maybe a disabled button or no button?
-                 # "No button" is cleaner.
                  pass
+            
+            # Hover Effect for Recommendation Card
+            def on_rec_enter(e):
+                rec_frame.config(
+                    highlightbackground=border_col, # Active Color on Hover
+                    highlightthickness=2, # Thicker border
+                    bg=self.theme_colors['bg_secondary'] # Lighter background
+                )
+                # Update background for all known children containers and labels
+                for w in [rec_inner, left_rec, text_container]:
+                    w.config(bg=self.theme_colors['bg_secondary'])
+                    
+                # Update labels in containers
+                for container in [text_container, left_rec]:
+                    for child in container.winfo_children():
+                        if isinstance(child, tk.Label):
+                            child.config(bg=self.theme_colors['bg_secondary'])
+
+            def on_rec_leave(e):
+                # Check if mouse is still inside the rec_frame hierarchy
+                x, y = self.root.winfo_pointerxy()
+                widget_under_mouse = self.root.winfo_containing(x, y)
+                
+                # If we are still inside the card (or its children), don't "leave"
+                if widget_under_mouse and str(widget_under_mouse).startswith(str(rec_frame)):
+                    return
+
+                rec_frame.config(
+                    highlightbackground=self.theme_colors['border'], # Return to default border
+                    highlightthickness=1,
+                    bg=self.theme_colors['bg_card']
+                )
+                for w in [rec_inner, left_rec, text_container]:
+                    w.config(bg=self.theme_colors['bg_card'])
+                    
+                for container in [text_container, left_rec]:
+                    for child in container.winfo_children():
+                        if isinstance(child, tk.Label):
+                            child.config(bg=self.theme_colors['bg_card'])
+
+            # Bind events recursively to ALL children to ensure continuity
+            # We use add='+' to avoid breaking existing bindings (like button hover)
+            widgets_to_bind = [rec_frame, rec_inner, left_rec, text_container]
+            widgets_to_bind.extend(text_container.winfo_children())
+            widgets_to_bind.extend(left_rec.winfo_children())
+            # Add rec_inner children (includes button)
+            widgets_to_bind.extend(rec_inner.winfo_children())
+            
+            for w in widgets_to_bind:
+                try:
+                    w.bind("<Enter>", on_rec_enter, add='+')
+                    w.bind("<Leave>", on_rec_leave, add='+')
+                except Exception:
+                    pass
 
 
     def _show_old_passwords(self):

@@ -56,14 +56,14 @@ PyInstaller.__main__.run([
     "--onedir",
 
     # GUI app (no console)
-    "--noconsole",                        #fff
+    "--noconsole",              
 
     # Splash screen removed
     # "--splash=assets/splash.png",
 
     # Assets & icon
     f"--add-data={add_data}",
-    "--icon=assets/app_icon_final.ico",
+    "--icon=assets/icon.ico",
 
     # Clean build
     "--clean",

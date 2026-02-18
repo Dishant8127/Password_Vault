@@ -684,6 +684,30 @@ def set_alert_email(email: str):
     conn.commit()
     conn.close()
 
+def get_user_name() -> str:
+    """
+    Get the user's display name for personalization.
+    """
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("SELECT v FROM meta WHERE k = 'user_display_name'")
+    row = c.fetchone()
+    conn.close()
+    return row[0] if row else None
+
+def set_user_name(name: str):
+    """
+    Set the user's display name.
+    """
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(
+        "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
+        ("user_display_name", name)
+    )
+    conn.commit()
+    conn.close()
+
 # ---------------- EXPORT / IMPORT SECURITY ----------------
 import base64
 

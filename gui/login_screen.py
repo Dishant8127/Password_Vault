@@ -35,7 +35,7 @@ class ModernLoginScreen:
         try:
             from core.app_context import get_resource_path
             asset_dir = get_resource_path("assets")
-            self.icon_logo = tk.PhotoImage(file=os.path.join(asset_dir, "icon_vault.png"))
+            self.icon_logo = tk.PhotoImage(file=os.path.join(asset_dir, "icon.png"))
             # Resize if needed (64x64 is good for title)
         except Exception:
             self.icon_logo = None

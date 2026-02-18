@@ -1,11 +1,14 @@
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from email.mime.image import MIMEImage
 from datetime import datetime
 import threading
 import logging
+import os
 
-from core.database import get_alert_email, get_smtp_credentials
+from core.database import get_alert_email, get_smtp_credentials, get_user_name
+from core.app_context import get_resource_path
 
 # Placeholder config - defaults
 SMTP_CONFIG = {
@@ -56,6 +59,19 @@ def _send_async(subject, body, is_html=False, target_email=None, fernet=None, fa
 
         if is_html:
             msg.attach(MIMEText(body, 'html'))
+            
+            # ==== Attach Logo Inline ====
+            try:
+                logo_path = get_resource_path("assets/icon.png")
+                if os.path.exists(logo_path):
+                    with open(logo_path, "rb") as f:
+                        logo = MIMEImage(f.read())
+                        logo.add_header("Content-ID", "<logo>")
+                        logo.add_header("Content-Disposition", "inline", filename="logo.png")
+                        msg.attach(logo)
+            except Exception as e:
+                print(f"Warning: Could not attach logo: {e}")
+
         else:
             msg.attach(MIMEText(body, 'plain'))
 
@@ -85,6 +101,8 @@ def send_security_alert(event_type, device_info, ip_address, is_new_device=False
         return
 
     timestamp = datetime.now().strftime("%d %b %Y, %I:%M %p")
+    user_name = get_user_name()
+    greeting = f"Hi {user_name}," if user_name else "Hi there,"
     
     # Subject Logic
     if is_new_device:
@@ -101,39 +119,95 @@ def send_security_alert(event_type, device_info, ip_address, is_new_device=False
     if is_new_device:
         headline = "🚨 New Device Login Detected"
 
-    html_body = f"""
-    <html>
-      <body style="font-family: Arial, sans-serif; color: #333;">
-        <div style="max-width: 500px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden;">
-            <div style="background-color: {color}; padding: 16px; color: white;">
-                <h2 style="margin: 0;">{headline}</h2>
-            </div>
-            <div style="padding: 20px;">
-                <p>Hello,</p>
-                <p>A <strong>{event_type}</strong> event was detected on your Password_Vault account.</p>
-                
-                <table style="width: 100%; border-collapse: collapse; margin-top: 10px;">
-                    <tr>
-                        <td style="padding: 8px 0; color: #666;">DEVICE</td>
-                        <td style="padding: 8px 0; font_weight: bold;">{device_info}</td>
-                    </tr>
-                    <tr>
-                        <td style="padding: 8px 0; color: #666;">LOCATION</td>
-                        <td style="padding: 8px 0; font_weight: bold;">Local Device (IP: {ip_address})</td>
-                    </tr>
-                    <tr>
-                        <td style="padding: 8px 0; color: #666;">TIME</td>
-                        <td style="padding: 8px 0; font_weight: bold;">{timestamp}</td>
-                    </tr>
-                </table>
+    # Body Logic (HTML)
+    color = "#EF4444" if is_new_device else "#3B82F6" 
+    headline = "New Login Detected" if event_type == "LOGIN" else "Session Ended"
+    
+    if is_new_device:
+        headline = "New Device Detected"
 
-                {"<p style='color: #DC2626; font-weight: bold; margin-top: 20px;'>⚠ If this wasn't you, please secure your account immediately.</p>" if is_new_device else ""}
+    # Modern HTML Template
+    html_body = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    </head>
+    <body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f3f4f6;">
+        <div style="max-width: 600px; margin: 40px auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);">
+            
+            <!-- Header with Brand Gradient (Cyan/Blue) -->
+            <div style="background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%); padding: 40px 0; text-align: center;">
+                <div style="margin: 0 auto 15px auto;">
+                    <img src="cid:logo" width="72" height="72" style="border-radius:16px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);" alt="Password_Vault" />
+                </div>
+                <h1 style="color: #ffffff; margin: 0; font-size: 26px; font-weight: 700; letter-spacing: 0.5px; text-shadow: 0 1px 2px rgba(0,0,0,0.1);">Password_Vault</h1>
             </div>
-            <div style="background-color: #f9fafb; padding: 12px; text-align: center; font-size: 12px; color: #9ca3af;">
-                Password_Vault Security System
+
+            <!-- Content -->
+            <div style="padding: 40px 30px;">
+                <h2 style="color: #1f2937; margin-top: 0; font-size: 20px; text-align: center;">{headline}</h2>
+                <p style="color: #4b5563; font-size: 16px; line-height: 1.5; text-align: center; margin-bottom: 30px;">
+                    {greeting}<br><br>
+                    We noticed new activity on your Password_Vault account.
+                </p>
+
+                <!-- Details Card -->
+                <div style="background-color: #f8fafc; border-radius: 12px; padding: 20px; border: 1px solid #e2e8f0;">
+                    <table style="width: 100%; border-collapse: separate; border-spacing: 0 12px;">
+                        <tr>
+                            <td style="width: 40px; vertical-align: middle; font-size: 20px; text-align: center;">💻</td>
+                            <td style="vertical-align: middle;">
+                                <div style="font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Device</div>
+                                <div style="font-size: 15px; color: #0f172a; font-weight: 600;">{device_info}</div>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td style="width: 40px; vertical-align: middle; font-size: 20px; text-align: center;">📍</td>
+                            <td style="vertical-align: middle;">
+                                <div style="font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Location</div>
+                                <div style="font-size: 15px; color: #0f172a; font-weight: 600;">Local Device (IP: {ip_address})</div>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td style="width: 40px; vertical-align: middle; font-size: 20px; text-align: center;">🕒</td>
+                            <td style="vertical-align: middle;">
+                                <div style="font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Time</div>
+                                <div style="font-size: 15px; color: #0f172a; font-weight: 600;">{timestamp}</div>
+                            </td>
+                        </tr>
+                    </table>
+                </div>
+
+                <!-- Security Action Section -->
+                <div style="margin-top: 35px; border-top: 1px solid #e5e7eb; padding-top: 30px;">
+                    <p style="color: #ef4444; font-weight: 600; font-size: 16px; margin-bottom: 10px;">
+                        ⚠ If this wasn't you...
+                    </p>
+                    <p style="color: #4b5563; font-size: 15px; margin-bottom: 25px;">
+                        Someone might have access to your account. Please change your master password immediately.
+                    </p>
+                    
+                    <div style="text-align: center; margin-top: 15px;">
+                        <p style="font-size: 14px; color: #DC2626; font-weight: 600;">
+                            Go to <b>Settings > Change Master Password</b> in your desktop app.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div style="background-color: #f9fafb; padding: 25px; text-align: center; border-top: 1px solid #e5e7eb;">
+                <p style="margin: 0 0 10px 0; font-size: 14px; color: #6b7280;">
+                    Need help? <a href="mailto:dishantpatel927@gmail.com" style="color: #3b82f6; text-decoration: none; font-weight: 500;">Contact Support</a>
+                </p>
+                <p style="margin: 0; font-size: 12px; color: #9ca3af;">
+                    &copy; {datetime.now().year} Password_Vault Security. All rights reserved.
+                </p>
             </div>
         </div>
-      </body>
+    </body>
     </html>
     """
     
@@ -153,24 +227,49 @@ def send_verification_email(target_email, code, fernet=None):
     subject = "Verify your Email - Password_Vault"
     
     html_body = f"""
+    <!DOCTYPE html>
     <html>
-      <body style="font-family: Arial, sans-serif; color: #333;">
-        <div style="max-width: 400px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden;">
-            <div style="background-color: #3B82F6; padding: 16px; color: white;">
-                <h2 style="margin: 0;">Verify Email</h2>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    </head>
+    <body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f3f4f6;">
+        <div style="max-width: 600px; margin: 40px auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
+            
+            <!-- Header with Brand Gradient (Cyan/Blue) -->
+            <div style="background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%); padding: 40px 0; text-align: center;">
+                <div style="margin: 0 auto 15px auto;">
+                    <img src="cid:logo" width="72" height="72" style="border-radius:16px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);" alt="Password_Vault" />
+                </div>
+                <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 600; text-shadow: 0 1px 2px rgba(0,0,0,0.1);">Verify Email</h1>
             </div>
-            <div style="padding: 20px;">
-                <p>Hello,</p>
-                <p>Please use the detailed code below to verify your email address for Password_Vault security alerts.</p>
-                
-                <div style="background-color: #f3f4f6; padding: 15px; text-align: center; font-size: 24px; letter-spacing: 5px; font-weight: bold; margin: 20px 0;">
+
+            <!-- Content -->
+            <div style="padding: 40px 30px; text-align: center;">
+                <p style="color: #4b5563; font-size: 16px; line-height: 1.5; margin-bottom: 30px;">
+                    Please use the following verification code to complete your setup.
+                </p>
+
+                <div style="background-color: #f8fafc; color: #0f172a; padding: 25px; border-radius: 12px; font-size: 32px; font-weight: 700; letter-spacing: 8px; display: inline-block; border: 2px dashed #cbd5e1;">
                     {code}
                 </div>
-                
-                <p style="color: #666; font-size: 12px;">If you didn't request this, please ignore this email.</p>
+
+                <p style="color: #6b7280; font-size: 14px; margin-top: 30px;">
+                    This code will expire in 10 minutes. If you didn't request this, simply ignore this email.
+                </p>
+            </div>
+
+            <!-- Footer -->
+            <div style="background-color: #f9fafb; padding: 25px; text-align: center; border-top: 1px solid #e5e7eb;">
+                <p style="margin: 0 0 10px 0; font-size: 14px; color: #6b7280;">
+                    Need help? <a href="mailto:dishantpatel927@gmail.com" style="color: #3b82f6; text-decoration: none; font-weight: 500;">Contact Support</a>
+                </p>
+                <p style="margin: 0; font-size: 12px; color: #9ca3af;">
+                    &copy; {datetime.now().year} Password_Vault Security. All rights reserved.
+                </p>
             </div>
         </div>
-      </body>
+    </body>
     </html>
     """
     

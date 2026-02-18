@@ -17,7 +17,8 @@ from core.database import (
     get_alert_email, set_alert_email
 )
 from core.crypto import decrypt_entry
-from core.utils import mask_login, password_strength_score
+from core.crypto import decrypt_entry
+from core.utils import mask_login, password_strength_score, is_password_old
 from gui.backup_ui import manual_backup, gui_export, gui_import
 import re
 
@@ -41,10 +42,13 @@ except ImportError:
     safe_decrypt_fake = None
 
 
-def get_weak_passwords_count(fernet, fake_mode=False):
-    """Count weak passwords in vault"""
+def analyze_security_stats(fernet, fake_mode=False):
+    """
+    Analyze vault for security issues.
+    Returns dict: {'weak_count': int, 'old_count': int}
+    """
     rows = fetch_all_entries(fake=fake_mode)
-    weak_count = 0
+    stats = {'weak_count': 0, 'old_count': 0}
     
     for _, _, blob in rows:
         try:
@@ -53,15 +57,23 @@ def get_weak_passwords_count(fernet, fake_mode=False):
                 if fake_mode and safe_decrypt_fake
                 else decrypt_entry(fernet, blob)
             )
+            
+            # Weak Check
             password = payload.get("password", "")
             if password:
                 strength = password_strength_score(password)
                 if strength < 70:
-                    weak_count += 1
+                    stats['weak_count'] += 1
+            
+            # Old Check
+            updated_str = payload.get("updated_at") or payload.get("created_at")
+            if is_password_old(updated_str):
+                stats['old_count'] += 1
+                
         except Exception:
             continue
     
-    return weak_count
+    return stats
 
 
 def is_cloud_backup_enabled():
@@ -113,7 +125,7 @@ class SecurityHealthScreen:
                 pass
             return None
 
-        self.icon_vault = load_icon("icon_vault.png")
+        self.icon_vault = load_icon("icon.png")
         self.icon_weak = load_icon("icon_weak.png")
         self.icon_cloud = load_icon("icon_backup.png")
         self.icon_lock = load_icon("icon_lock.png")
@@ -135,6 +147,7 @@ class SecurityHealthScreen:
         
         # Get security stats (Async Placeholder)
         self.weak_passwords = 0 # Placeholder until async calc
+        self.old_passwords = 0  # Placeholder until async calc
         self.cloud_backup = is_cloud_backup_enabled()
         self.otp_enabled = is_otp_enabled()
         
@@ -159,24 +172,29 @@ class SecurityHealthScreen:
         score = 0
         max_score = 100
         
-        # 1. Weak Passwords (Max 40)
+        # 1. Weak Passwords (Max 30)
         if self.weak_passwords == 0:
-            score += 40
+            score += 30
         elif self.weak_passwords < 5:
-            score += 20
-        # else 0
+            score += 15
         
-        # 2. 2FA (Max 30)
+        # 2. Old Passwords (Max 20) - NEW
+        if self.old_passwords == 0:
+            score += 20
+        elif self.old_passwords < 5:
+            score += 10
+            
+        # 3. 2FA (Max 30)
         if self.otp_enabled:
             score += 30
             
-        # 3. Cloud Backup (Max 20)
+        # 4. Cloud Backup (Max 15)
         if self.cloud_backup:
-            score += 20
+            score += 15
             
-        # 4. Auto Lock (Max 10)
+        # 5. Auto Lock (Max 5)
         if get_idle_lock_minutes() > 0:
-            score += 10
+            score += 5
             
         return score
 
@@ -247,6 +265,7 @@ class SecurityHealthScreen:
         # Checklist Items
         self.ui_state['checklist'] = [] # Reset checklist
         self._add_hero_checklist_item(right_frame, "No weak passwords", self.weak_passwords == 0, f"{self.weak_passwords} weak passwords found", "weak_passwords")
+        self._add_hero_checklist_item(right_frame, "No old passwords", self.old_passwords == 0, f"{self.old_passwords} old passwords found", "old_passwords")
         self._add_hero_checklist_item(right_frame, "Two-Factor Authentication enabled", self.otp_enabled, "2FA is disabled", "otp")
         self._add_hero_checklist_item(right_frame, "Cloud Backup active", self.cloud_backup, "Local backup only", "backup")
         self._add_hero_checklist_item(right_frame, "Auto-Lock enabled", get_idle_lock_minutes() > 0, "Auto-Lock is OFF", "autolock")
@@ -342,7 +361,9 @@ class SecurityHealthScreen:
         """
         try:
             # 1. Heavy Calculation
-            self.weak_passwords = get_weak_passwords_count(self.fernet, self.fake_mode)
+            stats = analyze_security_stats(self.fernet, self.fake_mode)
+            self.weak_passwords = stats['weak_count']
+            self.old_passwords = stats['old_count']
             
             # 2. Update status of Weak Passwords card
             # We need to find the specific card. 
@@ -483,9 +504,14 @@ class SecurityHealthScreen:
         # 4. Update Checklist Items
         for item in self.ui_state.get('checklist', []):
             is_success = False
+            text = "" # Ensure text is initialized
+            
             if item['id'] == 'weak_passwords':
                 is_success = self.weak_passwords == 0
                 text = item['success_text'] if is_success else f"{self.weak_passwords} weak passwords found"
+            elif item['id'] == 'old_passwords':
+                is_success = self.old_passwords == 0
+                text = item['success_text'] if is_success else f"{self.old_passwords} old passwords found"
             elif item['id'] == 'otp':
                 is_success = self.otp_enabled
                 text = item['success_text'] if is_success else item['failure_text']
