@@ -1,51 +1,75 @@
 import tkinter as tk
 from tkinter import ttk, font
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 from gui.theme import get_theme_colors
 
 class ServiceAvatar(tk.Label):
     def __init__(self, parent, service_name, size=40, bg_color=None):
+        super().__init__(parent, bg=bg_color)
         self.service_name = service_name
         self.size = size
-        
-        # 1. Generate consistent color
-        color = self._get_color(service_name)
-        letter = service_name[0].upper() if service_name else "?"
-        
-        # 2. Configure Label (Lighter than Canvas)
-        # Note: width/height in chars. width=3 ~ 30-40px.
-        super().__init__(
-            parent, 
-            text=letter,
-            bg=color, 
-            fg="white",
-            font=("Segoe UI", 14, "bold"),
-            width=3,  # Approx square-ish
-            relief="flat"
-        )
+        self.bg_color = bg_color # Store for rendering
+        # Start with default logic, update on render
+        self.render()
 
     def render(self):
-        # Update if service name changes
         color = self._get_color(self.service_name)
         letter = self.service_name[0].upper() if self.service_name else "?"
-        self.config(text=letter, bg=color)
+
+        img = self._create_avatar(letter, color)
+        self.tk_img = ImageTk.PhotoImage(img)
+        self.config(image=self.tk_img)
+
+    def _create_avatar(self, letter, color):
+        scale = 4
+        big = self.size * scale
+
+        # Use parent background instead of transparency
+        bg = self.bg_color if self.bg_color else "#1e1e1e"
+
+        # Create solid canvas with background color baked in
+        img = Image.new("RGBA", (big, big), bg)
+
+        draw = ImageDraw.Draw(img)
+
+        # Draw circle
+        draw.ellipse((0, 0, big-1, big-1), fill=color)
+
+        # Font
+        try:
+            # Use Segoe UI Emoji for best symbol support, but fallback is okay
+            font = ImageFont.truetype("seguiemj.ttf", int(big * 0.52))
+        except:
+            font = ImageFont.load_default()
+
+        bbox = draw.textbbox((0, 0), letter, font=font)
+        w = bbox[2] - bbox[0]
+        h = bbox[3] - bbox[1]
+
+        draw.text(
+            ((big - w) / 2, (big - h) / 2),
+            letter,
+            fill="white",
+            font=font
+        )
+
+        # Downscale with high quality (LANCZOS)
+        img = img.resize((self.size, self.size), Image.LANCZOS)
+
+        return img
 
     def _get_color(self, text):
-        """Generate consistent color hash"""
-        if not text: return "#95a5a6"
-        
         colors = [
-            "#e74c3c", "#e67e22", "#f1c40f", "#2ecc71", "#1abc9c", 
-            "#3498db", "#9b59b6", "#34495e", "#d35400", "#c0392b",
-            "#27ae60", "#2980b9", "#8e44ad", "#2c3e50"
+            "#e74c3c","#e67e22","#f1c40f","#2ecc71","#1abc9c",
+            "#3498db","#9b59b6","#34495e","#d35400","#c0392b",
+            "#27ae60","#2980b9","#8e44ad","#2c3e50"
         ]
-        hash_val = sum(ord(c) for c in text)
+        hash_val = sum(ord(c) for c in text) if text else 0
         return colors[hash_val % len(colors)]
-    
+
     def config_bg(self, color):
-        # Avatar background itself is the color, we don't want to change it to row bg.
-        # Only the 'transparent' parts? Label is rect, so it fills.
-        # We ignore background updates to keep the avatar color.
-        pass
+        self.bg_color = color
+        self.render()
 
 
 class VaultRow(tk.Frame):
@@ -191,7 +215,9 @@ class VaultRow(tk.Frame):
         # Update self (Frame) and children
         self.config(bg=color) # Frame
         self.text_stack.config(bg=color)
-        # Avatar handles its own bg (ignored)
+        
+        # Update custom avatar background
+        self.avatar.config_bg(color)
         
         for w in [self.fav_lbl, self.service_lbl, self.login_lbl, self.time_lbl, self.eye_btn]:
             w.config(bg=color)
@@ -311,9 +337,17 @@ class VaultList(tk.Frame):
         self.canvas.unbind_all("<MouseWheel>")
 
     def _on_mousewheel(self, event):
-        if not getattr(self, '_scroll_enabled', True):
-            return
-        self.canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+        try:
+            if not getattr(self, '_scroll_enabled', True):
+                return
+            
+             # Check if canvas exists
+            if not self.canvas.winfo_exists():
+                 return
+                 
+            self.canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+        except tk.TclError:
+            pass
 
 
 

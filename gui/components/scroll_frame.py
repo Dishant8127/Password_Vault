@@ -63,11 +63,19 @@ class ScrollableFrame(tk.Frame):
         self.canvas.unbind_all("<Button-5>")
 
     def _on_mousewheel(self, event):
-        # Only scroll if scrollbar is active (content > view)
-        if self.canvas.yview() == (0.0, 1.0):
-            return
-
-        if event.num == 5 or event.delta < 0:
-            self.canvas.yview_scroll(1, "units")
-        elif event.num == 4 or event.delta > 0:
-            self.canvas.yview_scroll(-1, "units")
+        try:
+            # Only scroll if scrollbar is active (content > view)
+            if self.canvas.yview() == (0.0, 1.0):
+                return
+            
+            # Check if canvas still exists
+            if not self.canvas.winfo_exists():
+                return
+                
+            if event.num == 5 or event.delta < 0:
+                self.canvas.yview_scroll(1, "units")
+            elif event.num == 4 or event.delta > 0:
+                self.canvas.yview_scroll(-1, "units")
+        except tk.TclError:
+            # Widget destroyed during event processing
+            pass
