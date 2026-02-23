@@ -27,13 +27,14 @@ from core.database import ensure_fake_vault_seeded, get_idle_lock_minutes
 
 # ---------------- Dashboard ---------------- 
 from gui.dashboard import DashboardScreen
+from gui.components.sidebar import Sidebar
+from gui.security_health import SecurityHealthScreen
+from gui.settings import SettingsScreen
 
 # ---------------- Theme ---------------- 
 from gui.theme import get_theme, toggle_theme, get_theme_colors, apply_title_bar_theme
 
 # ---------------- Security Health ---------------- 
-# ---------------- Security Health ---------------- 
-from gui.security_health import SecurityHealthScreen
 from gui.components.vault_list import VaultList
 from gui.components.buttons import StyledButton, ModernButton
 
@@ -66,27 +67,37 @@ class VaultGUI:
         self.root.title(title)
         
         # Load Icons for Navigation (Dashboard/Security)
+        from PIL import Image, ImageTk
         try:
             from core.app_context import get_resource_path
             asset_dir = get_resource_path("assets")
-            self.icons = {}
-            # Load 64x64 originals
-            dash_img = tk.PhotoImage(file=os.path.join(asset_dir, "icon_dashboard.png"))
-            sec_img = tk.PhotoImage(file=os.path.join(asset_dir, "icon_weak.png")) # Using Shield
+            
+            def load_icon(name, size=(28, 28)):
+                try:
+                    path = os.path.join(asset_dir, name)
+                    if os.path.exists(path):
+                         pil_img = Image.open(path)
+                         pil_img = pil_img.resize(size, Image.Resampling.LANCZOS)
+                         return ImageTk.PhotoImage(pil_img)
+                except Exception:
+                    pass
+                return None
+
+            self.icons = {
+                'dashboard_small': load_icon("icon_dashboard_neon.png", size=(32, 32)),
+                'key_small': load_icon("icon_key_neon.png", size=(32, 32)),
+                'settings_small': load_icon("icon_settings_neon.png", size=(32, 32)),
+                'security_small': load_icon("icon_security_neon.png", size=(32, 32))
+            }
             
             # Load Dots
-            self.icons['dot_green'] = tk.PhotoImage(file=os.path.join(asset_dir, "dot_green.png"))
-            self.icons['dot_yellow'] = tk.PhotoImage(file=os.path.join(asset_dir, "dot_yellow.png"))
-            self.icons['dot_red'] = tk.PhotoImage(file=os.path.join(asset_dir, "dot_red.png"))
-            
-            # Create 32x32 versions
-            self.icons['dashboard_small'] = dash_img.subsample(2, 2)
-            self.icons['security_small'] = sec_img.subsample(2, 2)
-            
-            # Keep references
-            self.icons['dashboard_orig'] = dash_img
-            self.icons['security_orig'] = sec_img
-        except Exception:
+            for color in ['green', 'yellow', 'red']:
+                path = os.path.join(asset_dir, f"dot_{color}.png")
+                if os.path.exists(path):
+                    self.icons[f'dot_{color}'] = tk.PhotoImage(file=path)
+                    
+        except Exception as e:
+            print(f"Icon Load Error: {e}")
             self.icons = {}
 
         self.root.state("zoomed")
@@ -113,6 +124,29 @@ class VaultGUI:
 
         if self.fake_mode:
             ensure_fake_vault_seeded(self.fernet)
+
+        # ---------------- Layout Setup ----------------
+        # Main Container (Horizontal)
+        self.main_container = tk.Frame(self.root, bg=get_theme_colors(self.current_theme)['bg'])
+        self.main_container.pack(fill="both", expand=True)
+        
+        # Sidebar (Left) - Stacked Mode
+        self.sidebar = Sidebar(self.main_container, width=90)
+        self.sidebar.pack(side="left", fill="y")
+        self.sidebar.add_logo()
+        
+        # Navigation Buttons
+        self.sidebar.add_nav_btn("dashboard", "Dashboard", self.show_dashboard, image=self.icons.get('dashboard_small'))
+        self.sidebar.add_nav_btn("vault", "Passwords", self.show_vault_view, image=self.icons.get('key_small')) 
+        self.sidebar.add_nav_btn("settings", "Settings", self.show_settings, image=self.icons.get('settings_small'))
+        self.sidebar.add_nav_btn("security", "Security Health", self.show_security_health, image=self.icons.get('security_small'))
+        
+        # Bottom Buttons (Settings/Lock)
+        self.sidebar.add_nav_btn("lock", "Lock Vault", lambda: lock_vault(self, reason="idle"), bottom=True)
+        
+        # Content Area (Right)
+        self.content_area = tk.Frame(self.main_container, bg=get_theme_colors(self.current_theme)['bg'])
+        self.content_area.pack(side="right", fill="both", expand=True)
 
         # Idle tracking
         self.is_locked = False # Prevent multiple lock dialogs
@@ -249,13 +283,15 @@ class VaultGUI:
         if not self._verify_otp_for_access():
             return
         
-        # Clear existing views
-        for widget in self.root.winfo_children():
+        self.sidebar.set_active("dashboard")
+        
+        # Clear existing views in content area
+        for widget in self.content_area.winfo_children():
             widget.destroy()
         
         # Create dashboard
         self.dashboard = DashboardScreen(
-            self.root,
+            self.content_area,
             self.fernet,
             controller=self,
             fake_mode=self.fake_mode,
@@ -269,13 +305,15 @@ class VaultGUI:
         # Verify OTP if required
         if not self._verify_otp_for_access():
             return
+            
+        self.sidebar.set_active("vault")
         
         # Clear existing views
-        for widget in self.root.winfo_children():
+        for widget in self.content_area.winfo_children():
             widget.destroy()
         
         # Setup vault widgets
-        self.setup_widgets()
+        self.setup_vault_ui(self.content_area)
         refresh_list(self)
         
         # Update title
@@ -284,19 +322,43 @@ class VaultGUI:
             title += " (Decoy)"
         self.root.title(title)
     
+    
+    def show_settings(self):
+        """Show settings screen"""
+        # Verify OTP if required
+        if not self._verify_otp_for_access():
+            return
+            
+        self.sidebar.set_active("settings")
+        
+        # Clear existing views
+        for widget in self.content_area.winfo_children():
+            widget.destroy()
+            
+        # Create Settings UI
+        SettingsScreen(self.content_area, self.fernet, controller=self)
+        
+        self.root.title("Settings")
+
+    def logout(self):
+        """Handle logout request - effectively close app for now as it restarts lock flow"""
+        self.on_close()
+
     def show_security_health(self):
         """Show security health page"""
         # Verify OTP if required
         if not self._verify_otp_for_access():
             return
+            
+        self.sidebar.set_active("security")
         
         # Clear existing views
-        for widget in self.root.winfo_children():
+        for widget in self.content_area.winfo_children():
             widget.destroy()
         
         # Create security health screen
         self.security_health = SecurityHealthScreen(
-            self.root,
+            self.content_area,
             self.fernet,
             self.fake_mode,
             on_back=self.show_dashboard,
@@ -307,46 +369,51 @@ class VaultGUI:
     # -----------------------------------------------------
     # UI SETUP
     # -----------------------------------------------------
-    def setup_widgets(self):
+    # -----------------------------------------------------
+    # UI SETUP
+    # -----------------------------------------------------
+    def setup_vault_ui(self, parent):
         theme_colors = get_theme_colors(self.current_theme)
         
-        frm = ttk.Frame(self.root, padding=8)
+        # Main Frame inside Content Area
+        frm = ttk.Frame(parent, padding=20) # Increased padding
         frm.pack(fill="both", expand=True)
         
         # Apply theme to main frame
         self._apply_theme_to_frame(frm, theme_colors)
 
+        # Header Title
+        title_frame = tk.Frame(frm, bg=theme_colors['bg'])
+        title_frame.pack(fill="x", pady=(0, 20))
+        tk.Label(
+            title_frame, 
+            text="All Items", 
+            font=("Segoe UI", 24, "bold"), 
+            bg=theme_colors['bg'], 
+            fg=theme_colors['fg']
+        ).pack(side="left")
+
         ctrl = ttk.Frame(frm)
         ctrl.pack(fill="x", pady=4)
 
-        # ---- Navigation buttons ----
-        # ---- Navigation buttons REMOVED (Moved to bottom) ----
-
+        # ---- Navigation buttons REMOVED (Moved to Sidebar) ----
         
-        # ---- Theme Toggle REMOVED ----
-
         # ---- CRUD (Styled Buttons) ----
         # Add (Primary)
-        StyledButton(ctrl, text="✚ Add", command=lambda: add_dialog(self), button_type="primary").pack(side="left", padx=4)
+        StyledButton(ctrl, text="✚ Add Item", command=lambda: add_dialog(self), button_type="primary").pack(side="left", padx=(0, 10))
         
         # Edit (Secondary)
-        StyledButton(ctrl, text="✎ Edit", command=lambda: edit_selected(self), button_type="secondary").pack(side="left", padx=4)
+        StyledButton(ctrl, text="✎ Edit", command=lambda: edit_selected(self), button_type="secondary").pack(side="left", padx=(0, 10))
         
         # Delete (Danger)
-        StyledButton(ctrl, text="🗑 Delete", command=lambda: delete_selected(self), button_type="danger").pack(side="left", padx=4)
+        StyledButton(ctrl, text="🗑 Delete", command=lambda: delete_selected(self), button_type="danger").pack(side="left", padx=(0, 10))
         
         # Generate (Secondary)
-        StyledButton(ctrl, text="⚡ Generate Password", command=lambda: show_generated(self), button_type="secondary").pack(side="left", padx=4)
-
-        # ---- OTP (Moved to Dashboard) ----
-
-
-
-        
+        StyledButton(ctrl, text="⚡ Generate Password", command=lambda: show_generated(self), button_type="secondary").pack(side="right", padx=0)
 
         # ---------------- Filter & Search ----------------
         filter_search_fr = ttk.Frame(frm)
-        filter_search_fr.pack(fill="x", pady=6)
+        filter_search_fr.pack(fill="x", pady=15) # More spacing
         
         # Favorites Filter
         self.favorites_only_var = tk.BooleanVar(value=False)
@@ -363,7 +430,7 @@ class VaultGUI:
             relief="flat",
             bd=0,
             padx=12,
-            pady=4,
+            pady=6,
             cursor="hand2",
             command=self._toggle_favorites_filter
         )
@@ -381,7 +448,7 @@ class VaultGUI:
             relief="flat",
             bd=0,
             padx=12,
-            pady=4,
+            pady=6,
             cursor="hand2",
             command=self._toggle_old_passwords_filter
         )
@@ -392,9 +459,7 @@ class VaultGUI:
         self.old_pwd_btn.bind("<Leave>", lambda e: self._on_old_pwd_hover(False))
 
         # Category Filter
-        
-        # Category Filter
-        ttk.Label(filter_search_fr, text="Category:").pack(side="left", padx=(0, 4))
+        ttk.Label(filter_search_fr, text="Category:").pack(side="left", padx=(10, 5))
         self.category_filter_var = tk.StringVar(value="All")
         categories = ["All", "Personal", "Work", "Finance", "Social Media", "Shopping", "Entertainment", "Education", "Other"]
         category_combo = ttk.Combobox(
@@ -408,11 +473,8 @@ class VaultGUI:
         category_combo.bind("<<ComboboxSelected>>", lambda e: refresh_list(self))
         
         # Search
-        # Search (Custom UI)
         # Search Frame (Container for Icon + Entry)
         search_frame = tk.Frame(filter_search_fr, bg=theme_colors['entry_bg'], bd=1, relief="solid")
-        # Remove border color or set it to border color if possible, tk.Frame border is simple.
-        # Let's rely on inner entry style
         
         # Icon
         lbl_search_icon = tk.Label(search_frame, text="🔍", bg=theme_colors['entry_bg'], fg=theme_colors['fg_secondary'], font=("Segoe UI Emoji", 10))
@@ -420,9 +482,7 @@ class VaultGUI:
         
         self.search_var = tk.StringVar()
         
-        # Custom Entry
-        # We need to manually handle placeholder behavior
-        
+        # Custom Entry Logic...
         def on_focus_in(event):
             if self.search_var.get() == "Search by service or email...":
                 self.search_var.set("")
@@ -431,7 +491,7 @@ class VaultGUI:
         def on_focus_out(event):
             if self.search_var.get() == "":
                 self.search_var.set("Search by service or email...")
-                ent.config(fg=theme_colors['fg_secondary']) # Dim text
+                ent.config(fg=theme_colors['fg_secondary'])
 
         ent = tk.Entry(
             search_frame, 
@@ -458,10 +518,9 @@ class VaultGUI:
                  
         self.search_var.trace("w", on_search_change)
         
-        search_frame.pack(side="left", fill="x", expand=True, padx=6, pady=2)
+        search_frame.pack(side="left", fill="x", expand=True, padx=20, pady=2)
         
         # Clear Button
-        # Logic needs to reset to placeholder
         def custom_clear():
             self.search_var.set("Search by service or email...")
             ent.config(fg=theme_colors['fg_secondary'])
@@ -471,11 +530,7 @@ class VaultGUI:
         StyledButton(filter_search_fr, text="✕", command=custom_clear, button_type="neutral", width=None, padx=10, pady=2).pack(side="left", padx=4)
 
         # ---------------- Table ----------------
-        # Using Custom VaultList for Soft Rows
-        
-        # Define callback wrapper for row click
         def on_row_select(entry_id):
-            # No-op for now, actions rely on get_selected_id
             pass
             
         def on_row_double_click(entry_id):
@@ -491,10 +546,7 @@ class VaultGUI:
             on_double_click=on_row_double_click,
             on_right_click=on_row_right_click
         )
-        self.vault_list.pack(fill="both", expand=True, pady=6)
-        
-        # Alias for compatibility if needed, but better to update calls
-        # self.tree = self.vault_list 
+        self.vault_list.pack(fill="both", expand=True, pady=10)
         
         # Result count label
         result_frame = ttk.Frame(frm)
@@ -510,72 +562,13 @@ class VaultGUI:
         # Bind Delete key
         self.root.bind("<Delete>", lambda e: delete_selected(self))
 
-        # ---------------- Bottom ----------------
-        # ---------------- Bottom ----------------
-        # ---------------- Bottom Navigation Bar ----------------
-        bottom = tk.Frame(frm, bg=theme_colors['bg'])
-        bottom.pack(fill="x", pady=(10, 20)) # Added bottom padding for consistency with other screens
-        
-        # Configure grid columns (Left: Weight 1, Center: Weight 0, Right: Weight 1)
-        # We actually use Weight 1 for Left and Right to push Center to middle.
-        bottom.columnconfigure(0, weight=1)
-        bottom.columnconfigure(1, weight=0)
-        bottom.columnconfigure(2, weight=1)
-        
-        # --- LEFT: Action Buttons ---
-        left_frame = tk.Frame(bottom, bg=theme_colors['bg'])
-        left_frame.grid(row=0, column=0, sticky="w")
-        
-        StyledButton(left_frame, text="👁 View Details", command=lambda: view_selected(self), button_type="primary").pack(side="left", padx=4)
-        StyledButton(left_frame, text="📋 Copy Password", command=lambda: copy_password_selected(self), button_type="primary").pack(side="left", padx=4)
-        StyledButton(left_frame, text="↻ Refresh", command=lambda: refresh_list(self), button_type="neutral").pack(side="left", padx=4)
-
-        # --- CENTER: Navigation ---
-        center_frame = tk.Frame(bottom, bg=theme_colors['bg'])
-        center_frame.grid(row=0, column=1)
-        
-        # Prominent navigation buttons
-        dash_icon = self.icons.get('dashboard_small')
-        sec_icon = self.icons.get('security_small')
-        
-        # User requested "Dashboard button style" (Pill shape)
-        # Using ModernButton from shared components
-        
-        colors = get_theme_colors(self.current_theme)
-        # Primary Blue colors
-        nav_bg = "#3498db"
-        nav_hover = "#2980b9"
-        
-        btn_dash = ModernButton(
-            center_frame, 
-            text="Dashboard", 
-            command=self.show_dashboard, 
-            image=dash_icon,
-            bg_color=nav_bg,
-            hover_color=nav_hover,
-            width=200, # Same size
-            height=45
-        )
-        btn_dash.pack(side="left", padx=8)
-        
-        btn_sec = ModernButton(
-            center_frame, 
-            text="Security Health", 
-            command=self.show_security_health, 
-            image=sec_icon,
-            bg_color=nav_bg,
-            hover_color=nav_hover,
-            width=200, # Same size
-            height=45
-        )
-        btn_sec.pack(side="left", padx=8)
-
-        # --- RIGHT: App Controls ---
-        right_frame = tk.Frame(bottom, bg=theme_colors['bg'])
-        right_frame.grid(row=0, column=2, sticky="e")
-        
-        # Explicit Lock Button (Neutral/Danger?) Using Primary (Blue) commonly or Neutral.
-        StyledButton(right_frame, text="🔒 Lock", command=lambda: lock_vault(self, reason="idle"), button_type="primary").pack(side="right", padx=4)
+        # Bottom Action Bar (View Details etc) - Moved from previous bottom bar
+        # Bottom Action Bar - REMOVED (Redundant with Row Actions)
+        # bottom_actions = tk.Frame(frm, bg=theme_colors['bg'])
+        # bottom_actions.pack(fill="x", pady=10)
+        # StyledButton(..., text="👁 View Details", ...).pack(...)
+        # StyledButton(..., text="📋 Copy Password", ...).pack(...) 
+        # StyledButton(..., text="↻ Refresh", ...).pack(...)
 
 
     def logout(self):
@@ -789,10 +782,16 @@ class VaultGUI:
         )
         
         # Reload current view with new theme
-        if hasattr(self, 'dashboard') and self.dashboard:
-            self.show_dashboard()
-        else:
+        current_view = getattr(self.sidebar, 'active_id', 'dashboard')
+        
+        if current_view == "settings":
+            self.show_settings()
+        elif current_view == "security":
+            self.show_security_health()
+        elif current_view == "vault":
             self.show_vault_view()
+        else:
+            self.show_dashboard()
     
     def _apply_theme_to_frame(self, frame, theme_colors):
         """Apply theme colors to frame and children"""

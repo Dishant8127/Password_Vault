@@ -17,7 +17,7 @@ from core.database import (
     get_alert_email, set_alert_email
 )
 from core.crypto import decrypt_entry
-from core.crypto import decrypt_entry
+
 from core.utils import mask_login, password_strength_score, is_password_old
 from gui.backup_ui import manual_backup, gui_export, gui_import
 import re
@@ -108,8 +108,12 @@ class SecurityHealthScreen:
         self.theme_colors = get_theme_colors(self.current_theme)
         
         # Configure root
-        self.root.title("Password_Vault - Security Health")
-        self.root.state("zoomed")
+        # self.root is now a Frame, use toplevel for window title
+        toplevel = self.root.winfo_toplevel()
+        toplevel.title("Password_Vault - Security Health")
+        # toplevel.state("zoomed") # Already handled by main window
+        
+        # Configure Frame background
         self.root.configure(bg=self.theme_colors['bg_secondary'])
         asset_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets")
         
@@ -203,11 +207,12 @@ class SecurityHealthScreen:
         score = self._calculate_security_score()
         
         # Determine Color based on score
-        if score >= 90:
+        # Determine Color based on score - NEW LOGIC (80+, 50-79, <50)
+        if score >= 80:
             color = "#27ae60" # Green
             text_status = "Excellent"
             icon = "🛡️"
-        elif score >= 70:
+        elif score >= 50:
             color = "#f39c12" # Orange
             text_status = "Good"
             icon = "🛡️"
@@ -254,6 +259,17 @@ class SecurityHealthScreen:
         lbl_status = tk.Label(left_frame, text=text_status, font=font_status, bg=self.theme_colors['bg_card'], fg=color)
         lbl_status.pack()
         
+        # Progress Bar
+        style = ttk.Style()
+        style.theme_use('default')
+        style.configure("Security.Horizontal.TProgressbar", 
+                        background=color, 
+                        troughcolor=self.theme_colors['bg_secondary'], 
+                        borderwidth=0)
+        
+        pb = ttk.Progressbar(left_frame, value=score, maximum=100, style="Security.Horizontal.TProgressbar", length=140)
+        pb.pack(pady=(10, 0))
+        
         # --- Divider ---
         divider = tk.Frame(content, bg=self.theme_colors['border'], width=2)
         divider.pack(side="left", fill="y", padx=20, pady=10)
@@ -278,22 +294,32 @@ class SecurityHealthScreen:
         
     def _add_hero_checklist_item(self, parent, success_text, is_success, failure_text, item_id):
         row = tk.Frame(parent, bg=self.theme_colors['bg_card'])
-        row.pack(fill="x", pady=4)
+        row.pack(fill="x", pady=6)
         
-        icon = "✔" if is_success else "❌"
-        color = "#27ae60" if is_success else "#e74c3c" # Green / Red
+        # Badge Logic
+        badge_text = "✔ SECURE" if is_success else "❌ ATTENTION"
+        badge_bg = "#27ae60" if is_success else "#e74c3c"
+        
+        lbl_badge = tk.Label(
+            row, 
+            text=badge_text, 
+            fg="white", 
+            bg=badge_bg, 
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=2
+        )
+        lbl_badge.pack(side="left", padx=(0, 12))
+        
         text = success_text if is_success else failure_text
         
-        lbl_icon = tk.Label(row, text=icon, fg=color, bg=self.theme_colors['bg_card'], font=("Segoe UI Emoji", 12))
-        lbl_icon.pack(side="left", padx=(0, 10))
-        
-        lbl_text = tk.Label(row, text=text, fg=self.theme_colors['fg'] if is_success else color, bg=self.theme_colors['bg_card'], font=("Segoe UI", 11))
+        lbl_text = tk.Label(row, text=text, fg=self.theme_colors['fg'], bg=self.theme_colors['bg_card'], font=("Segoe UI", 11))
         lbl_text.pack(side="left")
 
         # Store reference
         self.ui_state['checklist'].append({
             'id': item_id,
-            'icon_label': lbl_icon, 
+            'badge_label': lbl_badge, 
             'text_label': lbl_text,
             'success_text': success_text,
             'failure_text': failure_text
@@ -410,11 +436,11 @@ class SecurityHealthScreen:
 
         canvas.configure(yscrollcommand=scrollbar.set)
         
-        # --- STICKY FOOTER ---
-        footer_frame = tk.Frame(wrapper, bg=self.theme_colors['bg_secondary'])
-        footer_frame.pack(side="bottom", fill="x", pady=20) # Reduced bottom padding to 10px
+        # --- STICKY FOOTER REMOVED ----
+        # User requested removal of "Back to Dashboard" button as sidebar handles navigation.
         
-        ModernButton(footer_frame, text="← Back to Dashboard", command=self._go_back, width=220, height=45).pack()
+        # Hover effect removed - handled by StyledButton
+        pass
         
         # Hover effect removed - handled by StyledButton
         pass
@@ -482,11 +508,12 @@ class SecurityHealthScreen:
         # 3. Update Hero Section
         if self.ui_state.get('hero_score'):
             # Color Logic
-            if score >= 90:
+            # Color Logic - Updated
+            if score >= 80:
                 color = "#27ae60"
                 text_status = "Excellent"
                 icon = "🛡️"
-            elif score >= 70:
+            elif score >= 50:
                 color = "#f39c12"
                 text_status = "Good"
                 icon = "🛡️"
@@ -523,11 +550,11 @@ class SecurityHealthScreen:
                 text = item['success_text'] if is_success else item['failure_text']
             
             # Update Item UI
-            icon_char = "✔" if is_success else "❌"
-            color = "#27ae60" if is_success else "#e74c3c"
+            badge_text = "✔ SECURE" if is_success else "❌ ATTENTION"
+            badge_bg = "#27ae60" if is_success else "#e74c3c"
             
-            item['icon_label'].config(text=icon_char, fg=color)
-            item['text_label'].config(text=text, fg=self.theme_colors['fg'] if is_success else color)
+            item['badge_label'].config(text=badge_text, bg=badge_bg)
+            item['text_label'].config(text=text, fg=self.theme_colors['fg'])
             
         # 5. Update Features (2FA Button)
         otp_feat = self.ui_state['features'].get('otp')
@@ -810,9 +837,19 @@ class SecurityHealthScreen:
             bg=self.theme_colors['bg_card'],
             relief="flat",
             bd=1,
-            highlightbackground=self.theme_colors['border'],
+            highlightbackground="#2c2c2c", # Subtle border per request
             highlightthickness=1
         )
+        
+        # Hover Effect
+        def on_enter(e):
+            card.config(highlightbackground="#4a4a4a") # Slightly lighter on hover
+            
+        def on_leave(e):
+            card.config(highlightbackground="#2c2c2c")
+            
+        card.bind("<Enter>", on_enter)
+        card.bind("<Leave>", on_leave)
         
         # Card content
         content = tk.Frame(card, bg=self.theme_colors['bg_card'], padx=24, pady=24)

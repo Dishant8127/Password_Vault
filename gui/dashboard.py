@@ -23,61 +23,12 @@ from gui.auth_controller import change_master_password, open_decoy_settings
 from gui.otp_controller import enable_otp, disable_otp
 from gui.recovery_ui import regenerate_recovery_codes
 from gui.backup_ui import manual_backup, gui_export, gui_import
+from gui.backup_ui import manual_backup, gui_export, gui_import
 from gui.components.scroll_frame import ScrollableFrame
+from gui.components.tooltip import ToolTip
 
 
-class ToolTip(object):
-    def __init__(self, widget, text):
-        self.widget = widget
-        self.text = text
-        self.tipwindow = None
-        self.id = None
-        self.x = self.y = 0
-        self.widget.bind("<Enter>", self.enter)
-        self.widget.bind("<Leave>", self.leave)
 
-    def enter(self, event=None):
-        self.schedule()
-
-    def leave(self, event=None):
-        self.unschedule()
-        self.hidetip()
-
-    def schedule(self):
-        self.unschedule()
-        self.id = self.widget.after(500, self.showtip)
-
-    def unschedule(self):
-        id = self.id
-        self.id = None
-        if id:
-            self.widget.after_cancel(id)
-
-    def showtip(self, event=None):
-        x = y = 0
-        x, y, cx, cy = self.widget.bbox("insert")
-        x += self.widget.winfo_rootx() + 25
-        y += self.widget.winfo_rooty() + 20
-        # creates a toplevel window
-        self.tipwindow = tw = tk.Toplevel(self.widget)
-        # Leaves only the label and removes the app window
-        tw.wm_overrideredirect(True)
-        tw.wm_geometry("+%d+%d" % (x, y))
-        
-        bg_col = "#333333"
-        fg_col = "#ffffff"
-        
-        label = tk.Label(tw, text=self.text, justify=tk.LEFT,
-                       background=bg_col, foreground=fg_col,
-                       relief=tk.SOLID, borderwidth=1,
-                       font=("Segoe UI", 9))
-        label.pack(ipadx=4, ipady=2)
-
-    def hidetip(self):
-        tw = self.tipwindow
-        self.tipwindow = None
-        if tw:
-            tw.destroy()
 
 
 def get_username():
@@ -254,8 +205,13 @@ class DashboardScreen:
         self.icon_backup_small = load_icon("icon_backup.png", size=(24, 24))
         
         # Configure root
-        self.root.title("Password_Vault - Dashboard")
-        self.root.state("zoomed")
+        # Configure root
+        # self.root is now a Frame (content_area), so we need top level for window operations
+        toplevel = self.root.winfo_toplevel()
+        toplevel.title("Password_Vault - Dashboard")
+        # toplevel.state("zoomed") # Main window is already zoomed
+        
+        # Configure Frame background
         self.root.configure(bg=self.theme_colors['bg_secondary'])
         
         # Get stats
@@ -271,57 +227,13 @@ class DashboardScreen:
     def _create_ui(self):
         """Create the dashboard UI"""
         # -----------------------------------------------
-        # STICKY FOOTER (Created first to reserve space)
-        # -----------------------------------------------
-        actions_container = tk.Frame(self.root, bg=self.theme_colors['bg_secondary'])
-        actions_container.pack(side="bottom", fill="x", pady=20)
-        
-        # Button Container (Split Left/Right)
-        # Left Side: Primary Navigation
-        left_actions = tk.Frame(actions_container, bg=self.theme_colors['bg_secondary'])
-        left_actions.pack(anchor="center")
-        
-        # Enter Vault button
-        enter_btn = ModernButton(
-            left_actions,
-            text="Enter Vault",
-            command=self._enter_vault,
-            image=self.icon_key_small,
-            bg_color=self.theme_colors['button_bg'],
-            hover_color=self.theme_colors['button_hover'],
-            fg_color=self.theme_colors['button_fg'],
-            width=200,
-            height=50
-        )
-        enter_btn.pack(side="left", padx=15)
-        
-        # Security Health button
-        security_btn = ModernButton(
-            left_actions,
-            text="Security Health",
-            command=self._show_security_health,
-            image=self.icon_weak_small,
-            bg_color=self.theme_colors['bg_card'],
-            hover_color=self.theme_colors['bg_secondary'], # Slight highlight for secondary
-            fg_color=self.theme_colors['fg'], # Standard text color
-            width=220,
-            height=50
-        )
-        # Override border/bg for secondary button look
-        security_btn.bg_color = self.theme_colors['bg_card']
-        security_btn.hover_color = self.theme_colors['border']
-        security_btn.render() # Re-render with new colors
-        
-        security_btn.pack(side="left", padx=15)
-        
-        # -----------------------------------------------
-        # SCROLLABLE MAIN CONTENT (Fills remaining space)
+        # SCROLLABLE MAIN CONTENT
         # -----------------------------------------------
         # Use simple Frame/Canvas approach or reusable ScrollableFrame if available.
         # We will use ScrollableFrame for stability.
         
         scroll_container = ScrollableFrame(self.root, bg=self.theme_colors['bg_secondary'])
-        scroll_container.pack(fill="both", expand=True, pady=(0, 0)) # Fits above footer
+        scroll_container.pack(fill="both", expand=True, pady=0)
         
         main_frame = scroll_container.scrollable_frame
         # Padding inside the scrollable content
@@ -336,41 +248,14 @@ class DashboardScreen:
         header_frame.pack(fill="x", pady=(0, 30))
         
         # Logout Button
-        logout_btn = tk.Button(
-            header_frame,
-            text="⏻ Logout",
-            font=("Segoe UI", 10, "bold"),
-            bg=self.theme_colors['button_bg'],
-            fg="#e74c3c",  # Red color for logout
-            relief="flat",
-            bd=0,
-            activebackground="#c0392b",
-            activeforeground="#ffffff",
-            cursor="hand2",
-            command=self.controller.logout if self.controller else None,
-            padx=16,
-            pady=6
-        )
-        logout_btn.pack(side="right", anchor="n", padx=(10, 0))
+        # Logout Button - REMOVED (Moved to Sidebar)
+        # logout_btn = tk.Button(...)
 
         # Theme Toggle (Right aligned)
-        if self.on_theme_toggle:
-            theme_btn = tk.Button(
-                header_frame,
-                text=f"{self.theme_colors['icon']} {self.theme_colors['name']}",
-                font=("Segoe UI", 10, "bold"),
-                bg=self.theme_colors['button_bg'],
-                fg=self.theme_colors['button_fg'],
-                relief="flat",
-                bd=0,
-                activebackground=self.theme_colors['button_hover'],
-                activeforeground=self.theme_colors['button_fg'],
-                cursor="hand2",
-                command=self.on_theme_toggle,
-                padx=16,
-                pady=6
-            )
-            theme_btn.pack(side="right", anchor="n")
+        # Theme Toggle - REMOVED (Moved to Settings/Sidebar)
+        # if self.on_theme_toggle:
+        #    theme_btn = tk.Button(...)
+        #    theme_btn.pack(...)
         
 
         
@@ -1098,3 +983,4 @@ class DashboardScreen:
             
             # Recurse
             self.root.after(16, lambda: self._animate_progress(new_val, target)) # ~60fps
+    
