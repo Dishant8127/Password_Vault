@@ -12,9 +12,7 @@ from tkinter import font
 import threading
 import os
 import os
-# from core.config import APP_DIR # Removed
 
-# Calculate correct asset path (Project Root / assets)
 ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets")
 
 
@@ -23,9 +21,9 @@ class ToastNotification:
     Modern toast notification that appears in bottom-right corner
     """
     
-    _active_toasts = []  # Track active toasts for stacking
+    _active_toasts = []  
     _toast_lock = threading.Lock()
-    _image_cache = {}    # Cache for loaded icons
+    _image_cache = {}    
     
     def __init__(self, parent, message, toast_type="info", duration=3000, icon=None, image=None):
         """
@@ -42,10 +40,9 @@ class ToastNotification:
         self.toast_type = toast_type
         self.duration = duration
         self.duration = duration
-        self.icon = icon  # Custom icon override (text)
-        self.image = image # Custom image override (path or object)
+        self.icon = icon  
+        self.image = image 
         
-        # Auto-assign colorful icons if not provided
         if not self.image and not self.icon:
             msg_lower = self.message.lower()
             if "backup" in msg_lower or "onedrive" in msg_lower:
@@ -61,33 +58,26 @@ class ToastNotification:
             elif self.toast_type == "error":
                 self.image = "dot_red.png"
             elif self.toast_type == "info":
-                # Default info icon
-                self.image = "icon.png" # Shield icon? Or dot_green? standard 'icon.png' is safer if exists.
-                # Actually 'icon_lock.png' might be good for vault info. 
-                # Let's use 'icon.png' (App Icon) for general info if available.
+                self.image = "icon.png" 
                 self.image = "icon_lock.png" 
 
         self.toast_window = None
         self._animation_id = None
         
-        # Create toast window
         self._create_toast()
     
     def _create_toast(self):
         """Create and show toast window"""
         with ToastNotification._toast_lock:
-            # Create overlay window
             self.toast_window = tk.Toplevel(self.parent)
-            self.toast_window.withdraw() # Hide initially to prevent flash
-            self.toast_window.overrideredirect(True)  # Remove window decorations
+            self.toast_window.withdraw() 
+            self.toast_window.overrideredirect(True)  
             self.toast_window.attributes("-topmost", True)
-            self.toast_window.attributes("-alpha", 0.0)  # Start transparent
+            self.toast_window.attributes("-alpha", 0.0)  
             
-            # Configure background
             bg_color = self._get_bg_color()
             self.toast_window.configure(bg=bg_color)
             
-            # Create content frame
             content_frame = tk.Frame(
                 self.toast_window,
                 bg=bg_color,
@@ -98,26 +88,20 @@ class ToastNotification:
             )
             content_frame.pack(fill="both", expand=True, padx=2, pady=2)
             
-            # Icon and message frame
             main_frame = tk.Frame(content_frame, bg=bg_color)
             main_frame.pack(fill="both", expand=True, padx=16, pady=12)
             
-            # Icon
             if self.image:
-                # Handle Image Icon
                 img_obj = None
                 if isinstance(self.image, str):
-                    # Load from file (check cache first)
                     if self.image in ToastNotification._image_cache:
                         img_obj = ToastNotification._image_cache[self.image]
                     else:
                         full_path = os.path.join(ASSET_DIR, self.image)
                         if os.path.exists(full_path):
                             try:
-                                # Use PIL for high-quality resize
                                 from PIL import Image, ImageTk
                                 pil_img = Image.open(full_path)
-                                # Resize to standard toast icon size (32x32)
                                 pil_img = pil_img.resize((32, 32), Image.Resampling.LANCZOS)
                                 img_obj = ImageTk.PhotoImage(pil_img)
                                 
@@ -125,7 +109,6 @@ class ToastNotification:
                             except:
                                 pass
                 else:
-                    # Assumed to be PhotoImage (or PIL PhotoImage)
                     img_obj = self.image
 
                 if img_obj:
@@ -134,9 +117,8 @@ class ToastNotification:
                         image=img_obj,
                         bg=bg_color
                     )
-                    icon_label.image = img_obj # Keep ref
+                    icon_label.image = img_obj 
                 else:
-                    # Fallback to text if image failed
                     icon_label = tk.Label(
                         main_frame,
                         text=self._get_icon(),
@@ -145,7 +127,6 @@ class ToastNotification:
                         fg=self._get_icon_color()
                     )
             else:
-                # Text Icon
                 icon_text = self._get_icon()
                 icon_label = tk.Label(
                     main_frame,
@@ -156,7 +137,6 @@ class ToastNotification:
                 )
             icon_label.pack(side="left", padx=(0, 12))
             
-            # Message
             message_label = tk.Label(
                 main_frame,
                 text=self.message,
@@ -168,29 +148,22 @@ class ToastNotification:
             )
             message_label.pack(side="left", fill="both", expand=True)
             
-            # Position in bottom-right
             self.toast_window.deiconify()
             self._position_toast()
             
-            # Add to active toasts
             ToastNotification._active_toasts.append(self)
             
-            # Animate in
             self._animate_in()
             
-            # Animate Icon (Pop effect)
             if self.toast_type == "success":
                 self._animate_icon()
             
-            # Auto-hide after duration
             self.toast_window.after(self.duration, self._animate_out)
     
     def _animate_icon(self):
         """Animate icon pop/bounce"""
         if not hasattr(self, 'icon_label'): return
         
-        # Only animate text icons for smoothness
-        # Images would need complex resizing
         try:
             start_size = 1
             target_size = 18
@@ -199,12 +172,9 @@ class ToastNotification:
                 if step > 8:
                     return
                 
-                # Overshoot logic (bounce)
                 if step <= 6:
-                    # Grow to 22 (overshoot)
                     size = int(start_size + (22 - start_size) * (step / 6))
                 else:
-                    # Settle back to 18
                     size = int(22 - (22 - 18) * ((step - 6) / 2))
                 
                 try:
@@ -254,16 +224,13 @@ class ToastNotification:
         """Position toast in bottom-right corner"""
         self.toast_window.update_idletasks()
         
-        # Get screen dimensions
         screen_width = self.parent.winfo_screenwidth()
         screen_height = self.parent.winfo_screenheight()
         
-        # Calculate position (bottom-right with margin)
         margin = 20
-        toast_width = 400  # Increased for better text wrapping
-        toast_height = 100 # Increased for padding safety
+        toast_width = 400  
+        toast_height = 100 
         
-        # Stack toasts vertically
         stack_offset = len(ToastNotification._active_toasts) * (toast_height + 10)
         
         x = screen_width - toast_width - margin
@@ -306,7 +273,6 @@ class ToastNotification:
                 if self in ToastNotification._active_toasts:
                     ToastNotification._active_toasts.remove(self)
                 
-                # Reposition remaining toasts
                 for i, toast in enumerate(ToastNotification._active_toasts):
                     if toast.toast_window and toast.toast_window.winfo_exists():
                         toast._position_toast()
@@ -332,6 +298,5 @@ def show_toast(parent, message, toast_type="info", duration=3000, icon=None, ima
     try:
         ToastNotification(parent, message, toast_type, duration, icon, image)
     except Exception:
-        # Fallback to messagebox if toast fails
         from tkinter import messagebox
         messagebox.showinfo("Info", message)

@@ -1,95 +1,149 @@
 import tkinter as tk
+from PIL import Image, ImageDraw, ImageTk
+import math
 
-class ToggleSwitch(tk.Canvas):
-    """
-    Modern Toggle Switch (iOS style).
-    Refined with smoother colors, no borders, and clean rendering.
-    """
-    def __init__(self, parent, width=50, height=26, bg_on="#3ddc84", bg_off="#555555", command=None, initial_state=False, **kwargs):
-        # Handle bg explicitly if passed in kwargs, else inherit from parent
+class ToggleSwitch(tk.Label):
+    def __init__(self, parent, width=60, height=30,
+                 bg_on="#3ddc84", bg_off="#555555",
+                 command=None, initial_state=False, show_icon=True, **kwargs):
+
+        from gui.dpi_scaler import scale
+
         bg = kwargs.pop('bg', None)
         if bg is None:
-            try: 
-                # Attempt to get parent's background color for transparency effect
+            try:
                 bg = parent.cget('bg')
-            except: 
-                bg = "#2b2b2b" # Fallback
-            
-        # CRITICAL FIXES: highlightthickness=0, bd=0 to remove ugly borders
-        super().__init__(parent, width=width, height=height, bg=bg, highlightthickness=0, bd=0, cursor="hand2", **kwargs)
-        
-        self.width = width
-        self.height = height
-        self.bg_on = bg_on   # Softer green
-        self.bg_off = bg_off # Darker gray
+            except:
+                bg = "#2b2b2b"
+
+        super().__init__(parent, bg=bg, cursor="hand2",
+                         borderwidth=0, highlightthickness=0, **kwargs)
+
+        self.w = scale(width)
+        self.h = scale(height)
+        self.bg_on = bg_on
+        self.bg_off = bg_off
         self.command = command
         self.is_on = initial_state
-        
-        self.bind("<Button-1>", self.toggle)
-        
-        self.render()
-        
-    def render(self):
-        self.delete("all")
-        
-        # Determine colors
-        if self.is_on:
-            bg_color = self.bg_on
-            # Handle position: Right (minus padding and radius)
-            # handle_x center. 
-        else:
-            bg_color = self.bg_off
-            
-        # 1. Background Construction (The "Perfect Capsule" Method)
-        # Padding to avoid edge clipping
-        pad = 3
-        
-        # Dimensions of the pill
-        x0 = pad
-        y0 = pad
-        x1 = self.width - pad
-        y1 = self.height - pad
-        
-        h = y1 - y0
-        r = h / 2
-        
-        # Left Circle
-        self.create_oval(x0, y0, x0 + h, y1, fill=bg_color, outline="", tags="bg")
-        
-        # Right Circle
-        self.create_oval(x1 - h, y0, x1, y1, fill=bg_color, outline="", tags="bg")
-        
-        # Middle Rectangle
-        self.create_rectangle(x0 + r, y0, x1 - r, y1, fill=bg_color, outline="", tags="bg")
-        
-        # 2. Draw Handle (Circle)
-        # Handle padding inside the pill
-        handle_pad = 4 
-        handle_r = r - handle_pad + 1 # Radius of handle
-        
-        if self.is_on:
-            # Right Position
-            cx = x1 - r
-        else:
-            # Left Position
-            cx = x0 + r
-            
-        cy = y0 + r
-        
-        self.create_oval(
-            cx - handle_r, cy - handle_r,
-            cx + handle_r, cy + handle_r,
-            fill="#f5f5f5", # Off-white per request
-            outline="",
-            tags="handle"
+        self.show_icon = show_icon
+        self._bg_hex = bg
+        self._photo = None
+
+        self._render()
+        self.bind("<Button-1>", self.on_click)
+
+    def _hex_to_rgb(self, hex_color):
+        hex_color = hex_color.lstrip('#')
+        return tuple(int(hex_color[i:i+2], 16) for i in (0, 2, 4))
+
+    def _render(self):
+        SCALE = 4
+        sw, sh = self.w * SCALE, self.h * SCALE
+
+        pill_rgb = self._hex_to_rgb(self.bg_on if self.is_on else self.bg_off)
+
+        img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0)) 
+        draw = ImageDraw.Draw(img)
+
+        draw.rounded_rectangle(
+            [0, 0, sw, sh],
+            radius=sh // 2,
+            fill=(*pill_rgb, 255)
         )
-        
-    def toggle(self, event=None):
-        self.is_on = not self.is_on
-        self.render()
-        if self.command:
-            self.command(self.is_on)
-            
-    def set_state(self, state):
+
+        pad = int(2.5 * SCALE)
+        knob_size = sh - pad * 2
+
+        kx = sw - pad - knob_size if self.is_on else pad
+        ky = pad
+
+        draw.ellipse(
+            [kx, ky, kx + knob_size, ky + knob_size],
+            fill=(255, 255, 255, 255)
+        )
+
+        kcx = kx + knob_size // 2
+        kcy = ky + knob_size // 2
+        icon_r = knob_size * 0.30
+
+        if self.show_icon:
+            if self.is_on:
+                self._draw_sun(draw, kcx, kcy, icon_r)
+            else:
+                self._draw_moon(draw, kcx, kcy, icon_r)
+
+        img = img.resize((self.w, self.h), Image.LANCZOS)
+        self._photo = ImageTk.PhotoImage(img)
+        self.config(image=self._photo)
+
+    def _draw_sun(self, draw, cx, cy, r):
+        cr = r * 0.55
+        draw.ellipse(
+            [cx - cr, cy - cr, cx + cr, cy + cr],
+            fill=(245, 166, 35, 255)
+        )
+        ray_inner = r * 0.70
+        ray_outer = r * 1.10
+        ray_width = max(2, int(r * 0.18))
+
+        for angle_deg in range(0, 360, 45):
+            angle = math.radians(angle_deg)
+            x1 = cx + math.cos(angle) * ray_inner
+            y1 = cy + math.sin(angle) * ray_inner
+            x2 = cx + math.cos(angle) * ray_outer
+            y2 = cy + math.sin(angle) * ray_outer
+            draw.line([(x1, y1), (x2, y2)],
+                      fill=(245, 166, 35, 255),
+                      width=ray_width)
+
+    def _draw_moon(self, draw, cx, cy, r):
+        draw.ellipse(
+            [cx - r, cy - r, cx + r, cy + r],
+            fill=(60, 60, 70, 255)
+        )
+        offset = r * 0.38
+        cr = r * 0.82
+        draw.ellipse(
+            [cx - cr + offset, cy - cr,
+             cx + cr + offset, cy + cr],
+            fill=(255, 255, 255, 255)
+        )
+
+    def on_click(self, event=None):
+        self.set_state(not self.is_on, trigger_command=True)
+
+    def set_state(self, state, trigger_command=False):
         self.is_on = state
-        self.render()
+        self._render()
+        if trigger_command and self.command:
+            self.command(self.is_on)
+
+    def toggle(self, event=None):
+        self.on_click()
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    root.title("Smooth Toggle")
+    root.configure(bg="#2b2b2b")
+    root.geometry("120x90")
+    root.resizable(False, False)
+
+    frame = tk.Frame(root, bg="#2b2b2b")
+    frame.pack(expand=True)
+
+    def on_toggle(state):
+        print("Light mode:" if state else "Dark mode:", state)
+
+    toggle = ToggleSwitch(
+        frame,
+        width=58, height=30,
+        bg_on="#3ddc84",
+        bg_off="#555555",
+        initial_state=True,
+        bg="#2b2b2b",
+        command=on_toggle
+    )
+    toggle.pack(padx=4)
+
+    root.mainloop()

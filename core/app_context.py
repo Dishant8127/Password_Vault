@@ -20,17 +20,6 @@ def setup_logger():
     logger = logging.getLogger('Password_Vault')
     logger.setLevel(logging.DEBUG)
 
-    # File Handler Removed - Logs to Console Only
-    # file_handler = RotatingFileHandler(
-    #     LOG_FILE, maxBytes=5*1024*1024, backupCount=2, encoding='utf-8'
-    # )
-    # file_formatter = logging.Formatter(
-    #     '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-    # )
-    # file_handler.setFormatter(file_formatter)
-    # logger.addHandler(file_handler)
-
-    # Console Handler (for dev only, disable in frozen app)
     if not getattr(sys, 'frozen', False):
         console_handler = logging.StreamHandler(sys.stdout)
         console_handler.setFormatter(logging.Formatter('%(levelname)s: %(message)s'))
@@ -48,13 +37,11 @@ def log_exception(exc_type, exc_value, exc_traceback):
 
     logger.critical("Uncaught exception", exc_info=(exc_type, exc_value, exc_traceback))
 
-# Hook global exception handler
 sys.excepthook = log_exception
 
 def get_resource_path(relative_path):
     """Get absolute path to resource, works for dev and for PyInstaller"""
     try:
-        # PyInstaller creates a temp folder and stores path in _MEIPASS
         base_path = sys._MEIPASS
     except Exception:
         base_path = os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(__file__))))

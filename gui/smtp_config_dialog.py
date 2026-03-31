@@ -29,7 +29,6 @@ class NotificationConfigDialog(ModernDialog):
         self._create_ui()
 
     def _create_ui(self):
-        # Header
         tk.Label(
             self.container,
             text="Email Alerts Configuration",
@@ -38,7 +37,6 @@ class NotificationConfigDialog(ModernDialog):
             fg=self.theme_colors['fg']
         ).pack(anchor="w", pady=(0, 4))
         
-        # Section 1: Current Status
         status_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         status_frame.pack(fill="x", pady=(0, 20))
         
@@ -57,7 +55,6 @@ class NotificationConfigDialog(ModernDialog):
         )
         self.curr_val_lbl.pack(anchor="w", pady=(0, 8))
         
-        # Change/Authorize Button (If email exists)
         if self.current_email:
             self.auth_btn = tk.Button(
                 status_frame,
@@ -74,9 +71,7 @@ class NotificationConfigDialog(ModernDialog):
             )
             self.auth_btn.pack(anchor="w")
         
-        # Section 2: New Email (Hidden until authorized)
         self.new_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
-        # self.new_frame.pack(fill="x", pady=10) # <--- UPDATED: Don't pack immediately
         
         tk.Label(
             self.new_frame, text="New Recipient Email:", 
@@ -102,11 +97,9 @@ class NotificationConfigDialog(ModernDialog):
         )
         self.save_btn.pack(fill="x")
         
-        # Show immediately ONLY if no email is configured
         if not self.current_email:
             self.new_frame.pack(fill="x", pady=10)
 
-        # Bottom: Advanced Link
         ttk.Separator(self.container, orient="horizontal").pack(fill="x", pady=20)
         
         tk.Button(
@@ -136,20 +129,14 @@ class NotificationConfigDialog(ModernDialog):
         if not self.current_email:
             return
             
-        # Check if SMTP works first?
-        # Assuming yes.
-        
         code = str(secrets.randbelow(1000000)).zfill(6)
         
-        # Show loading
         self.auth_btn.config(text="⏳ Sending OTP...", state="disabled")
         
         def send():
             try:
-                # Send to OLD email
                 send_verification_email(self.current_email, code, self.fernet)
                 
-                # Ask key in main thread
                 self.after(0, lambda: self._prompt_otp_check(code, is_old=True))
             except Exception as e:
                 self.after(0, lambda: show_error(self, "Error", f"Failed to send OTP: {e}"))
@@ -172,25 +159,20 @@ class NotificationConfigDialog(ModernDialog):
             user_code = ask_otp(self, "Verify Email", msg, ok_label="Verify Code")
             
             if not user_code:
-                return # Cancelled
+                return 
                 
             if user_code.strip() == real_code:
-                # ✅ Success
                 if is_old:
-                    # ✅ Old Verified -> Unlock UI
                     show_info(self, "Verified", "Identity Verified! ✅\nYou can now enter the new email address.")
                     
-                    # Reveal New Email Section
                     self.new_frame.pack(fill="x", pady=10)
                     
-                    self.auth_btn.pack_forget() # Hide auth button
+                    self.auth_btn.pack_forget() 
                     self.curr_val_lbl.config(text=f"{self.current_email} (Verified)", fg="#27ae60")
                     self.entry.focus_set()
                 else:
-                    # ✅ New Verified -> SAVE
                     set_alert_email(new_email_val)
                     
-                    # 🔄 IMMEDIATE BACKUP
                     try:
                         from core.backup import auto_export_backup
                         auto_export_backup(self.fernet)
@@ -199,9 +181,8 @@ class NotificationConfigDialog(ModernDialog):
                         
                     show_info(self, "Success", f"Email Updated Successfully! 🎉\nNew alerts will go to: {new_email_val}")
                     self.destroy()
-                return # Exit success
+                return 
             else:
-                # ❌ Failed
                 attempts += 1
                 remaining = max_attempts - attempts
                 if remaining > 0:
@@ -232,7 +213,6 @@ class NotificationConfigDialog(ModernDialog):
         threading.Thread(target=send, daemon=True).start()
         
     def _open_smtp_config(self):
-        # 🔒 Security Check: Strict 2FA Requirement
         otp_blob = load_security_value("otp_secret")
         
         if not otp_blob:
@@ -243,7 +223,6 @@ class NotificationConfigDialog(ModernDialog):
             )
             return
 
-        # Prompt for TOTP with Loop
         max_attempts = 3
         attempts = 0
         
@@ -256,9 +235,8 @@ class NotificationConfigDialog(ModernDialog):
             )
             
             if not code:
-                return # Cancelled
+                return 
                 
-            # Decrypt secret
             try:
                 data = decrypt_entry(self.fernet, otp_blob)
                 otp_secret = data.get("otp_secret")
@@ -269,10 +247,9 @@ class NotificationConfigDialog(ModernDialog):
                 return
 
             if verify_otp(otp_secret, code):
-                # ✅ Verified - Open Dialog
                 dlg = SmtpConfigDialog(self, self.fernet)
                 self.wait_window(dlg)
-                return # Done
+                return 
             else:
                 attempts += 1
                 remaining = max_attempts - attempts
@@ -293,7 +270,6 @@ class SmtpConfigDialog(ModernDialog):
         self.fernet = fernet
         super().__init__(parent, "Configure Sender (SMTP)", width=600, height=580)
         
-        # Header
         header_lbl = tk.Label(
             self.container,
             text="Setup Sender Account",
@@ -313,11 +289,9 @@ class SmtpConfigDialog(ModernDialog):
         )
         desc_lbl.pack(anchor="w", pady=(0, 20))
         
-        # Form Frame
         form_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         form_frame.pack(fill="x", pady=(0, 20))
         
-        # Sender Email
         tk.Label(
             form_frame, text="Gmail Address (Sender):", 
             font=("Segoe UI", 10, "bold"),
@@ -328,7 +302,6 @@ class SmtpConfigDialog(ModernDialog):
         self.email_entry = ttk.Entry(form_frame, textvariable=self.email_var, font=("Segoe UI", 10))
         self.email_entry.pack(fill="x", pady=(0, 12))
         
-        # App Password
         tk.Label(
             form_frame, text="App Password (16 chars):", 
             font=("Segoe UI", 10, "bold"),
@@ -339,7 +312,6 @@ class SmtpConfigDialog(ModernDialog):
         pwd_frame = ttk.Frame(form_frame)
         pwd_frame.pack(fill="x", pady=(0, 12))
         
-        # Toggle Button
         self.show_pwd = False
         self.toggle_btn = tk.Button(
             pwd_frame, text="👁", font=("Segoe UI", 12),
@@ -353,7 +325,6 @@ class SmtpConfigDialog(ModernDialog):
         )
         self.pwd_entry.pack(side="left", fill="x", expand=True)
 
-        # 🔒 Security Note
         tk.Label(
             form_frame,
             text="🔒 App passwords are stored encrypted and never emailed.",
@@ -363,19 +334,16 @@ class SmtpConfigDialog(ModernDialog):
             anchor="w"
         ).pack(fill="x", pady=(4, 0))
 
-        # Load existing
         curr_user, curr_pass = get_smtp_credentials(self.fernet)
         if curr_user: self.email_var.set(curr_user)
         if curr_pass: self.pwd_var.set(curr_pass)
         
-        # Status
         self.status_lbl = tk.Label(
             self.container, text="", font=("Segoe UI", 9),
             bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg_secondary']
         )
         self.status_lbl.pack(pady=(0, 10))
         
-        # Buttons
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         btn_frame.pack(side="bottom", fill="x")
         
@@ -451,7 +419,6 @@ class SmtpConfigDialog(ModernDialog):
             
         set_smtp_credentials(email, pwd, self.fernet)
         
-        # 🔄 IMMEDIATE BACKUP (Persistence)
         try:
             from core.backup import auto_export_backup
             auto_export_backup(self.fernet)

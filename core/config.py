@@ -1,4 +1,3 @@
-# core/config.py
 """
 Central configuration for Password_Vault
 Security-focused, multi-laptop safe, OneDrive-aware
@@ -13,29 +12,29 @@ from pathlib import Path
 # =========================================================
 
 # ---- Cryptography ----
-KDF_ITERATIONS = 200_000          # PBKDF2 iterations
-SALT_KEY = "kdf_salt"             # meta table key (DO NOT CHANGE)
+KDF_ITERATIONS = 200_000      
+SALT_KEY = "kdf_salt"            
 
 # ---- Password / Clipboard ----
 DEFAULT_PWD_LENGTH = 16
-CLIPBOARD_CLEAR_SEC = 15          # seconds
-PASSWORD_AGE_LIMIT_DAYS = 90     # days before recommendation to change
+CLIPBOARD_CLEAR_SEC = 15         
+PASSWORD_AGE_LIMIT_DAYS = 90    
 
 # ---- Auto-lock ----
-IDLE_LOCK_MINUTES = 5             # default fallback (override in Security Health)
+IDLE_LOCK_MINUTES = 5          
 
 # ---- Brute-force protection ----
-MAX_WRONG_ATTEMPTS = 3            # app exits after this
+MAX_WRONG_ATTEMPTS = 3           
 
 # ---- Decoy & panic vault ----
 
-PANIC_PASSWORD = "SAFEEXIT!!"               # emergency wipe password
+PANIC_PASSWORD = "SAFEEXIT!!"           
 
 # ---- Backup retention ----
-BACKUP_KEEP = 14                  # encrypted backups to keep
+BACKUP_KEEP = 14            
 
 # ---- Anti-debug ----
-ANTI_DEBUG_ENABLED = False         # enforced in utils.py
+ANTI_DEBUG_ENABLED = False        
 
 
 # =========================================================

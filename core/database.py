@@ -1,4 +1,3 @@
-# core/database.py
 """
 Database layer for SimpleVault
 - Real vault
@@ -26,7 +25,6 @@ import subprocess
 def secure_file_permissions(path):
     try:
         if platform.system().lower() == "windows":
-            # Use subprocess to hide the console window
             startupinfo = subprocess.STARTUPINFO()
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             subprocess.run(
@@ -72,7 +70,6 @@ def init_db():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
 
-    # Meta table
     c.execute("""
         CREATE TABLE IF NOT EXISTS meta (
             k TEXT PRIMARY KEY,
@@ -80,25 +77,26 @@ def init_db():
         )
     """)
 
-    # Real vault
     c.execute("""
         CREATE TABLE IF NOT EXISTS entries (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             service TEXT,
-            data BLOB
+            data BLOB,
+            updated_at TEXT,
+            is_deleted INTEGER DEFAULT 0
         )
     """)
 
-    # Fake vault
     c.execute("""
         CREATE TABLE IF NOT EXISTS fake_entries (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             service TEXT,
-            data BLOB
+            data BLOB,
+            updated_at TEXT,
+            is_deleted INTEGER DEFAULT 0
         )
     """)
 
-    # Audit Log
     c.execute("""
         CREATE TABLE IF NOT EXISTS audit_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -110,7 +108,6 @@ def init_db():
         )
     """)
 
-    # Ensure salt exists (CRITICAL)
     c.execute("SELECT v FROM meta WHERE k = ?", (SALT_KEY,))
     row = c.fetchone()
     if not row:
@@ -120,7 +117,6 @@ def init_db():
             (SALT_KEY, salt)
         )
     
-    # ---- Decoy password storage (encrypted) ----
     c.execute("""
         CREATE TABLE IF NOT EXISTS decoy_passwords (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -131,7 +127,6 @@ def init_db():
         )
     """)
 
-    # ---- Decoy Access Log (Missing Table Fix) ----
     c.execute("""
         CREATE TABLE IF NOT EXISTS decoy_access_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -154,7 +149,6 @@ def init_db():
         )
     """)
 
-    # ---- Users (Future-proofing) ----
     c.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -164,7 +158,6 @@ def init_db():
         )
     """)
 
-    # ---- Sessions ----
     c.execute("""
         CREATE TABLE IF NOT EXISTS sessions (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -177,7 +170,6 @@ def init_db():
         )
     """)
 
-    # ---- Login Events (Audit) ----
     c.execute("""
         CREATE TABLE IF NOT EXISTS login_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,15 +183,6 @@ def init_db():
         )
     """)
 
-    # ---- Trusted Devices ----
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS trusted_devices (
-            device_hash TEXT PRIMARY KEY,
-            device_name TEXT,
-            first_seen TEXT,
-            last_seen TEXT
-        )
-    """)
 
 
 
@@ -208,6 +191,7 @@ def init_db():
     conn.close()
     secure_file_permissions(DB_FILE)
     migrate_decoy_passwords_schema()
+    migrate_entries_schema()
 
 
 
@@ -232,11 +216,23 @@ def load_salt():
 # =========================================================
 
 def fetch_all_entries(fake: bool = False):
+    """Fetch active entries (not deleted)"""
     table = "fake_entries" if fake else "entries"
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    c.execute(f"SELECT id, service, data FROM {table} ORDER BY id ASC")
+    c.execute(f"SELECT id, service, data FROM {table} WHERE is_deleted = 0 OR is_deleted IS NULL ORDER BY id ASC")
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def fetch_deleted_entries(fake: bool = False):
+    """Fetch entries currently in the Recycle Bin"""
+    table = "fake_entries" if fake else "entries"
+
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(f"SELECT id, service, data FROM {table} WHERE is_deleted = 1 ORDER BY id DESC")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -250,11 +246,14 @@ def add_entry_db(fernet, payload, fake: bool = False):
     blob = encrypt_entry(fernet, payload)
     table = "fake_entries" if fake else "entries"
 
+    service_name = payload.get("service", "")
+    updated_at = payload.get("updated_at", "")
+
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
-        f"INSERT INTO {table} (service, data) VALUES (?, ?)",
-        (payload.get("service", ""), blob)
+        f"INSERT INTO {table} (service, data, updated_at) VALUES (?, ?, ?)",
+        (service_name, blob, updated_at)
     )
     new_id = c.lastrowid
     conn.commit()
@@ -262,20 +261,51 @@ def add_entry_db(fernet, payload, fake: bool = False):
     return new_id
 
 
-def update_entry_db(entry_id, blob, fake: bool = False):
+def update_entry_db(entry_id, fernet, payload, fake: bool = False):
+    blob = encrypt_entry(fernet, payload)
     table = "fake_entries" if fake else "entries"
+    
+    service_name = payload.get("service", "")
+    updated_at = payload.get("updated_at", "")
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
-        f"UPDATE {table} SET data = ? WHERE id = ?",
-        (blob, entry_id)
+        f"UPDATE {table} SET service = ?, data = ?, updated_at = ? WHERE id = ?",
+        (service_name, blob, updated_at, entry_id)
     )
     conn.commit()
     conn.close()
 
 
 def delete_entry_db(entry_id, fake: bool = False):
+    """Soft-delete an entry by moving it to the Recycle Bin"""
+    table = "fake_entries" if fake else "entries"
+
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(
+        f"UPDATE {table} SET is_deleted = 1 WHERE id = ?",
+        (entry_id,)
+    )
+    conn.commit()
+    conn.close()
+
+def restore_entry_db(entry_id, fake: bool = False):
+    """Restore an entry from the Recycle Bin"""
+    table = "fake_entries" if fake else "entries"
+
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(
+        f"UPDATE {table} SET is_deleted = 0 WHERE id = ?",
+        (entry_id,)
+    )
+    conn.commit()
+    conn.close()
+
+def hard_delete_entry_db(entry_id, fake: bool = False):
+    """Permanently delete an entry from the database"""
     table = "fake_entries" if fake else "entries"
 
     conn = sqlite3.connect(DB_FILE)
@@ -371,7 +401,6 @@ def verify_master_password(fernet):
     row = c.fetchone()
     conn.close()
 
-    # New vault → accept (verifier not created yet)
     if not row:
         return True
 
@@ -404,7 +433,6 @@ def migrate_decoy_passwords_schema():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
 
-    # check columns
     c.execute("PRAGMA table_info(decoy_passwords)")
     cols = [row[1] for row in c.fetchall()]
 
@@ -412,11 +440,29 @@ def migrate_decoy_passwords_schema():
         c.execute(
             "ALTER TABLE decoy_passwords ADD COLUMN password_hash TEXT"
         )
+    conn.commit()
+    conn.close()
+
+def migrate_entries_schema():
+    """
+    Ensure entries and fake_entries tables have updated_at AND is_deleted columns.
+    """
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+
+    for table in ["entries", "fake_entries"]:
+        c.execute(f"PRAGMA table_info({table})")
+        cols = [row[1] for row in c.fetchall()]
+
+        if "updated_at" not in cols:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN updated_at TEXT")
+
+        if "is_deleted" not in cols:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN is_deleted INTEGER DEFAULT 0")
 
     conn.commit()
     conn.close()
 
-# ---------------- OTP SECURITY ----------------
 
 def save_security_value(key: str, blob: bytes):
     conn = sqlite3.connect(DB_FILE)
@@ -519,6 +565,7 @@ def count_recovery_codes() -> int:
 
 
 def delete_otp_secret():
+    """Remove OTP secret from security table"""
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
@@ -527,8 +574,18 @@ def delete_otp_secret():
     conn.commit()
     conn.close()
 
+def is_otp_enabled() -> bool:
+    """Check if OTP/2FA is enabled (Shared Logic)"""
+    try:
+        return load_security_value("otp_secret") is not None
+    except:
+        return False
 
-# ---------------- IDLE LOCK SETTING ----------------
+def is_cloud_backup_enabled() -> bool:
+    """Check if cloud backup (OneDrive) is enabled (Shared Logic)"""
+    from core.config import BACKUP_DIR
+    return "OneDrive" in BACKUP_DIR
+
 
 def get_idle_lock_minutes():
     """
@@ -565,32 +622,6 @@ def set_idle_lock_minutes(minutes: int):
     conn.close()
 
 
-# ---------------- TRUSTED DEVICES ----------------
-
-def get_trusted_devices():
-    """
-    Return list of trusted devices: [(device_hash, device_name, first_seen, last_seen), ...]
-    """
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("SELECT device_hash, device_name, first_seen, last_seen FROM trusted_devices ORDER BY last_seen DESC")
-    rows = c.fetchall()
-    conn.close()
-    return rows
-
-def revoke_trusted_device(device_hash):
-    """
-    Remove a device from trusted list.
-    """
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("DELETE FROM trusted_devices WHERE device_hash = ?", (device_hash,))
-    conn.commit()
-    conn.close()
-
-
-# ---------------- SETTINGS (NOTIFICATIONS) ----------------
-
 def get_notification_setting(key: str, default: bool = True) -> bool:
     """
     Get boolean setting (e.g. 'notify_login', 'notify_logout').
@@ -618,15 +649,6 @@ def set_notification_setting(key: str, state: bool):
     conn.commit()
     conn.close()
 
-def revoke_all_trusted_devices():
-    """
-    EMERGENCY: Remove ALL trusted devices.
-    """
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("DELETE FROM trusted_devices")
-    conn.commit()
-    conn.close()
 
 def clear_all_sessions():
     """
@@ -708,7 +730,6 @@ def set_user_name(name: str):
     conn.commit()
     conn.close()
 
-# ---------------- EXPORT / IMPORT SECURITY ----------------
 import base64
 
 def get_full_security_export():
@@ -721,18 +742,9 @@ def get_full_security_export():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     
-    # 1. Security Table (OTP Secret) - v is BLOB
     c.execute("SELECT k, v FROM security")
     sec_rows = c.fetchall()
-    # Encode blobs to b64 strings
     data['security_table'] = {k: base64.b64encode(v).decode('ascii') if v else None for k, v in sec_rows}
-    
-    # 2. Meta Table (SMTP, Alerts) - v is mostly BLOB or TEXT (stored as BLOB sometimes?)
-    # Meta schema is (k TEXT, v BLOB) in init_db? Let's check init_db.
-    # Yes: CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v BLOB)
-    # So ALL meta values are BLOBs in Python sqlite3 if not cast? 
-    # Actually if we inserted strings, sqlite3 creates TEXT affinity? 
-    # But schema says BLOB. Safer to treat as bytes or check type.
     
     keys_to_export = [
         'alert_email', 
@@ -746,14 +758,11 @@ def get_full_security_export():
     c.execute(f"SELECT k, v FROM meta WHERE k IN ({ph})", keys_to_export)
     meta_rows = c.fetchall()
     
-    # 3. Recovery Codes (Hashes)
     c.execute("SELECT code_hash FROM recovery_codes")
     recovery_rows = c.fetchall()
-    # Flattens list of tuples [(hash,), (hash2,)] -> [hash, hash2]
     recovery_list = [r[0] for r in recovery_rows]
-    data['recovery_codes'] = recovery_list # Hashes are hex strings, safe to export directly
+    data['recovery_codes'] = recovery_list
     
-    # helper to safely encode whatever is there
     def safely_encode(val):
         if val is None: return None
         if isinstance(val, str):
@@ -779,7 +788,6 @@ def restore_security_import(data):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     
-    # 1. Restore Security Table
     sec_data = data.get('security_table', {})
     for k, v_b64 in sec_data.items():
         if v_b64:
@@ -789,7 +797,6 @@ def restore_security_import(data):
             except:
                 pass
         
-    # 2. Restore Meta Table
     meta_data = data.get('meta_table', {})
 
     for k, v_b64 in meta_data.items():
@@ -797,7 +804,6 @@ def restore_security_import(data):
             try:
                 blob = base64.b64decode(v_b64)
                 
-                # Heuristic: Try decode to string.
                 try:
                     val_str = blob.decode('utf-8')
                     c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (k, val_str))
@@ -807,10 +813,8 @@ def restore_security_import(data):
             except:
                 pass
     
-    # 3. Restore Recovery Codes
     recovery_list = data.get('recovery_codes', [])
     if recovery_list:
-        # Clear existing? Usually yes for a full restore.
         c.execute("DELETE FROM recovery_codes")
         for code_hash in recovery_list:
              c.execute("INSERT INTO recovery_codes (code_hash) VALUES (?)", (code_hash,))
@@ -835,20 +839,14 @@ def get_smtp_credentials(fernet=None):
     if not user or not password_blob:
         return None, None
         
-    # Decrypt password if fernet is available
     if fernet and password_blob:
         try:
-            # If it looks like a Fernet token (starts with gAAAA...)
             if password_blob.startswith("gAAAA"):
                 password = fernet.decrypt(password_blob.encode()).decode()
                 return user, password
         except Exception:
-            # Failed to decrypt? Return raw or None? 
-            # Safest is None to prevent usage of junk data
             pass
             
-    # Fallback: Return raw (if not encrypted yet) OR if no fernet passed
-    # This allows transition, but ideally we always pass fernet now.
     return user, password_blob
 
 def set_smtp_credentials(user, password, fernet):
@@ -858,7 +856,6 @@ def set_smtp_credentials(user, password, fernet):
     if not user or not password:
         return
 
-    # Encrypt password
     encrypted_pwd = fernet.encrypt(password.encode()).decode()
 
     conn = sqlite3.connect(DB_FILE)

@@ -16,7 +16,6 @@ class PlaceholderEntry(ttk.Entry):
         self.bind("<FocusIn>", self._on_focus_in)
         self.bind("<FocusOut>", self._on_focus_out)
         
-        # Check initial state
         self._show_placeholder()
 
     def _on_focus_in(self, event):
@@ -31,17 +30,7 @@ class PlaceholderEntry(ttk.Entry):
     def _show_placeholder(self):
         if not self.get():
             self._is_showing_placeholder = True
-            # We can't easily change ttk styles per widget instance without complex style mapping
-            # So we just insert the text. Color changing on ttk.Entry is tricky without themes.
-            # We will assume the relevant code handles validation or we handle it here.
-            # Actually, changing text color on ttk.Entry instance directly IS NOT POSSIBLE easily.
-            # We insert the text.
             self.insert(0, self.placeholder)
-            # Since we can't change color easily on single ttk entry without affecting others sharing style,
-            # we might just rely on the text being there. 
-            # OR we can switch to tk.Entry if visual distinctness is critical.
-            # Let's try to just use style map if possible, but that's global.
-            # A common workaround is using tk.Entry instead of ttk.Entry for placeholders to control color.
             pass
 
 class NativePlaceholderEntry(tk.Entry):
@@ -50,6 +39,9 @@ class NativePlaceholderEntry(tk.Entry):
     Preferred for placeholder support.
     """
     def __init__(self, master=None, placeholder="PLACEHOLDER", color='grey', **kwargs):
+        # Set default cursor color to foreground if not explicitly provided
+        if 'insertbackground' not in kwargs:
+            kwargs['insertbackground'] = kwargs.get('fg', 'black')
         super().__init__(master, **kwargs)
 
         self.placeholder = placeholder
@@ -63,9 +55,6 @@ class NativePlaceholderEntry(tk.Entry):
         self.put_placeholder()
 
     def put_placeholder(self):
-        # Verify if empty logic or just force logic?
-        # Usually checking if empty is better to avoid overwriting existing data
-        # created by external var set. But init assumes empty.
         current_text = self.get()
         if not current_text:
             self.insert(0, self.placeholder)

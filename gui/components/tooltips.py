@@ -37,9 +37,7 @@ class ToolTip:
         x += self.widget.winfo_rootx() + 25
         y += self.widget.winfo_rooty() + 25
         
-        # creates a toplevel window
         self.tooltip_window = tw = tk.Toplevel(self.widget)
-        # Leaves only the label and removes the app window
         tw.wm_overrideredirect(True)
         tw.wm_geometry(f"+{x}+{y}")
         

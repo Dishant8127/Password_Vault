@@ -1,5 +1,3 @@
-# gui/vault_actions.py
-
 import sqlite3
 from tkinter import simpledialog
 from gui.modern_dialogs import ask_yesno
@@ -57,14 +55,12 @@ def clear_search(self):
 
 
 def refresh_list(self):
-    # 🔐 HARD GUARD: never lock during refresh
     if hasattr(self, "_is_refreshing") and self._is_refreshing:
         return
 
     self._is_refreshing = True
     
     try:
-        # Disable idle timer temporarily to be safe from event backlog
         was_locked_id = getattr(self, "lock_after_id", None)
         if was_locked_id:
             try:
@@ -84,21 +80,17 @@ def refresh_list(self):
         favorites_only = getattr(self, 'favorites_only_var', None)
         show_favorites_only = favorites_only.get() if favorites_only else False
         
-        # Collect entries with their favorite status for sorting
         entries_data = []
 
-        # Initialize cache if strictly necessary (though best done in __init__)
         if not hasattr(self, 'entry_cache'):
             self.entry_cache = {}
 
         for id_, _, blob in rows:
             try:
-                # Check cache first (Instant load for existing items)
                 cached = self.entry_cache.get(id_)
                 if cached and cached['blob'] == blob:
                     payload = cached['payload']
                 else:
-                    # Decrypt and update cache
                     payload = (
                         safe_decrypt_fake(self.fernet, blob)
                         if self.fake_mode and safe_decrypt_fake
@@ -108,12 +100,10 @@ def refresh_list(self):
             except Exception:
                 continue
             
-            # Filter by favorites only
             if show_favorites_only:
                 if not payload.get("favorite", False):
                     continue
             
-            # Filter by Old Passwords only
             old_passwords_only = getattr(self, 'old_passwords_only_var', None)
             show_old_only = old_passwords_only.get() if old_passwords_only else False
             
@@ -123,26 +113,22 @@ def refresh_list(self):
                 if not is_password_old(updated_str):
                     continue
             
-            # Filter by category (default to "Personal" if not set)
             if selected_category != "All":
                 entry_category = payload.get("category") or "Personal"
                 if entry_category != selected_category:
                     continue
             
-            # Smart search - matches Service, Username, Notes, and Tags
             if search_term:
                 service = payload.get("service", "").lower()
                 login = payload.get("login", "").lower()
                 notes = payload.get("notes", "").lower()
                 tags = payload.get("tags", [])
                 
-                # Convert tags to string for searching
                 if isinstance(tags, list):
                     tags_str = " ".join([tag.lower() for tag in tags if tag])
                 else:
                     tags_str = str(tags).lower() if tags else ""
                 
-                # Check if search term matches any field
                 matches = (
                     search_term in service or
                     search_term in login or
@@ -153,7 +139,6 @@ def refresh_list(self):
                 if not matches:
                     continue
             
-            # Store entry data for sorting
             is_favorite = payload.get("favorite", False)
             entries_data.append({
                 "id": id_,
@@ -162,10 +147,8 @@ def refresh_list(self):
                 "is_favorite": is_favorite
             })
         
-        # Sort: favorites first, then by service name
         entries_data.sort(key=lambda x: (not x["is_favorite"], x["payload"].get("service", "").lower()))
         
-        # Prepare data for VaultList
         render_data = []
         match_count = 0
         
@@ -174,43 +157,37 @@ def refresh_list(self):
             id_ = entry_data["id"]
             is_favorite = entry_data["is_favorite"]
             
-            # Get values
             service = payload.get("service", "")
             login = mask_login(payload.get("login", ""))
             password = payload.get("password", "")
             strength_score = password_strength_score(password)
             strength_emoji, strength_str = get_strength_display(strength_score)
             
-            # Use updated_at if available, otherwise created_at
             updated_time = payload.get("updated_at") or payload.get("created_at", "")
             updated = time_ago(updated_time)
 
-            # Strength Color
-            strength_color = "#e74c3c" # Red
+            strength_color = "#e74c3c"
             if strength_score >= 80:
-                strength_color = "#27ae60" # Green
+                strength_color = "#27ae60"
             elif strength_score >= 50:
-                strength_color = "#f39c12" # Yellow
+                strength_color = "#f39c12"
 
-            # Format: 🟢 Strong (90%)
             render_data.append({
                 "id": id_,
                 "favorite": is_favorite,
                 "service": service,
                 "login": login,
-                "password": password, # Passed for Quick Peek
+                "password": password,
                 "updated": updated,
                 "strength_text": f"{strength_emoji} {strength_str} ({strength_score}%)",
                 "strength_color": strength_color
             })
             match_count += 1
         
-        # Render to VaultList
-        if hasattr(self, 'vault_list'):
+        if hasattr(self, 'vault_list') and getattr(self.vault_list, 'winfo_exists', lambda: False)():
              self.vault_list.render(render_data)
         
-        # Update result count if label exists
-        if hasattr(self, 'result_count_label'):
+        if hasattr(self, 'result_count_label') and getattr(self.result_count_label, 'winfo_exists', lambda: False)():
             if match_count == 0:
                 self.result_count_label.config(text="No results found")
             elif search_term or selected_category != "All":
@@ -221,7 +198,6 @@ def refresh_list(self):
     finally:
         self._is_refreshing = False
         
-        # Restart idle timer (Correctly calling the imported function)
         try:
             reset_idle_timer(self)
         except Exception:
@@ -246,13 +222,10 @@ def check_duplicate_password(self, password, exclude_id=None):
     if not password:
         return []
     
-    # Hash password for comparison (more secure than plain text comparison)
     password_hash = hashlib.sha256(password.encode()).hexdigest()
     
     duplicates = []
-    # Optimized: Use cache if available
     if hasattr(self, 'entry_cache') and self.entry_cache:
-        # User cache which is O(1) loop instead of DB decrypt O(N)
         for id_, data in self.entry_cache.items():
             if exclude_id and id_ == exclude_id:
                 continue
@@ -266,11 +239,9 @@ def check_duplicate_password(self, password, exclude_id=None):
                      duplicates.append(service)
         return duplicates
 
-    # Fallback to DB (slow) if cache empty
     rows = fetch_all_entries(fake=self.fake_mode)
     
     for id_, _, blob in rows:
-        # Skip the entry being edited
         if exclude_id and id_ == exclude_id:
             continue
         
@@ -297,13 +268,6 @@ def check_duplicate_password(self, password, exclude_id=None):
 # PERFORMANCE HELPERS
 # -----------------------------------------------------
 
-    
-    # Update cache explicitly so next refresh is faster
-    # We need to encrypt it to blob if we want to cache it properly? 
-    # Actually we can just wait for next refresh to fill cache or cache the payload now.
-    # But cache stores {blob, payload}. We don't have the blob here unless we encrypt.
-    # It's fine, cache is for read.
-
 
 import threading
 def run_backup_silent(self):
@@ -315,7 +279,6 @@ def run_backup_silent(self):
             auto_export_backup(self.fernet)
             rotate_backups(BACKUP_DIR, BACKUP_KEEP)
             
-            # Optional: Update UI or toast from main thread if needed
             def sync_status():
                  if hasattr(self, 'root') and self.root:
                      self.root.title("Encrypted Password Vault — Backup synced")
@@ -332,15 +295,12 @@ def run_backup_silent(self):
 # -----------------------------------------------------
 def add_dialog(self):
     dlg = AddEditDialog(self.root, None, self.fernet)
-    # Defer processing to prevent UI freeze on close
     if dlg.result:
         def process_result():
-            # Force immediate UI loop update to close dialog visually
             self.root.update_idletasks()
             
             password = dlg.result.get("password", "")
             
-            # Check for weak password
             if password:
                 from core.utils import password_strength_score
                 strength = password_strength_score(password)
@@ -352,11 +312,10 @@ def add_dialog(self):
                         duration=4000
                     )
                 
-                # Check for duplicate password
                 duplicates = check_duplicate_password(self, password)
                 if duplicates:
                     count = len(duplicates)
-                    services = ", ".join(duplicates[:3])  # Show first 3
+                    services = ", ".join(duplicates[:3])
                     if count > 3:
                         services += f" and {count - 3} more"
                     show_toast(
@@ -366,34 +325,16 @@ def add_dialog(self):
                         duration=5000
                     )
             
-            # 1. DB Insert (Main Thread - fast enough for single insert)
-            # Access underlying DB add to get ID? 
-            # add_entry_db doesn't return ID currently.
-            # We need ID for the treeview.
-            # Let's Modify add_entry_db to return ID or query it.
-            # actually add_entry_db in core/database.py uses simple insert.
-            # We can query 'last_insert_rowid()'.
-            
-            # For now, let's just insert into DB. 
-            # To get ID we might need to modify core or query MAX(id).
-            # Querying MAX(id) is safe enough here since we are single user.
-            
-            # 1. DB Insert (Main Thread - fast enough for single insert)
             new_id = add_entry_db(self.fernet, dlg.result, fake=self.fake_mode)
             
-            # (Old SELECT MAX(id) logic removed)
-
-            # 2. Refresh List (Ensure consistency)
             refresh_list(self)
             
-            # 3. Highlight New Entry
             try:
                 self.vault_list.see(new_id)
                 self.vault_list.handle_row_click(new_id)
             except Exception:
                 pass
 
-            # 4. Background Backup
             if not self.fake_mode:
                 run_backup_silent(self)
 
@@ -404,7 +345,6 @@ def add_dialog(self):
                 duration=2000
             )
 
-        # Process immediately to prevent visual "blimp"/flash
         process_result()
 
 
@@ -428,10 +368,6 @@ def edit_selected(self):
 
     dlg = AddEditDialog(self.root, payload, self.fernet)
     if dlg.result:
-        # Check if changes were actually made
-        # We compare relevant fields from payload vs dlg.result
-        # dlg.result contains: service, login, password, url, category, notes, tags (and maybe favorite)
-        
         has_changes = False
         common_keys = ["service", "login", "password", "url", "category", "notes", "tags", "favorite"]
         
@@ -439,17 +375,14 @@ def edit_selected(self):
             old_val = payload.get(key)
             new_val = dlg.result.get(key)
             
-            # Normalize: treat None and "" as same for string fields
             if old_val is None: old_val = ""
             if new_val is None: new_val = ""
             
-            # Special handling for tags (list vs list)
             if key == "tags":
                 if old_val != new_val:
                     has_changes = True
                     break
             else:
-                 # Standard comparison
                  if str(old_val) != str(new_val):
                      has_changes = True
                      break
@@ -465,7 +398,6 @@ def edit_selected(self):
 
         password = dlg.result.get("password", "")
         
-        # Check for weak password
         if password:
             from core.utils import password_strength_score
             strength = password_strength_score(password)
@@ -477,43 +409,34 @@ def edit_selected(self):
                     duration=4000
                 )
             
-            # Check for duplicate password (exclude current entry)
             duplicates = check_duplicate_password(self, password, exclude_id=entry_id)
             if duplicates:
                 count = len(duplicates)
-                services = ", ".join(duplicates[:3])  # Show first 3
+                services = ", ".join(duplicates[:3])
                 if count > 3:
                     services += f" and {count - 3} more"
                 show_toast(
                     self.root,
-                    "⚠ This password is already used", # Shortened for toast
+                    "⚠ This password is already used",
                     "warning",
                     duration=5000
                 )
         
-        # Preserve original creation date if missing in result (though encrypt_entry handles it usually)
-        # We just pass the result to update_entry_db which updates 'updated_at'
-        
-        # Merge ID and other system fields just in case, though update_entry_db mainly needs the encrypted blob
-        # Actually encrypt_entry creates a new blob.
-        
         update_entry_db(
             entry_id,
-            encrypt_entry(self.fernet, dlg.result),
+            self.fernet,
+            dlg.result,
             fake=self.fake_mode,
         )
         
-        # Refresh list to ensure consistency
         refresh_list(self)
         
-        # Restore selection
         try:
             self.vault_list.see(entry_id)
             self.vault_list.handle_row_click(entry_id)
         except Exception:
             pass
         
-        # Remove from cache to force reload next time if needed
         if hasattr(self, 'entry_cache') and entry_id in self.entry_cache:
             del self.entry_cache[entry_id]
 
@@ -553,32 +476,23 @@ def delete_selected(self):
     service = payload.get("service", "Unknown Service")
     login = payload.get("login", "")
     
-    # Contextual Message
-    msg = f"You are about to permanently delete:\n🔐 {service}"
+    msg = f"Move to Recycle Bin?\n🔐 {service}"
     if login:
         msg += f" – {login}"
-    msg += "\n\nType DELETE to confirm:"
 
-    from gui.modern_dialogs import ask_string
-    confirm = ask_string(
+    from gui.modern_dialogs import ask_yesno
+    confirm = ask_yesno(
         self.root, 
-        "Confirm Deletion", 
-        msg, 
-        ok_label="Delete Permanently", 
-        danger=True,
-        warning="⚠️ This action is irreversible.\nThe password will be permanently removed from your vault.",
-        validation_match="DELETE",
-        placeholder="Type DELETE"
+        "Move to Recycle Bin", 
+        msg
     )
-    if confirm != "DELETE":
+    if not confirm:
         return
 
     delete_entry_db(entry_id, fake=self.fake_mode)
     
-    # Refresh list to ensure consistency and update counts
     refresh_list(self)
     
-    # Remove from cache
     if hasattr(self, 'entry_cache') and entry_id in self.entry_cache:
         del self.entry_cache[entry_id]
         
@@ -598,7 +512,6 @@ def _post_change(self):
         try:
             auto_export_backup(self.fernet)
             rotate_backups(BACKUP_DIR, BACKUP_KEEP)
-            # Show toast for auto-backup (only if OneDrive detected)
             if "OneDrive" in BACKUP_DIR:
                 show_toast(
                     self.root,
@@ -607,7 +520,7 @@ def _post_change(self):
                     duration=2000
                 )
         except Exception:
-            pass  # Silent fail for auto-backup
+            pass 
     refresh_list(self)
 
 
@@ -617,7 +530,6 @@ def _post_change(self):
 def get_selected_id(self):
     if hasattr(self, 'vault_list'):
          return self.vault_list.get_selected_id()
-    # Fallback for legacy (if any)
     sel = self.tree.selection()
     return int(self.tree.item(sel[0])["values"][0]) if sel else None
 
@@ -629,7 +541,6 @@ def view_selected(self):
     import tkinter as tk
     from tkinter import ttk, font
 
-    # fetch encrypted data
     import sqlite3
     from core.database import DB_FILE
     from core.crypto import decrypt_entry
@@ -649,8 +560,6 @@ def view_selected(self):
     blob = row[0]
     payload = decrypt_entry(self.fernet, blob)
 
-    # ---------------- UI ----------------
-    # Single popup policy: Close existing if open
     if getattr(self, 'details_window', None) and self.details_window.winfo_exists():
         self.details_window.destroy()
 
@@ -664,20 +573,16 @@ def view_selected(self):
     win.resizable(False, False)
     win.configure(bg=colors['bg_secondary'])
     
-    # Make modal
     win.transient(self.root)
     win.grab_set()
     win.focus_force()
     
-    # Bind Exit Keys
     win.bind("<Return>", lambda e: win.destroy())
     win.bind("<Escape>", lambda e: win.destroy())
 
-    # Apply Title Bar Theme
     win.update()
     apply_title_bar_theme(win, current_theme == "dark")
 
-    # Main Container
     container = tk.Frame(win, bg=colors['bg_secondary'], padx=24, pady=20)
     container.pack(fill="both", expand=True)
 
@@ -720,15 +625,13 @@ def view_selected(self):
             )
             copy_btn.grid(row=row_num, column=3, padx=(0, 12))
             
-            # Add tooltip
             from gui.components.tooltips import ToolTip
             ToolTip(copy_btn, f"Copy password\nClipboard will auto-clear in {CLIPBOARD_CLEAR_SEC}s")
 
             def toggle():
                 if pwd_var.get() == "••••••••":
                     pwd_var.set(value_text)
-                    toggle_btn.configure(text="�")
-                    # Auto-hide after 10s
+                    toggle_btn.configure(text="👁")
                     def auto_hide():
                         if pwd_var.get() == value_text:
                             pwd_var.set("••••••••")
@@ -740,7 +643,6 @@ def view_selected(self):
 
             toggle_btn.configure(command=toggle)
         else:
-            # Make Service name bold and larger
             val_font = ("Segoe UI", 11)
             if label_text == "Service:":
                 val_font = ("Segoe UI", 12, "bold")
@@ -748,7 +650,6 @@ def view_selected(self):
             val_lbl.grid(row=row_num, column=1, sticky="w", pady=8, columnspan=3)
         row_num += 1
 
-    # Add Credential Rows
     add_row("Service:", payload.get("service", ""))
     add_row("Login:", payload.get("login", ""))
     add_row("Password:", payload.get("password", ""), is_password=True)
@@ -759,7 +660,6 @@ def view_selected(self):
         tags = ", ".join(tags) if tags else "—"
     add_row("Tags:", tags)
 
-    # Notes (if any)
     notes = payload.get("notes", "")
     if notes:
         add_row("Notes:", notes)
@@ -789,7 +689,6 @@ def view_selected(self):
     updated = payload.get("updated_at", "—")
     favorite = payload.get("favorite", False)
 
-    # Format dates if possible
     if created and created != "—":
         try:
             from datetime import datetime
@@ -810,11 +709,9 @@ def view_selected(self):
     )
     meta_lbl.pack(anchor="w")
 
-    # Action Buttons
     btn_frame = tk.Frame(container, bg=colors['bg_secondary'])
     btn_frame.pack(fill="x", pady=(20, 0))
 
-    # Close Button (Right)
     close_btn = tk.Button(
         btn_frame,
         text="Close",
@@ -832,7 +729,6 @@ def view_selected(self):
     )
     close_btn.pack(side="right")
 
-    # Edit Button (Left)
     def on_edit():
         win.destroy()
         edit_selected(self)
@@ -852,7 +748,6 @@ def view_selected(self):
     )
     edit_btn.pack(side="left", padx=(0, 8))
 
-    # Delete Button (Left, Danger)
     def on_delete():
         win.destroy()
         delete_selected(self)

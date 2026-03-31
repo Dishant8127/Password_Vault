@@ -1,4 +1,3 @@
-# core/decoy.py
 """
 Decoy / Fake Vault Security Module
 

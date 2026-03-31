@@ -1,6 +1,8 @@
-
 import tkinter as tk
 from gui.theme import get_theme_colors
+from PIL import Image, ImageTk
+import os
+from gui.dpi_scaler import scale, scale_tuple
 
 
 class SidebarButton(tk.Canvas):
@@ -10,62 +12,48 @@ class SidebarButton(tk.Canvas):
     - Active state highlight
     """
     def __init__(self, parent, text, command, image=None, is_active=False, width=240, height=60):
-        # Colors (Dynamic based on theme later, but defaults for now)
         self.theme_colors = get_theme_colors()
-        self.bg_normal = "#13233A" # Dark Navy for valid contrast
-        self.bg_hover = "#1c314e" # Slightly lighter navy
-        self.bg_active = "#29467d" # Brighter/Lighter active navy per user request
-        self.fg_normal = "#a0a0a0" # Dim gray for normal text
-        self.fg_active = "#ffffff" # White for active
-        self.accent_color = "#3498db" # Active indicator
+        self.bg_normal = "#13233A" 
+        self.bg_hover = "#1c314e" 
+        self.bg_active = "#29467d" 
+        self.fg_normal = "#a0a0a0" 
+        self.fg_active = "#ffffff" 
+        self.accent_color = "#3498db" 
 
-        super().__init__(parent, width=width, height=height, bg=self.bg_normal, highlightthickness=0, cursor="hand2")
+        super().__init__(parent, width=width, height=scale(height), bg=self.bg_normal, highlightthickness=0, cursor="hand2")
         
         self.text = text
         self.command = command
         self.image = image
         self.is_active = is_active
         self.width = width
-        self.height = height
+        self.height = scale(height)
         
         self.is_hovering = False
         
-        # Initial Render
         self.render()
         
-        # Bindings
         self.bind("<Enter>", self.on_enter)
         self.bind("<Leave>", self.on_leave)
         self.bind("<Button-1>", self.on_click)
         
-        # Tooltip REMOVED as per user request
-        # if self.width < 100:
-        #      ToolTip(self, text, delay=200)
-
     def render(self):
         self.delete("all")
         
-        # Background
         bg = self.bg_active if self.is_active else (self.bg_hover if self.is_hovering else self.bg_normal)
         fg = self.fg_active if (self.is_active or self.is_hovering) else self.fg_normal
         
-        # Draw background rect
         self.create_rectangle(0, 0, self.width, self.height, fill=bg, outline="", tags="bg")
         
-        # Active Indicator 
         if self.is_active:
-             # Slim/Stacked mode: Left bar
-             self.create_rectangle(0, 0, 4, self.height, fill=self.accent_color, outline="", tags="indicator")
+             self.create_rectangle(0, 0, scale(4), self.height, fill=self.accent_color, outline="", tags="indicator")
         
-        # Stacked Layout Logic
         if self.image:
-            # Icon centered top-ish
             cx = self.width / 2
-            cy_icon = (self.height / 2) - 8 
+            cy_icon = (self.height / 2) - scale(8) 
             self.create_image(cx, cy_icon, image=self.image, anchor="center", tags="icon")
             
-        # Label centered bottom-ish
-        cy_text = (self.height / 2) + 16
+        cy_text = (self.height / 2) + scale(16)
         self.create_text(
             self.width / 2, cy_text, 
             text=self.text, 
@@ -100,43 +88,77 @@ class Sidebar(tk.Frame):
         self.theme_colors = get_theme_colors()
         bg = bg or "#13233A"
         
-        super().__init__(parent, width=width, bg=bg)
-        self.pack_propagate(False) # Enforce width
+        scaled_w = scale(width)
+        super().__init__(parent, width=scaled_w, bg=bg)
+        self.pack_propagate(False) 
         
-        self.width = width
+        self.width = scaled_w
         self.buttons = {}
         self.active_id = None
         
-        # Logo / Title Area
-        self.top_frame = tk.Frame(self, bg=bg, height=80)
-        self.top_frame.pack(fill="x", pady=20, padx=0) # reduced pad
+        self.top_frame = tk.Frame(self, bg=bg, height=scale(100))
+        self.top_frame.pack(fill="x", pady=scale(20), padx=0) 
         
-        # Navigation container
         self.nav_frame = tk.Frame(self, bg=bg)
         self.nav_frame.pack(fill="both", expand=True)
 
-        # Bottom container (Settings, Logout)
         self.bottom_frame = tk.Frame(self, bg=bg)
         self.bottom_frame.pack(fill="x", side="bottom", pady=20)
 
     def add_logo(self, title="SafeVault", subtitle="Secure Storage"):
-        # Minimal Logo (Center)
-        is_slim = self.width < 100
+        from gui.dpi_scaler import SCALE_FACTOR
+        is_slim = (self.width / SCALE_FACTOR) < 100
         
-        # Just text for now, but centered if slim
-        lbl = tk.Label(
-            self.top_frame, 
-            text="PV" if is_slim else title, 
-            font=("Segoe UI", 16, "bold"), 
-            bg=self.theme_colors['bg'], 
-            fg=self.theme_colors['fg']
-        )
-        lbl.pack(anchor="center" if is_slim else "w", padx=0 if is_slim else 20)
+        try:
+            from core.app_context import get_resource_path
+            asset_dir = get_resource_path("assets")
+            
+            icon_path = os.path.join(asset_dir, "icon.png")
+            if not os.path.exists(icon_path):
+                icon_path = os.path.join(asset_dir, "icon.ico")
+            
+            self.logo_img = None
+            if os.path.exists(icon_path):
+                pil_img = Image.open(icon_path).convert("RGBA")
+                size = scale_tuple(60, 60) if is_slim else scale_tuple(48, 48)
+                pil_img = pil_img.resize(size, Image.Resampling.LANCZOS)
+                self.logo_img = ImageTk.PhotoImage(pil_img)
+        except Exception as e:
+            print(f"Logo Load Error: {e}")
+            self.logo_img = None
+
+        sidebar_bg = self.cget("bg")
+        if self.logo_img:
+            anchor = "center" if is_slim else "w"
+            padx = 0 if is_slim else scale(20)
+            
+            logo_container = tk.Frame(self.top_frame, bg=sidebar_bg)
+            logo_container.pack(anchor=anchor, padx=padx)
+            
+            lbl_icon = tk.Label(logo_container, image=self.logo_img, bg=sidebar_bg)
+            lbl_icon.pack(side="left")
+            
+            if not is_slim:
+                tk.Label(
+                    logo_container, 
+                    text=title, 
+                    font=("Segoe UI", 16, "bold"), 
+                    bg=sidebar_bg, 
+                    fg=self.theme_colors['fg']
+                ).pack(side="left", padx=(scale(10), 0))
+        else:
+            lbl = tk.Label(
+                self.top_frame, 
+                text="PV" if is_slim else title, 
+                font=("Segoe UI", 16, "bold"), 
+                bg=sidebar_bg, 
+                fg=self.theme_colors['fg']
+            )
+            lbl.pack(anchor="center" if is_slim else "w", padx=0 if is_slim else scale(20))
         
     def add_nav_btn(self, id, text, command, image=None, bottom=False):
         parent = self.bottom_frame if bottom else self.nav_frame
         
-        # Wrapper to handle active state
         def wrapped_command():
             self.set_active(id)
             if command: command()

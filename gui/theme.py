@@ -7,17 +7,15 @@ Theme Manager for Password_Vault
 
 import json
 import os
-import ctypes  # For Windows Title Bar
+import ctypes  
 from pathlib import Path
 from core.config import APP_DIR
-import winreg # 🪟 Windows Registry Access
+import winreg 
 
 THEME_CONFIG_FILE = os.path.join(APP_DIR, "theme.json")
 
-# Default theme
 DEFAULT_THEME = "light"
 
-# Theme definitions
 THEMES = {
     "light": {
         "name": "Light",
@@ -31,18 +29,18 @@ THEMES = {
         "entry_bg": "#ffffff",
         "entry_fg": "#2c3e50",
         "entry_border": "#d0d0d0",
-        "button_bg": "#00BCD4", # Cyan
+        "button_bg": "#00BCD4", 
         "button_fg": "#ffffff",
         "button_hover": "#00ACC1",
         "tree_bg": "#ffffff",
         "tree_fg": "#2c3e50",
-        "tree_select": "#E0F7FA", # Light Cyan
-        "bg_gradient_top": "#e3f2fd", # Subtle Blue White
+        "tree_select": "#E0F7FA", 
+        "bg_gradient_top": "#e3f2fd", 
     },
     "dark": {
         "name": "Dark",
         "icon": "🌙",
-        "bg": "#121212", # Darker bg
+        "bg": "#121212", 
         "fg": "#e0e0e0",
         "bg_secondary": "#1e1e1e",
         "fg_secondary": "#b0b0b0",
@@ -51,13 +49,13 @@ THEMES = {
         "entry_bg": "#1e1e1e",
         "entry_fg": "#e0e0e0",
         "entry_border": "#333333",
-        "button_bg": "#00E5FF", # Neon Blue
-        "button_fg": "#000000", # Black text on neon
+        "button_bg": "#00E5FF", 
+        "button_fg": "#000000", 
         "button_hover": "#00B8CC",
         "tree_bg": "#1e1e1e",
         "tree_fg": "#e0e0e0",
-        "tree_select": "#004D40", # Dark Teal
-        "bg_gradient_top": "#2c3e50", # Subtle Blue Grey
+        "tree_select": "#004D40", 
+        "bg_gradient_top": "#2c3e50", 
     }
 }
 
@@ -74,7 +72,7 @@ def get_system_theme():
         value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
         return "light" if value == 1 else "dark"
     except Exception:
-        return DEFAULT_THEME # Fallback if registry fails
+        return DEFAULT_THEME 
 
 def load_theme_preference():
     """Load theme preference from config file"""
@@ -88,7 +86,6 @@ def load_theme_preference():
     except Exception:
         pass
     
-    # 🎨 Fallback to System Default (Auto-Detect)
     return get_system_theme()
 
 
@@ -134,7 +131,6 @@ def apply_title_bar_theme(window, is_dark=False):
     try:
         window.update_idletasks()
         hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
-        # DWMWA_USE_IMMERSIVE_DARK_MODE = 20
         value = ctypes.c_int(1 if is_dark else 0)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), ctypes.sizeof(value))
     except Exception:

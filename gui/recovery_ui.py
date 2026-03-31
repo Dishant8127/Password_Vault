@@ -15,7 +15,6 @@ def regenerate_recovery_codes(self):
     Old codes are INVALIDATED immediately.
     """
 
-    # 🔐 Only for real vault
     if self.fake_mode:
         show_warning(
             self.root,
@@ -24,7 +23,6 @@ def regenerate_recovery_codes(self):
         )
         return
 
-    # 🔐 2FA must be enabled
     enc_otp = load_security_value("otp_secret")
     if not enc_otp:
         show_error(
@@ -34,7 +32,6 @@ def regenerate_recovery_codes(self):
         )
         return
 
-    # 🔐 Confirm master password
     pw = ask_string(
         self.root,
         "Confirm",
@@ -44,7 +41,7 @@ def regenerate_recovery_codes(self):
     )
 
     if pw is None:
-        return  # user cancelled
+        return  
 
     if pw != self.master_password:
         show_error(
@@ -54,7 +51,6 @@ def regenerate_recovery_codes(self):
         )
         return
 
-    # ⚠️ Strong warning
     confirm = ask_yesno(
         self.root,
         "Warning",
@@ -67,9 +63,8 @@ def regenerate_recovery_codes(self):
     if not confirm:
         return
 
-    # � Generate & save new recovery codes
     codes = generate_recovery_codes()
-    save_recovery_codes(codes)  # old codes wiped inside function
+    save_recovery_codes(codes)  
 
     prompt_save_recovery_codes(self, codes)
 
@@ -79,7 +74,6 @@ def auto_regenerate_recovery_codes(self):
     Called when last recovery code is used.
     Automatically generates new codes and prompts user to save them.
     """
-    # Generate & save new recovery codes
     codes = generate_recovery_codes()
     save_recovery_codes(codes)
 
@@ -115,19 +109,14 @@ class RecoveryCodesDialog(tk.Toplevel):
         self.resizable(False, False)
         self.configure(bg=self.colors['bg_secondary'])
         
-        # 🐛 Fix: White Title Bar Issue
-        # We must wait for window to be mapped before applying DWM attributes.
-        # Hide initially
         self.attributes("-alpha", 0.0)
         
-        # Modal
         self.transient(parent)
         self.grab_set()
         
         self._create_ui()
         self._center_window()
         
-        # Apply Theme and Reveal safely
         def safe_reveal():
             self.update()
             apply_title_bar_theme(self, self.theme == "dark")
@@ -136,7 +125,6 @@ class RecoveryCodesDialog(tk.Toplevel):
         self.after(50, safe_reveal)
         
     def _create_ui(self):
-        # Header
         header = tk.Frame(self, bg=self.colors['bg_card'], padx=20, pady=20)
         header.pack(fill="x")
         
@@ -148,7 +136,6 @@ class RecoveryCodesDialog(tk.Toplevel):
             fg="#EF4444"
         ).pack(anchor="w")
 
-        # Red Accent Line
         tk.Frame(header, bg="#EF4444", height=4).pack(fill="x", pady=(4, 0), anchor="w")
         
         tk.Label(
@@ -160,7 +147,6 @@ class RecoveryCodesDialog(tk.Toplevel):
             justify="left"
         ).pack(anchor="w", pady=(8, 0))
 
-        # Codes Display
         content = tk.Frame(self, bg=self.colors['bg_secondary'], padx=30, pady=20)
         content.pack(fill="both", expand=True)
 
@@ -191,15 +177,12 @@ class RecoveryCodesDialog(tk.Toplevel):
                 width=24
             ).pack(side="left")
 
-        # Footer Actions
         footer = tk.Frame(self, bg=self.colors['bg_card'], padx=20, pady=20)
         footer.pack(fill="x")
         
-        # Actions Frame
         actions_row = tk.Frame(footer, bg=self.colors['bg_card'])
         actions_row.pack(fill="x", pady=(0, 15))
 
-        # 1A. Copy Action
         self.btn_copy = tk.Button(
             actions_row,
             text="📋 Copy All",
@@ -216,7 +199,6 @@ class RecoveryCodesDialog(tk.Toplevel):
         )
         self.btn_copy.pack(side="left", fill="x", expand=True, padx=(0, 8))
 
-        # 1B. Download PDF Action
         self.btn_save = tk.Button(
             actions_row,
             text="📥 Download PDF",
@@ -230,7 +212,6 @@ class RecoveryCodesDialog(tk.Toplevel):
         )
         self.btn_save.pack(side="left", fill="x", expand=True)
         
-        # 2. Confirmation Checkbox
         self.var_confirm = tk.BooleanVar(value=False)
         self.chk_confirm = tk.Checkbutton(
             footer,
@@ -246,7 +227,6 @@ class RecoveryCodesDialog(tk.Toplevel):
         )
         self.chk_confirm.pack(pady=(0, 15))
         
-        # 3. Done Button (Disabled)
         self.btn_done = tk.Button(
             footer,
             text="I'm Done",
@@ -262,28 +242,26 @@ class RecoveryCodesDialog(tk.Toplevel):
         self.btn_done.pack(fill="x")
 
     def _center_window(self):
-        self.update_idletasks()
-        # Explicit dimensions from init
-        width = 600
-        height = 680
+        from gui.dpi_scaler import scale
+        base_w, base_h = 600, 680
+        self.width = scale(base_w)
+        self.height = scale(base_h)
         
         try:
-            # Try to center relative to parent (Main Window)
             parent_x = self.master.winfo_rootx()
             parent_y = self.master.winfo_rooty()
             parent_w = self.master.winfo_width()
             parent_h = self.master.winfo_height()
             
-            x = parent_x + (parent_w // 2) - (width // 2)
-            y = parent_y + (parent_h // 2) - (height // 2)
+            x = parent_x + (parent_w // 2) - (self.width // 2)
+            y = parent_y + (parent_h // 2) - (self.height // 2)
         except Exception:
-            # Fallback to screen center
             sw = self.winfo_screenwidth()
             sh = self.winfo_screenheight()
-            x = (sw - width) // 2
-            y = (sh - height) // 2
+            x = (sw - self.width) // 2
+            y = (sh - self.height) // 2
             
-        self.geometry(f"{width}x{height}+{int(x)}+{int(y)}")
+        self.geometry(f"{self.width}x{self.height}+{int(x)}+{int(y)}")
 
     def _check_status(self):
         if self.var_confirm.get():
@@ -333,7 +311,7 @@ class RecoveryCodesDialog(tk.Toplevel):
                 try:
                     export_recovery_codes_pdf(self.codes, out, pdf_pwd)
                     show_info(self, "Saved", "PDF Saved Securely.", ok_label="Done")
-                    self.var_confirm.set(True) # Auto-check confirmation
+                    self.var_confirm.set(True) 
                     self._check_status()
                 except Exception as e:
                     show_error(self, "Error", str(e))
@@ -346,6 +324,5 @@ def prompt_save_recovery_codes(self, codes):
     dlg = RecoveryCodesDialog(self.root, codes)
     self.root.wait_window(dlg)
     
-    # After close, ensure memory is cleared (Python handles local vars, but good to be explicit)
     codes = None
 

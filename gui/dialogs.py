@@ -1,4 +1,3 @@
-# gui/dialogs.py
 """
 Dialog windows for Password_Vault GUI
 - Master password dialog with show/hide
@@ -14,7 +13,6 @@ from gui.components.entries import NativePlaceholderEntry
 from gui.components.tooltips import ToolTip
 from datetime import datetime
 
-# ---- core utils ----
 from core.utils import (
     generate_password,
     password_strength_score,
@@ -29,7 +27,6 @@ from core.config import (
 from gui.toast import show_toast
 from gui.modern_dialogs import show_error
 
-# ---- optional clipboard ----
 try:
     import pyperclip
     PYPERCLIP_AVAILABLE = True
@@ -52,7 +49,6 @@ class MasterPasswordDialog:
         self.result = None
         dlg = ModernInputDialog(parent, title, prompt, password=True, ok_label=ok_label, show_strength=show_strength, confirm_password=confirm_password)
         
-        # Apply accent color if provided (for green/cyan on NEW password dialogs)
         if accent_color and hasattr(dlg, 'ok_btn'):
             dlg.ok_btn.config(bg=accent_color)
         
@@ -75,22 +71,17 @@ class AddEditDialog(simpledialog.Dialog):
         self.result = None
         self._showing = False
         
-        # Load theme for dark mode support
         from gui.theme import get_theme, get_theme_colors, apply_title_bar_theme
         self.current_theme = get_theme()
         self.theme_colors = get_theme_colors(self.current_theme)
         
-        # Initialize Toplevel manually to control order
         tk.Toplevel.__init__(self, parent)
-        self.attributes('-alpha' , 0.0) # Hide initially using alpha (smoother than withdraw)
+        self.attributes('-alpha' , 0.0)
         self.transient(parent)
         self.title("Add Entry" if payload is None else "Edit Entry")
         self.parent = parent
         
-        # Apply theme IMMEDIATELY before widgets are created
         self._apply_theme()
-        # apply_title_bar_theme moved to after show
-        # apply_title_bar_theme(self, self.current_theme == "dark")
         
         body = tk.Frame(self, bg=self.theme_colors['bg_secondary'])
         self.initial_focus = self.body(body)
@@ -98,13 +89,11 @@ class AddEditDialog(simpledialog.Dialog):
         
         self.buttonbox()
         
-        # Modal setup
         self.grab_set()
         if not self.initial_focus:
             self.initial_focus = self
         self.protocol("WM_DELETE_WINDOW", self.cancel)
         
-        # Center window and fix flicker
         self.update_idletasks()
         w = self.winfo_reqwidth()
         h = self.winfo_reqheight()
@@ -114,14 +103,10 @@ class AddEditDialog(simpledialog.Dialog):
         
         self.initial_focus.focus_set()
         self.deiconify()
-        # Keep invisible (alpha 0) until themed
         
-        # Apply Title Bar Theme invisible first
-        self.update() # Force update so DWM sees the window
+        self.update() 
         apply_title_bar_theme(self, self.current_theme == "dark")
         
-        # Double check and THEN reveal after a short safety delay
-        # This 30-50ms delay ensures DWM has repainted the title bar
         def safe_reveal():
             apply_title_bar_theme(self, self.current_theme == "dark")
             self.attributes('-alpha', 1.0)
@@ -130,8 +115,6 @@ class AddEditDialog(simpledialog.Dialog):
         
         self.wait_window(self)
 
-    # 🔴 CRITICAL FIX:
-    # Override default Dialog buttons so Enter does NOT auto-save
     def buttonbox(self):
         box = tk.Frame(self, bg=self.theme_colors['bg_secondary'])
 
@@ -170,9 +153,8 @@ class AddEditDialog(simpledialog.Dialog):
         )
         cancel_btn.pack(side="left", padx=8)
 
-        box.pack(pady=(0, 20), fill="x", expand=True) # Bottom padding
+        box.pack(pady=(0, 20), fill="x", expand=True) 
 
-        # REMOVE default Enter bindings of simpledialog
         self.unbind("<Return>")
         self.unbind("<KP_Enter>")
         self.bind("<Escape>", lambda e: self.cancel())
@@ -180,28 +162,23 @@ class AddEditDialog(simpledialog.Dialog):
     def _apply_theme(self):
         """Apply theme colors to dialog window"""
         try:
-            # Configure dialog window background
             self.configure(bg=self.theme_colors['bg_secondary'])
             
-            # Configure ttk style for dark mode
             style = ttk.Style()
             style.theme_use('clam')
             
-            # Frame background
             style.configure(
                 'TFrame',
                 background=self.theme_colors['bg_secondary'],
                 borderwidth=0
             )
             
-            # Label colors
             style.configure(
                 'TLabel',
                 background=self.theme_colors['bg_secondary'],
                 foreground=self.theme_colors['fg']
             )
             
-            # Entry colors
             style.configure(
                 'TEntry',
                 fieldbackground=self.theme_colors['entry_bg'],
@@ -212,11 +189,10 @@ class AddEditDialog(simpledialog.Dialog):
                 darkcolor=self.theme_colors['border']
             )
             
-            # Combobox colors
             style.configure(
                 'TCombobox',
                 fieldbackground=self.theme_colors['entry_bg'],
-                background=self.theme_colors['bg_secondary'], # Arrow bg
+                background=self.theme_colors['bg_secondary'],
                 foreground=self.theme_colors['entry_fg'],
                 borderwidth=1,
                 arrowcolor=self.theme_colors['fg']
@@ -227,7 +203,6 @@ class AddEditDialog(simpledialog.Dialog):
                 foreground=[('readonly', self.theme_colors['entry_fg'])]
             )
             
-            # Button colors (ttk)
             style.configure(
                 'TButton',
                 background=self.theme_colors['button_bg'],
@@ -240,7 +215,6 @@ class AddEditDialog(simpledialog.Dialog):
                 background=[('active', self.theme_colors['button_hover'])]
             )
             
-            # Checkbutton colors
             style.configure(
                 'TCheckbutton',
                 background=self.theme_colors['bg_secondary'],
@@ -253,7 +227,6 @@ class AddEditDialog(simpledialog.Dialog):
                 indicatorcolor=[('selected', self.theme_colors['button_bg'])]
             )
             
-            # Progressbar colors
             style.configure(
                 'TProgressbar',
                 background=self.theme_colors['button_bg'],
@@ -261,7 +234,6 @@ class AddEditDialog(simpledialog.Dialog):
                 borderwidth=0
             )
             
-            # Spinbox colors
             style.configure(
                 'TSpinbox',
                 fieldbackground=self.theme_colors['entry_bg'],
@@ -271,13 +243,11 @@ class AddEditDialog(simpledialog.Dialog):
                 arrowcolor=self.theme_colors['fg']
             )
             
-            # Separator colors
             style.configure(
                 'TSeparator',
                 background=self.theme_colors['border']
             )
             
-            # Combobox Popdown Listbox colors
             self.option_add('*TCombobox*Listbox.background', self.theme_colors['entry_bg'])
             self.option_add('*TCombobox*Listbox.foreground', self.theme_colors['entry_fg'])
             self.option_add('*TCombobox*Listbox.selectBackground', self.theme_colors['button_bg'])
@@ -287,10 +257,8 @@ class AddEditDialog(simpledialog.Dialog):
             pass
 
     def body(self, master):
-        # Apply theme to master frame
         master.configure(bg=self.theme_colors['bg_secondary'])
         
-        # Configure common grid weights for groups
         def config_group_grid(frame):
             frame.columnconfigure(1, weight=1)
 
@@ -312,11 +280,9 @@ class AddEditDialog(simpledialog.Dialog):
         config_group_grid(creds_frame)
         
         row = 0
-        # Service *
         tk.Label(creds_frame, text="Service *", font=("Segoe UI", 9, "bold"), bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg']).grid(row=row, column=0, sticky="e", padx=8, pady=4)
         self.service_var = tk.StringVar(value=(self.payload.get("service") if self.payload else ""))
         
-        # Use NativePlaceholderEntry if empty
         if not self.service_var.get():
             self.service_entry = NativePlaceholderEntry(
                 creds_frame,
@@ -331,16 +297,10 @@ class AddEditDialog(simpledialog.Dialog):
                 highlightbackground=self.theme_colors['border']
             )
         else:
-            # Fallback to standard if editing existing with val (or handle logic inside)
-            # Simpler: Just use standard ttk for edit mode to avoid complexity, 
-            # OR use NativePlaceholderEntry but initialized differently.
-            # For robustness, let's use standard ttk if value exists, custom if new.
             self.service_entry = ttk.Entry(creds_frame, textvariable=self.service_var)
 
         self.service_entry.grid(row=row, column=1, padx=8, pady=4, sticky="ew")
         row += 1
-
-        # Login *
         tk.Label(creds_frame, text="Login *", font=("Segoe UI", 9, "bold"), bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg']).grid(row=row, column=0, sticky="e", padx=8, pady=4)
         self.login_var = tk.StringVar(value=(self.payload.get("login") if self.payload else ""))
         
@@ -352,7 +312,7 @@ class AddEditDialog(simpledialog.Dialog):
                 color=self.theme_colors['fg_secondary'],
                 fg=self.theme_colors['fg'],
                 bg=self.theme_colors['entry_bg'],
-                insertbackground=self.theme_colors['entry_fg'], # Fix cursor color
+                insertbackground=self.theme_colors['entry_fg'],
                 relief="flat",
                 highlightthickness=1,
                 highlightbackground=self.theme_colors['border']
@@ -363,10 +323,8 @@ class AddEditDialog(simpledialog.Dialog):
         self.login_entry.grid(row=row, column=1, padx=8, pady=4, sticky="ew")
         row += 1
 
-        # Password *
         tk.Label(creds_frame, text="Password *", font=("Segoe UI", 9, "bold"), bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg']).grid(row=row, column=0, sticky="e", padx=8, pady=4)
         
-        # Container for Pwd + Eye
         self.pwd_container = tk.Frame(
             creds_frame, 
             bg=self.theme_colors['entry_bg'],
@@ -381,7 +339,7 @@ class AddEditDialog(simpledialog.Dialog):
         self.pwd_entry = tk.Entry(
             self.pwd_container,
             textvariable=self.pwd_var,
-            width=20, # flexible
+            width=20,
             show="●",
             font=("Segoe UI", 10),
             bg=self.theme_colors['entry_bg'],
@@ -408,7 +366,6 @@ class AddEditDialog(simpledialog.Dialog):
         self.toggle_btn.pack(side="right", padx=(0, 4))
         row += 1
         
-        # Strength Meter (Integrated into Creds)
         strength_frame = tk.Frame(creds_frame, bg=self.theme_colors['bg_secondary'])
         strength_frame.grid(row=row, column=1, padx=8, pady=(0, 8), sticky="ew")
         
@@ -443,7 +400,6 @@ class AddEditDialog(simpledialog.Dialog):
         config_group_grid(org_frame)
         
         row = 0
-        # Category (Optional)
         tk.Label(org_frame, text="Category", bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg_secondary']).grid(row=row, column=0, sticky="e", padx=8, pady=4)
         categories = ["Personal", "Work", "Finance", "Social Media", "Shopping", "Entertainment", "Education", "Other"]
         self.category_var = tk.StringVar(value=(self.payload.get("category", "Personal") if self.payload else "Personal"))
@@ -451,7 +407,6 @@ class AddEditDialog(simpledialog.Dialog):
         self.category_combo.grid(row=row, column=1, padx=8, pady=4, sticky="ew")
         row += 1
         
-        # Tags (Optional)
         tags_lbl = tk.Label(org_frame, text="Tags ⓘ", bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg_secondary'], cursor="hand2")
         tags_lbl.grid(row=row, column=0, sticky="e", padx=8, pady=4)
         ToolTip(tags_lbl, "Comma separated tags help you search faster.\nExample: social, work, urgent")
@@ -463,7 +418,6 @@ class AddEditDialog(simpledialog.Dialog):
         self.tags_entry = ttk.Entry(org_frame, textvariable=self.tags_var)
         self.tags_entry.grid(row=row, column=1, padx=8, pady=4, sticky="ew")
         
-        # Use simpler boolean check for favorite
         self.favorite_var = tk.BooleanVar(value=(self.payload.get("favorite", False) if self.payload else False))
         self.fav_btn = tk.Button(
             org_frame,
@@ -476,7 +430,7 @@ class AddEditDialog(simpledialog.Dialog):
             activeforeground=self.theme_colors['fg'],
             command=self._toggle_favorite
         )
-        self.fav_btn.grid(row=row, column=2, padx=4) # Right of tags
+        self.fav_btn.grid(row=row, column=2, padx=4)
         self._update_fav_btn_style()
 
         # =========================================================
@@ -495,11 +449,9 @@ class AddEditDialog(simpledialog.Dialog):
         )
         gen_frame.pack(fill="x", padx=10, pady=5)
         
-        # Generator Options
         opts_frame = tk.Frame(gen_frame, bg=self.theme_colors['bg_secondary'])
         opts_frame.pack(fill="x", padx=8, pady=(4, 0))
         
-        # Length Slider
         tk.Label(opts_frame, text="Length:", bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg']).pack(side="left")
         self.gen_length_var = tk.IntVar(value=DEFAULT_PWD_LENGTH)
         self.len_slider = tk.Scale(
@@ -512,11 +464,10 @@ class AddEditDialog(simpledialog.Dialog):
             highlightthickness=0,
             troughcolor=self.theme_colors['entry_bg'],
             length=120,
-            showvalue=True # Show number
+            showvalue=True
         )
         self.len_slider.pack(side="left", padx=8)
 
-        # Checkboxes
         self.use_upper = tk.BooleanVar(value=True)
         ModernCheckbutton(opts_frame, text="ABC", variable=self.use_upper).pack(side="left", padx=4)
         
@@ -526,7 +477,6 @@ class AddEditDialog(simpledialog.Dialog):
         self.use_symbols = tk.BooleanVar(value=True)
         ModernCheckbutton(opts_frame, text="#$%", variable=self.use_symbols).pack(side="left", padx=4)
         
-        # Action Row
         action_frame = tk.Frame(gen_frame, bg=self.theme_colors['bg_secondary'])
         action_frame.pack(fill="x", padx=8, pady=8)
         
@@ -537,7 +487,6 @@ class AddEditDialog(simpledialog.Dialog):
         
         ttk.Button(action_frame, text="Use", command=self._use_generated_password).pack(side="left", padx=0)
         
-        # Auto-copy
         self.auto_copy = tk.BooleanVar(value=True)
         ModernCheckbutton(action_frame, text="Auto-copy", variable=self.auto_copy).pack(side="left", padx=8)
 
@@ -559,7 +508,7 @@ class AddEditDialog(simpledialog.Dialog):
         
         self.notes_txt = tk.Text(
             notes_frame,
-            height=4, # Slightly smaller height to fit dialog
+            height=4,
             font=("Segoe UI", 10),
             bg=self.theme_colors['entry_bg'],
             fg=self.theme_colors['entry_fg'],
@@ -573,42 +522,31 @@ class AddEditDialog(simpledialog.Dialog):
         if self.payload:
             self.notes_txt.insert("1.0", self.payload.get("notes", ""))
 
-        # ---------------- Keyboard UX ----------------
         self.service_entry.bind("<Return>", lambda e: self.login_entry.focus_set())
         self.login_entry.bind("<Return>", lambda e: self.pwd_entry.focus_set())
         self.pwd_entry.bind("<Return>", self._submit_form)
         self.tags_entry.bind("<Return>", self._submit_form)
-
-        # Ctrl + Enter → Save
         self.bind("<Control-Return>", self._submit_form)
         
-        # Triggers
-        # Triggers
         self.pwd_var.trace_add("write", self.update_strength)
         
-        # 🛡️ Live Validation for Save Button
         self.service_var.trace_add("write", self._validate_form)
         self.login_var.trace_add("write", self._validate_form)
         self.pwd_var.trace_add("write", self._validate_form)
         
-        # Initial check
         self.after(100, self._validate_form)
         
-        # Initial focus
         self.service_entry.focus_set()
 
-        # ---------------- Focus Highlighting ----------------
         def set_border(widget, color):
             try:
                 widget.config(highlightbackground=color)
             except:
                 pass
 
-        # Password Container Focus
         self.pwd_entry.bind("<FocusIn>", lambda e: set_border(self.pwd_container, self.theme_colors['button_bg']))
         self.pwd_entry.bind("<FocusOut>", lambda e: set_border(self.pwd_container, self.theme_colors['border']))
 
-        # Notes Focus
         self.notes_txt.bind("<FocusIn>", lambda e: set_border(self.notes_txt, self.theme_colors['button_bg']))
         self.notes_txt.bind("<FocusOut>", lambda e: set_border(self.notes_txt, self.theme_colors['border']))
 
@@ -622,18 +560,10 @@ class AddEditDialog(simpledialog.Dialog):
         l = self.login_var.get().strip()
         p = self.pwd_var.get().strip()
         
-        # Note: GradientButton doesn't support 'state'. We might need to handle click event or visual change.
-        # But wait, GradientButton in buttons.py DOES NOT have state support logic?
-        # Let's check buttons.py or just use opacity/color for now.
-        # If GradientButton is custom, we need to add set_enabled method or similar.
-        # Assuming standard button for now or handling manually.
-        # Wait, the tool output showed GradientButton used.
-        # I'll add a set_enabled method to GradientButton in a separate step if needed, 
-        # but here I can try to hack it or replace with standard StyledButton?
-        # User accepted "Save Entry Button (Almost perfect)" implying existing one is good.
-        # Let's see if I can swap it to StyledButton 'primary' which supports state, 
-        # OR just handle click in 'ok' method.
-        # Better UX: Visual disable. 
+        is_valid = bool(s and l and p)
+        
+        if hasattr(self.save_btn, 'set_enabled'):
+            self.save_btn.set_enabled(is_valid)
         
         is_valid = bool(s and l and p)
         
@@ -644,16 +574,12 @@ class AddEditDialog(simpledialog.Dialog):
             bg = self.theme_colors['button_bg'] if is_valid else "#95a5a6"
             self.save_btn.config(state=state, bg=bg)
         else:
-             # Fallback context for GradientButton if custom
-             # I will modify GradientButton next to support set_enabled or just act here.
-             # For now, let's assume I need to implement logic
-             pass
+            pass
 
     def buttonbox(self):
         """Override buttonbox to place buttons on the right"""
         box = tk.Frame(self, bg=self.theme_colors['bg_secondary'])
 
-        # Save Button (StyledButton for state support, replacing GradientButton for consistency)
         from gui.components.buttons import StyledButton
         self.save_btn = StyledButton(
             box,
@@ -663,22 +589,20 @@ class AddEditDialog(simpledialog.Dialog):
             width=20
         )
         self.save_btn.pack(side=tk.RIGHT, padx=5, pady=5)
-        # Disable initially
         self.save_btn.config(state="disabled", bg="#95a5a6")
         
-        # Cancel Button (Subtle Outline)
         cancel_btn = tk.Button(
             box, 
             text="Cancel", 
             width=10, 
             command=self.cancel,
             font=("Segoe UI", 10),
-            bg=self.theme_colors['bg_secondary'], # Match background
+            bg=self.theme_colors['bg_secondary'],
             fg=self.theme_colors['fg'],
             relief="flat",
             bd=1,
             highlightthickness=1,
-            highlightbackground=self.theme_colors['fg_secondary'], # Subtle border
+            highlightbackground=self.theme_colors['fg_secondary'],
             activebackground=self.theme_colors['bg_card'],
             activeforeground=self.theme_colors['fg'],
             cursor="hand2",
@@ -692,9 +616,8 @@ class AddEditDialog(simpledialog.Dialog):
 
         box.pack(fill="x", padx=10, pady=(0, 10))
 
-    # ---------------- Helpers ----------------
     def _submit_form(self, event=None):
-        self.ok()   # triggers apply()
+        self.ok()
 
     def toggle_password(self):
         if self._showing:
@@ -715,10 +638,8 @@ class AddEditDialog(simpledialog.Dialog):
             use_symbols=self.use_symbols.get()
         )
         self.gen_pwd_var.set(pwd)
-        # Auto-update strength display for generated password
         self._update_strength_for_password(pwd)
         
-        # Auto-copy if enabled (IMMEDIATE PREVIEW COPY)
         if self.auto_copy.get() and PYPERCLIP_AVAILABLE:
             copy_and_clear(pwd)
 
@@ -728,7 +649,6 @@ class AddEditDialog(simpledialog.Dialog):
         if gen_pwd:
             self.pwd_var.set(gen_pwd)
             self.pwd_entry.focus_set()
-            # Optionally copy to clipboard
             if PYPERCLIP_AVAILABLE:
                 copy_and_clear(gen_pwd)
                 show_toast(
@@ -748,31 +668,29 @@ class AddEditDialog(simpledialog.Dialog):
         score = password_strength_score(pwd)
         self.str_var.set(score)
         
-        # Update text and color
         if score >= 80:
             strength_text = "Strong"
-            color = "#27ae60"  # Green
+            color = "#27ae60"
         elif score >= 50:
             strength_text = "Medium"
-            color = "#f39c12"  # Orange
+            color = "#f39c12"
         else:
             strength_text = "Weak"
-            color = "#e74c3c"  # Red
+            color = "#e74c3c"
         
         self.str_text.config(text=strength_text, foreground=color)
         
         self.str_text.config(text=strength_text, foreground=color)
         
-        # Update Canvas Meter
         try:
             self.str_bar.delete("all")
             width = self.str_bar.winfo_width()
-            if width < 10: width = 200 # Fallback if not mapped
+            if width < 10: width = 200
             
             fill_width = int((score / 100) * width)
             
             self.str_bar.create_rectangle(
-                0, 0, fill_width, 20, # height > canvas height to fill
+                0, 0, fill_width, 20,
                 fill=color,
                 width=0
             )
@@ -789,7 +707,7 @@ class AddEditDialog(simpledialog.Dialog):
         if self.favorite_var.get():
             self.fav_btn.config(
                 text="⭐  Favorite", 
-                fg="#f1c40f"  # Gold
+                fg="#f1c40f"
             )
         else:
             self.fav_btn.config(
@@ -798,7 +716,6 @@ class AddEditDialog(simpledialog.Dialog):
             )
 
     def apply(self):
-        # Handle Placeholder Entry (remove placeholder text if present)
         svc = self.service_var.get().strip()
         if hasattr(self.service_entry, 'placeholder') and svc == self.service_entry.placeholder:
             svc = ""
@@ -815,7 +732,6 @@ class AddEditDialog(simpledialog.Dialog):
         if hasattr(self.login_entry, 'placeholder') and login_val == self.login_entry.placeholder:
             login_val = ""
 
-        # Parse tags (comma separated)
         tags_str = self.tags_var.get().strip()
         tags = [tag.strip() for tag in tags_str.split(",") if tag.strip()] if tags_str else []
 
@@ -835,7 +751,6 @@ class AddEditDialog(simpledialog.Dialog):
             "updated_at": datetime.utcnow().isoformat() + "Z",
         }
         
-        # Preserve label field for backward compatibility (if it exists in old entries)
         if self.payload and self.payload.get("label"):
             result["label"] = self.payload.get("label")
         
@@ -850,14 +765,12 @@ class DecoySettingsDialog:
         from gui.modern_dialogs import ModernDialog, ask_string
         from tkinter import font
         
-        self.decoy_passwords = decoy_passwords[:]  # copy
+        self.decoy_passwords = decoy_passwords[:]
         self.result = None
         
-        # Create modern dialog (Larger size for better list visibility)
         self.dialog = ModernDialog(parent, "Decoy Password Settings", width=720, height=800)
         container = self.dialog.container
         
-        # Title
         title_font = font.Font(family="Segoe UI", size=14, weight="bold")
         title_label = tk.Label(
             container,
@@ -868,7 +781,6 @@ class DecoySettingsDialog:
         )
         title_label.pack(anchor="w", pady=(0, 12))
         
-        # Description & Warning Combined
         warn_frame = tk.Frame(container, bg=self.dialog.theme_colors['bg_secondary'])
         warn_frame.pack(anchor="w", pady=(0, 16))
 
@@ -890,7 +802,6 @@ class DecoySettingsDialog:
             justify="left"
         ).pack(anchor="w", pady=(4, 0))
 
-        # Trust Info (Clarification)
         trust_frame = tk.Frame(container, bg=self.dialog.theme_colors['bg_secondary'])
         trust_frame.pack(anchor="w", pady=(8, 16))
         
@@ -906,36 +817,26 @@ class DecoySettingsDialog:
                 text=point,
                 font=("Segoe UI", 9),
                 bg=self.dialog.theme_colors['bg_secondary'],
-                fg=self.dialog.theme_colors['fg_secondary'], # Muted text
+                fg=self.dialog.theme_colors['fg_secondary'],
                 justify="left"
             ).pack(anchor="w", pady=(1, 0))
         
-        # -----------------------------------------------
-        # 1. LAYOUT: Bottom Controls Packed FIRST (Bottom Up)
-        # -----------------------------------------------
-        
-        # -----------------------------------------------
-        # 1. LAYOUT: Bottom Controls Packed FIRST (Bottom Up)
-        # -----------------------------------------------
-        
-        # A. Dialog Buttons (Save / Cancel) - BOTTOM
         bottom_btn_frame = tk.Frame(container, bg=self.dialog.theme_colors['bg_secondary'])
-        bottom_btn_frame.pack(side="bottom", fill="x", pady=(24, 30)) # Stick to bottom with safety padding
+        bottom_btn_frame.pack(side="bottom", fill="x", pady=(24, 30))
         
-        # Save Button (Initially Disabled)
         self.save_btn = tk.Button(
             bottom_btn_frame,
             text="Save Decoy Passwords",
             font=font.Font(family="Segoe UI", size=10, weight="bold"),
-            bg=self.dialog.theme_colors['bg_card'], # Initial Disabled Color
+            bg=self.dialog.theme_colors['bg_card'],
             fg=self.dialog.theme_colors['button_fg'],
             relief="flat",
             bd=0,
             activebackground=self.dialog.theme_colors['button_hover'],
             activeforeground=self.dialog.theme_colors['button_fg'],
-            disabledforeground=self.dialog.theme_colors['fg_secondary'], # Muted when disabled
-            state="disabled", # Gated by checkbox
-            cursor="arrow",   # Default cursor when disabled
+            disabledforeground=self.dialog.theme_colors['fg_secondary'],
+            state="disabled",
+            cursor="arrow",
             command=self._save,
             padx=24,
             pady=8
@@ -961,9 +862,8 @@ class DecoySettingsDialog:
         )
         cancel_btn.pack(side="right")
 
-        # A.1 Understanding Checkbox (Gatekeeper)
         ack_frame = tk.Frame(container, bg=self.dialog.theme_colors['bg_secondary'])
-        ack_frame.pack(side="bottom", fill="x", pady=(4, 0)) # Directly above buttons
+        ack_frame.pack(side="bottom", fill="x", pady=(4, 0))
 
         self.var_understand = tk.BooleanVar(value=False)
         
@@ -987,7 +887,6 @@ class DecoySettingsDialog:
         )
         self.chk_ack.pack(side="right", padx=10)
         
-        # B. Add Button (Above Checkbox)
         action_frame = tk.Frame(container, bg=self.dialog.theme_colors['bg_secondary'])
         action_frame.pack(side="bottom", fill="x", pady=(16, 8))
         
@@ -1008,11 +907,9 @@ class DecoySettingsDialog:
         )
         add_btn.pack(side="left", fill="x", expand=True) 
 
-        # C. Toggle & Info Row (Above Add)
         toggle_frame = tk.Frame(container, bg=self.dialog.theme_colors['bg_secondary'])
         toggle_frame.pack(side="bottom", fill="x", pady=(0, 16))
 
-        # Show Passwords Checkbox
         self.show_passwords = tk.BooleanVar(value=False)
         self.chk_show = tk.Checkbutton(
             toggle_frame,
@@ -1028,7 +925,6 @@ class DecoySettingsDialog:
         )
         self.chk_show.pack(side="left")
 
-        # Case Sensitivity Info
         tk.Label(
             toggle_frame,
             text="ℹ Passwords are case-sensitive",
@@ -1047,7 +943,6 @@ class DecoySettingsDialog:
             highlightthickness=1, 
             highlightbackground=self.dialog.theme_colors['border']
         )
-        # expand=True here will take up the space LEFT between top content and bottom packed content
         scroll_container.pack(side="top", fill="both", expand=True, pady=(0, 8))
 
         self.canvas = tk.Canvas(
@@ -1065,24 +960,19 @@ class DecoySettingsDialog:
             bg=self.dialog.theme_colors['bg_card']
         )
 
-        # Create window with initial width, but prepare for resize
         self.canvas_window = self.canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
 
         def _configure_window(event):
-            # Update the inner frame's width to fill the canvas
             self.canvas.itemconfig(self.canvas_window, width=event.width)
 
         self.canvas.bind("<Configure>", _configure_window)
 
         def _configure_frame(event):
-            # Update the scrollregion to encompass the inner frame
             self.canvas.configure(scrollregion=self.canvas.bbox("all"))
 
         self.scrollable_frame.bind("<Configure>", _configure_frame)
         
-        # Robust Mousewheel (Enter/Leave pattern)
         def _on_mousewheel(event):
-            # Scroll if content is larger than view
             if self.scrollable_frame.winfo_height() > self.canvas.winfo_height():
                 self.canvas.yview_scroll(int(-1*(event.delta/120)), "units")
 
@@ -1092,11 +982,9 @@ class DecoySettingsDialog:
         def _unbind_mousewheel(event):
             self.canvas.unbind_all("<MouseWheel>")
 
-        # Bind to canvas for hover detection
         self.canvas.bind("<Enter>", _bind_mousewheel)
         self.canvas.bind("<Leave>", _unbind_mousewheel)
         
-        # Cleanup on destroy to be safe
         self.dialog.bind("<Destroy>", lambda e: self.canvas.unbind_all("<MouseWheel>")) 
 
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
@@ -1107,14 +995,10 @@ class DecoySettingsDialog:
         self.row_widgets = []
         self._refresh_list()
         
-        # Bind Enter to Save
-        self.dialog.bind("<Return>", lambda e: self._save())
-        
         parent.wait_window(self.dialog)
 
     def _refresh_list(self):
         """Refresh container content based on mask toggle"""
-        # Clear old rows
         for w in self.row_widgets:
             w.destroy()
         self.row_widgets.clear()
@@ -1127,7 +1011,6 @@ class DecoySettingsDialog:
         for idx, pw in enumerate(self.decoy_passwords):
            self._create_row(idx, pw, reveal, code_font)
            
-        # Force update to recalculate scrollregion immediately
         self.scrollable_frame.update_idletasks()
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
 
@@ -1142,10 +1025,9 @@ class DecoySettingsDialog:
         )
         row_frame.pack(fill="x", padx=10, pady=4)
         
-        # Inner card look
         card = tk.Frame(
             row_frame,
-            bg=self.dialog.theme_colors['entry_bg'], # Slightly lighter
+            bg=self.dialog.theme_colors['entry_bg'],
             bd=1,
             highlightbackground=self.dialog.theme_colors['border'],
             highlightthickness=1,
@@ -1153,9 +1035,8 @@ class DecoySettingsDialog:
             pady=8
         )
         card.pack(fill="x", expand=True)
-        self.row_widgets.append(row_frame) # Track outer frame for destruction
+        self.row_widgets.append(row_frame)
         
-        # Icon
         tk.Label(
             card,
             text="🔑",
@@ -1164,7 +1045,6 @@ class DecoySettingsDialog:
             fg=self.dialog.theme_colors['button_bg']
         ).pack(side="left", padx=(0, 10))
         
-        # Password
         tk.Label(
             card,
             text=display_text,
@@ -1173,13 +1053,12 @@ class DecoySettingsDialog:
             fg=self.dialog.theme_colors['fg']
         ).pack(side="left", fill="x", expand=True)
 
-        # Delete Button (Icon)
         del_btn = tk.Button(
             card,
-            text="🗑️", # Trash icon
+            text="🗑️",
             font=("Segoe UI", 10),
             bg=self.dialog.theme_colors['entry_bg'],
-            fg="#e74c3c", # Red
+            fg="#e74c3c",
             relief="flat",
             bd=0,
             activebackground=self.dialog.theme_colors['entry_bg'],
@@ -1217,6 +1096,17 @@ class DecoySettingsDialog:
         self._refresh_list()
 
     def _save(self):
+        if not self.var_understand.get():
+            self.chk_ack.config(fg="#e74c3c")
+            from gui.toast import show_toast
+            show_toast(
+                self.dialog,
+                "⚠️ Please tick the checkbox first before saving",
+                toast_type="warning",
+                duration=3000
+            )
+            self.dialog.after(2000, lambda: self.chk_ack.config(fg=self.dialog.theme_colors['fg']))
+            return
         self.result = self.decoy_passwords
         self.dialog.destroy()
     

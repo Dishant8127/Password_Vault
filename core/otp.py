@@ -1,5 +1,3 @@
-# core/otp.py
-
 import pyotp
 import qrcode
 import base64

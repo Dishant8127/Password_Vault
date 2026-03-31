@@ -10,7 +10,6 @@ class ScrollableFrame(tk.Frame):
         tk.Label(sf.scrollable_frame, text="Content").pack()
     """
     def __init__(self, container, *args, **kwargs):
-        # Extract bg color if provided to match canvas
         bg_color = kwargs.get("bg", kwargs.get("background", "SystemButtonFace"))
         
         super().__init__(container, *args, **kwargs)
@@ -18,7 +17,6 @@ class ScrollableFrame(tk.Frame):
         self.canvas = tk.Canvas(self, borderwidth=0, highlightthickness=0, bg=bg_color)
         self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         
-        # The frame that will contain the widgets
         self.scrollable_frame = tk.Frame(self.canvas, bg=bg_color)
 
         self.scrollable_frame.bind(
@@ -34,26 +32,20 @@ class ScrollableFrame(tk.Frame):
             anchor="nw"
         )
         
-        # Configure scrollbar
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
 
         self.canvas.pack(side="left", fill="both", expand=True)
         self.scrollbar.pack(side="right", fill="y")
         
-        # Adjust window width to canvas width
         self.canvas.bind("<Configure>", self._on_canvas_configure)
         
-        # Mousewheel scrolling
         self.bind_mouse_scroll()
 
     def _on_canvas_configure(self, event):
-        # Expand the inner frame to fill the canvas width
         self.canvas.itemconfig(self.canvas_window, width=event.width)
 
     def bind_mouse_scroll(self):
-        # Bind to canvas and all children
         self.canvas.bind_all("<MouseWheel>", self._on_mousewheel)
-        # Linux support
         self.canvas.bind_all("<Button-4>", self._on_mousewheel)
         self.canvas.bind_all("<Button-5>", self._on_mousewheel)
 
@@ -64,11 +56,9 @@ class ScrollableFrame(tk.Frame):
 
     def _on_mousewheel(self, event):
         try:
-            # Only scroll if scrollbar is active (content > view)
             if self.canvas.yview() == (0.0, 1.0):
                 return
             
-            # Check if canvas still exists
             if not self.canvas.winfo_exists():
                 return
                 
@@ -77,5 +67,4 @@ class ScrollableFrame(tk.Frame):
             elif event.num == 4 or event.delta > 0:
                 self.canvas.yview_scroll(-1, "units")
         except tk.TclError:
-            # Widget destroyed during event processing
             pass

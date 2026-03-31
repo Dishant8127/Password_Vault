@@ -1,4 +1,3 @@
-# core/crypto.py
 """
 Cryptographic utilities for SimpleVault
 - AES-256 (Fernet)
@@ -42,7 +41,6 @@ def derive_key(password: str, salt: bytes) -> bytes:
 
     Uses PBKDF2-HMAC-SHA256.
     """
-    # Convert password to mutable buffer
     pwd_buf = bytearray(password.encode("utf-8"))
 
     try:
@@ -68,7 +66,6 @@ def encrypt_entry(f: Fernet, payload: dict) -> bytes:
     """
     Encrypt a single vault entry.
     """
-    # Stable JSON encoding
     raw = json.dumps(
         payload,
         ensure_ascii=False,
@@ -78,11 +75,6 @@ def encrypt_entry(f: Fernet, payload: dict) -> bytes:
 
     token = f.encrypt(raw)
 
-    # Best-effort cleanup
-    try:
-        payload.clear()
-    except Exception:
-        pass
     del raw
 
     return token

@@ -1,4 +1,3 @@
-# core/decoy_manager.py
 """
 Decoy password manager
 - Store decoy passwords encrypted in DB

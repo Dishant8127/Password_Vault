@@ -1,4 +1,3 @@
-# core/backup.py
 """
 Backup & Restore layer for Password_Vault
 - Encrypted backups (OneDrive friendly)
@@ -27,7 +26,6 @@ from core.database import (
 from core.crypto import derive_key, decrypt_entry
 from core.config import BACKUP_DIR, SALT_KEY, BACKUP_KEEP, DB_FILE
 
-# Custom Exceptions
 class Requires2FAError(Exception):
     pass
 class Invalid2FAError(Exception):
@@ -54,7 +52,6 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
             "data_b64": base64.b64encode(blob).decode("ascii")
         })
 
-    # Fetch Security Settings
     security_blob = get_full_security_export()
 
     payload = json.dumps(
@@ -86,7 +83,6 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
     final_path = os.path.join(out_dir, "Password_vault.vault")
     temp_path = final_path + ".tmp"
 
-    # Atomic replace (OneDrive-friendly)
     for _ in range(5):
         try:
             with open(temp_path, "wb") as fh:
@@ -98,7 +94,6 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
     else:
         raise PermissionError("Backup file locked by sync client")
 
-    # Integrity hash
     sha = hashlib.sha256(out_bytes).hexdigest()
     with open(final_path + ".sha256", "w") as fh:
         fh.write(sha)
@@ -152,7 +147,6 @@ def export_encrypted_file(fernet, out_file):
             "data_b64": base64.b64encode(blob).decode("ascii")
         })
 
-    # Fetch Security Settings
     security_blob = get_full_security_export()
 
     payload = json.dumps(
@@ -205,7 +199,6 @@ def import_encrypted_file(fernet, in_file):
     raw = fernet.decrypt(token)
     payload = json.loads(raw.decode("utf-8"))
     entries = payload.get("entries", [])
-    # Valid backup should have entries list
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -220,9 +213,6 @@ def import_encrypted_file(fernet, in_file):
 
     conn.commit()
     conn.close()
-    
-    # NOTE: Manual import does NOT overwrite security settings by design.
-    # It merges passwords. We assume user wants to keep current config.
     
     return len(entries)
 
@@ -262,38 +252,18 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
     entries = payload.get("entries", [])
     security_export = payload.get("security_export", {})
     
-    # DEBUG: Trace backup content
     if security_export:
         pass
     
     if not security_export:
         print("WARNING: this backup does not contain security settings (2FA/SMTP).")
 
-    # 🔒 2FA VERIFICATION
-    # Check if backup has OTP secret
     sec_table = security_export.get('security_table', {})
-    otp_secret = sec_table.get('otp_secret') # might be bytes or string depending on DB? DB stores BLOBS usually for security v? No, TEXT for k, BLOB for v
+    otp_secret = sec_table.get('otp_secret') 
     
     if otp_secret:
-        # It's stored as BLOB in DB, so it might be bytes here?
-        # Let's handle it. SQL usually returns bytes for BLOB.
-        # But JSON loaded it? Wait, get_full_security_export reads raw from DB.
-        # fetchall() -> keys are TEXT, values are BLOB (per schema security(k TEXT, v BLOB))
-        # sqlite3 returns bytes for BLOB.
-        # But we JSON encoded it. bytes are not JSON serializable!
-        # Ah, my get_full_security_export didn't handle bytes->b64 conversion?
-        # Wait, I just pasted get_full_security_export. It puts raw bytes into dict.
-        # Does json.dumps handle bytes? No. It will fail.
-        # I need to fix get_full_security_export first.
-        
-        # ACTUALLY, checking `core/database.py`, security table schema:
-        # k TEXT PRIMARY KEY, v BLOB via `save_security_value`.
-        # So yes, I need to B64 encode it in export.
         pass
 
-    # ... (Assuming I fix the export first, let's proceed with restore logic logic)
-    # If 2FA is enabled in backup:
-    # If 2FA is enabled in backup:
     used_recovery_hash = None
     backup_recovery_hashes = security_export.get('recovery_codes', [])
 
@@ -303,7 +273,6 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
         
         from core.otp import verify_otp
         
-        # 1. Decrypt Secret
         real_secret = None
         decrypted_ok = False
         
@@ -320,23 +289,19 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
         except Exception as e:
             pass
 
-        # 2. Verify (TOTP or Recovery Code)
         is_valid_totp = False
         if decrypted_ok and real_secret:
              is_valid_totp = verify_otp(real_secret, otp_code)
              
         if not is_valid_totp:
-             # Fallback: Check Recovery Code
              input_hash = hashlib.sha256(otp_code.encode()).hexdigest()
              
 
              
              if input_hash in backup_recovery_hashes:
-                 # ✅ Valid Recovery Code
 
                  used_recovery_hash = input_hash
              else:
-                 # ❌ Fail
 
                  if not decrypted_ok:
                       raise Invalid2FAError("2FA Data Corrupt & Invalid Recovery Code")
@@ -345,7 +310,6 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
 
-    # Overwrite salt (CRITICAL)
     c.execute(
         "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
         (SALT_KEY, salt)
@@ -353,7 +317,7 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
 
     if clear_existing:
         c.execute("DELETE FROM entries")
-        c.execute("DELETE FROM security") # Clear security too
+        c.execute("DELETE FROM security") 
 
     for item in entries:
         name = item.get("service")
@@ -366,11 +330,9 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
     conn.commit()
     conn.close()
     
-    # Restoring Security Settings
     if security_export:
         restore_security_import(security_export)
         
-    # 🩹 POST-RESTORE: Consume Recovery Code
     if used_recovery_hash:
         try:
             conn = sqlite3.connect(DB_FILE)

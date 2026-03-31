@@ -1,5 +1,3 @@
-# gui/backup_ui.py
-
 from tkinter import filedialog
 
 from core.config import BACKUP_DIR, BACKUP_KEEP
@@ -24,7 +22,6 @@ def manual_backup(self):
         path = auto_export_backup(self.fernet)
         rotate_backups(BACKUP_DIR, BACKUP_KEEP)
         
-        # Check if backup is in OneDrive
         backup_msg = "Backup saved to OneDrive"
         if "OneDrive" not in BACKUP_DIR:
             backup_msg = f"Backup saved: {BACKUP_DIR.split('/')[-1]}"

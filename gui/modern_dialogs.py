@@ -1,4 +1,3 @@
-# gui/modern_dialogs.py
 """
 Modern Styled Dialogs for Password_Vault
 - All dialogs with proper theme support
@@ -17,37 +16,29 @@ class ModernDialog(tk.Toplevel):
     """Base class for modern dialogs with theme support"""
     
     def __init__(self, parent, title="Dialog", width=400, height=200, step=None, step_color=None):
-        if width < 300: width = 300 # Enforce min width
+        if width < 300: width = 300
         super().__init__(parent)
-        self.withdraw()  # Hide initially to prevent white flash
+        self.withdraw()  
         
-        # Apply App Icon
         set_app_icon(self)
         
         self.title(title)
         if parent.winfo_viewable():
             self.transient(parent)
         self.grab_set()
-        # 🔒 Rule 5: Make dialogs resizable
         self.resizable(True, True) 
         
-        # Load theme
         self.current_theme = get_theme()
         self.theme_colors = get_theme_colors(self.current_theme)
         
-        # Configure window
         self.configure(bg=self.theme_colors['bg_secondary'])
         apply_title_bar_theme(self, self.current_theme == "dark")
         
-        # Center window
         self._center_window(width, height)
-        # 🔒 Rule 1: Always set minsize
         self.minsize(width, height)
         
-        # Apply theme to ttk widgets
         self._apply_theme()
         
-        # Main container
         self.container = tk.Frame(
             self,
             bg=self.theme_colors['bg_secondary'],
@@ -57,9 +48,7 @@ class ModernDialog(tk.Toplevel):
         self.container.pack(fill="both", expand=True)
         
         
-        # Step Indicator (Optional) - Pinned to TOP
         if step:
-            # Default to secondary color if no specific color provided
             fg_color = step_color if step_color else self.theme_colors['fg_secondary']
             
             step_lbl = tk.Label(
@@ -71,10 +60,8 @@ class ModernDialog(tk.Toplevel):
             )
             step_lbl.pack(anchor="w", pady=(0, 4))
             
-        # Ensure window is on top and focused
-        self.deiconify()  # Show window now that theme is applied
+        self.deiconify()  
         
-        # Animate Entrance (Scale & Fade)
         self.attributes("-alpha", 0.0)
         self._animate_open(width, height)
         
@@ -86,11 +73,10 @@ class ModernDialog(tk.Toplevel):
         try:
             self.attributes("-alpha", 0.0)
             start_scale = 0.97
-            duration = 150 # ms
+            duration = 150 
             steps = 10
             interval = duration // steps
             
-            # Initial geometry (slightly smaller)
             center_x = self.winfo_x() + (target_width // 2)
             center_y = self.winfo_y() + (target_height // 2)
             
@@ -98,19 +84,16 @@ class ModernDialog(tk.Toplevel):
                 if step > steps:
                     self.geometry(f"{target_width}x{target_height}+{self.winfo_x()}+{self.winfo_y()}")
                     self.attributes("-alpha", 1.0)
-                    # 🔧 Fix: Ensure title bar theme is applied once window is fully visible
                     apply_title_bar_theme(self, self.current_theme == "dark")
                     return
                 
                 progress = step / steps
-                # Ease out (quad)
                 progress = 1 - (1 - progress) * (1 - progress)
                 
                 current_scale = start_scale + (1.0 - start_scale) * progress
                 w = int(target_width * current_scale)
                 h = int(target_height * current_scale)
                 
-                # Keep centered
                 x = center_x - (w // 2)
                 y = center_y - (h // 2)
                 
@@ -121,7 +104,6 @@ class ModernDialog(tk.Toplevel):
             
             _anim_step(0)
         except Exception:
-            # Fallback if animation fails
             self.geometry(f"{target_width}x{target_height}")
             self.attributes("-alpha", 1.0)
     
@@ -136,62 +118,39 @@ class ModernDialog(tk.Toplevel):
     
     def _apply_theme(self):
         """Apply theme to ttk widgets"""
-        # 🔴 BLOCKED: This resets global styles and breaks Main Window buttons!
-        # The dialog uses standard tk widgets with explicit colors anyway.
-        # style = ttk.Style()
-        # style.theme_use('clam')
-        
-        # # Frame
-        # style.configure(
-        #     'TFrame',
-        #     background=self.theme_colors['bg_secondary'],
-        #     borderwidth=0
-        # )
-        
-        # # Label
-        # style.configure(
-        #     'TLabel',
-        #     background=self.theme_colors['bg_secondary'],
-        #     foreground=self.theme_colors['fg']
-        # )
-        
-        # # Entry
-        # style.configure(
-        #     'TEntry',
-        #     fieldbackground=self.theme_colors['entry_bg'],
-        #     foreground=self.theme_colors['entry_fg'],
-        #     borderwidth=1,
-        #     insertcolor=self.theme_colors['entry_fg']
-        # )
-        
-        # # Button
-        # style.configure(
-        #     'TButton',
-        #     background=self.theme_colors['button_bg'],
-        #     foreground=self.theme_colors['button_fg'],
-        #     borderwidth=0,
-        #     focuscolor='none',
-        #     padding=(12, 6)
-        # )
-        # style.map(
-        #     'TButton',
-        #     background=[('active', self.theme_colors['button_hover'])]
-        # )
-        
-        # # Secondary button style
-        # style.configure(
-        #     'Secondary.TButton',
-        #     background=self.theme_colors['bg_card'],
-        #     foreground=self.theme_colors['fg'],
-        #     borderwidth=1,
-        #     highlightbackground=self.theme_colors['border'],
-        #     highlightthickness=1
-        # )
-        # style.map(
-        #     'Secondary.TButton',
-        #     background=[('active', self.theme_colors['bg_secondary'])]
-        # )
-        pass
+        try:
+            style = ttk.Style(self)
+            style.theme_use('clam')
+            
+            style.configure(
+                'TFrame',
+                background=self.theme_colors['bg_secondary']
+            )
+            style.configure(
+                'TLabel',
+                background=self.theme_colors['bg_secondary'],
+                foreground=self.theme_colors['fg']
+            )
+            style.configure(
+                'TEntry',
+                fieldbackground=self.theme_colors['entry_bg'],
+                foreground=self.theme_colors['entry_fg'],
+                insertcolor=self.theme_colors['entry_fg'],
+                borderwidth=1,
+                relief='flat'
+            )
+            style.configure(
+                'TCombobox',
+                fieldbackground=self.theme_colors['entry_bg'],
+                foreground=self.theme_colors['entry_fg'],
+                insertcolor=self.theme_colors['entry_fg']
+            )
+            
+            # Apply to Combobox listbox
+            self.option_add('*TCombobox*Listbox.background', self.theme_colors['entry_bg'])
+            self.option_add('*TCombobox*Listbox.foreground', self.theme_colors['entry_fg'])
+        except Exception:
+            pass
 
 
 
@@ -204,11 +163,9 @@ class ModernConfirmDialog(ModernDialog):
         self.result = False
         super().__init__(parent, title, width, height)
         
-        # Main content area (top part)
         content_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         content_frame.pack(fill="both", expand=True, pady=(0, 16))
         
-        # Icon
         icon_label = tk.Label(
             content_frame,
             text=icon,
@@ -218,7 +175,6 @@ class ModernConfirmDialog(ModernDialog):
         )
         icon_label.pack(pady=(0, 12))
         
-        # Message - handle multi-line text better
         msg_label = tk.Label(
             content_frame,
             text=message,
@@ -230,7 +186,6 @@ class ModernConfirmDialog(ModernDialog):
         )
         msg_label.pack(pady=(0, 0))
         
-        # Buttons frame (bottom part - fixed at bottom)
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         btn_frame.pack(fill="x", pady=(0, 0))
         
@@ -277,7 +232,6 @@ class ModernConfirmDialog(ModernDialog):
         
         self.bind("<Return>", lambda e: self._yes())
         self.bind("<Escape>", lambda e: self._no())
-        # Handle window close (X button) - treat as "No"
         self.protocol("WM_DELETE_WINDOW", self._no)
     
     def _yes(self):
@@ -331,18 +285,14 @@ class ModernInputDialog(ModernDialog):
         super().__init__(parent, title, width, height, step=step, step_color=step_color)
         
         
-        # Danger Visuals (Red Border + Accent)
         if danger:
-            title = f"🚨 {title}" # Add icon
-            # Add red border using the container or a frame
-            self.configure(bg="#e74c3c") # Set window bg to red for border effect
-            self.container.pack_configure(padx=2, pady=2) # Shrink container to show window bg as border
+            title = f"🚨 {title}" 
+            self.configure(bg="#e74c3c") 
+            self.container.pack_configure(padx=2, pady=2) 
             
-            # Red Accent Line at top
             accent_line = tk.Frame(self.container, bg="#e74c3c", height=3)
             accent_line.pack(side="top", fill="x")
         
-        # Title
         title_font = font.Font(family="Segoe UI", size=14, weight="bold")
         title_label = tk.Label(
             self.container,
@@ -353,20 +303,18 @@ class ModernInputDialog(ModernDialog):
         )
         title_label.pack(anchor="w", pady=(4, 8), padx=4)
         
-        # Warning (Optional)
         if warning:
             warn_lbl = tk.Label(
                 self.container,
                 text=warning,
                 font=font.Font(family="Segoe UI", size=9, weight="bold"),
                 bg=self.theme_colors['bg_secondary'],
-                fg="#f39c12", # Warning Orange
+                fg="#f39c12", 
                 wraplength=380,
                 justify="left"
             )
             warn_lbl.pack(anchor="w", pady=(0, 8), padx=4)
         
-        # Prompt
         prompt_label = tk.Label(
             self.container,
             text=prompt,
@@ -378,7 +326,6 @@ class ModernInputDialog(ModernDialog):
         )
         prompt_label.pack(anchor="w", pady=(0, 16), padx=4)
         
-        # Input frame - Acts as the STYLED CONTAINER
         input_frame = tk.Frame(
             self.container, 
             bg=self.theme_colors['entry_bg'],
@@ -389,21 +336,18 @@ class ModernInputDialog(ModernDialog):
         )
         input_frame.pack(fill="x", pady=(0, 24), padx=4)
         
-        # Error Label (Initially hidden)
         self.error_label = tk.Label(
             self.container,
             text="",
             font=font.Font(family="Segoe UI", size=9),
             bg=self.theme_colors['bg_secondary'],
-            fg="#e74c3c", # Red error
+            fg="#e74c3c", 
         )
         
-        # --- Password Strength (if enabled) ---
         if show_strength:
             str_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
             str_frame.pack(fill="x", pady=(0, 16), padx=4)
             
-            # Label
             self.str_text = tk.Label(
                 str_frame,
                 text="Strength: None",
@@ -413,7 +357,6 @@ class ModernInputDialog(ModernDialog):
             )
             self.str_text.pack(side="left")
             
-            # Canvas Meter
             self.str_bar = tk.Canvas(
                 str_frame,
                 height=6,
@@ -423,7 +366,6 @@ class ModernInputDialog(ModernDialog):
             )
             self.str_bar.pack(side="left", fill="x", expand=True, padx=12)
             
-            # Security Hint
             self.hint_lbl = tk.Label(
                 self.container,
                 text="Use at least 12 characters with symbols.",
@@ -438,15 +380,14 @@ class ModernInputDialog(ModernDialog):
             self.input_var.trace_add("write", self._update_strength)
         entry_show = "*" if password else ""
         
-        # Show/Hide Password Toggle - Create FIRST so it claims Right side
         if password:
             self.show_pwd = False
             self.toggle_btn = tk.Button(
                 input_frame,
                 text="👁",
                 font=("Segoe UI", 12),
-                bg=self.theme_colors['entry_bg'], # Match entry bg
-                fg=self.theme_colors['button_bg'], # Accent color
+                bg=self.theme_colors['entry_bg'], 
+                fg=self.theme_colors['button_bg'], 
                 bd=0,
                 relief="flat",
                 activebackground=self.theme_colors['entry_bg'],
@@ -456,14 +397,13 @@ class ModernInputDialog(ModernDialog):
             )
             self.toggle_btn.pack(side="right", padx=(0, 4))
         
-        # Validation visual feedback
         if self.validation_match:
             self.status_icon = tk.Label(
                 input_frame,
                 text="",
                 font=("Segoe UI", 12),
                 bg=self.theme_colors['entry_bg'],
-                fg="#e74c3c", # Start Red
+                fg="#e74c3c", 
                 bd=0
             )
             self.status_icon.pack(side="right", padx=(0, 4))
@@ -489,7 +429,7 @@ class ModernInputDialog(ModernDialog):
                 font=font.Font(family="Segoe UI", size=11),
                 bg=self.theme_colors['entry_bg'],
                 fg=self.theme_colors['fg'],
-                insertbackground=self.theme_colors['fg'], # cursor color
+                insertbackground=self.theme_colors['fg'], 
                 relief="flat",
                 highlightthickness=0,
                 show=entry_show
@@ -497,11 +437,9 @@ class ModernInputDialog(ModernDialog):
         self.input_entry.pack(side="left", fill="x", expand=True, ipady=4)
         self.input_entry.focus_set()
 
-        # Buttons - Packed at bottom to ensure visibility
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         btn_frame.pack(side="bottom", fill="x", pady=(10, 20)) 
         
-        # OK Button (Right)
         ok_bg = self.theme_colors['button_bg']
         ok_fg = self.theme_colors['button_fg']
         ok_hover = self.theme_colors['button_hover']
@@ -528,12 +466,10 @@ class ModernInputDialog(ModernDialog):
         )
         self.ok_btn.pack(side="right", padx=0)
         
-        # Initial Disable if validation required
         if self.validation_match:
              self.ok_btn.config(state="disabled", bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg_secondary'])
              self.input_var.trace_add("write", self._validate_input)
         
-        # Cancel Button (Left of OK)
         cancel_btn = tk.Button(
             btn_frame,
             text="Cancel",
@@ -542,10 +478,9 @@ class ModernInputDialog(ModernDialog):
             fg=self.theme_colors['fg'],
             relief="flat",
             bd=1,
-            # Cleaner border that disappears on hover (soft gray)
             highlightbackground="#bdc3c7", 
             highlightthickness=1,
-            activebackground="#e0e0e0", # Light gray hover
+            activebackground="#e0e0e0", 
             activeforeground="#000000",
             cursor="hand2",
             command=self._cancel,
@@ -554,30 +489,29 @@ class ModernInputDialog(ModernDialog):
         )
         cancel_btn.pack(side="right", padx=(0, 12))
         
-        # Bind Enter key
-        self.input_entry.bind("<Return>", lambda e: self._ok())
+        if confirm_password:
+            self.input_entry.bind("<Return>", lambda e: self._focus_confirm())
+        else:
+            self.input_entry.bind("<Return>", lambda e: self._ok())
         self.bind("<Escape>", lambda e: self._cancel())
 
-        # Caps Lock Warning
         if password:
              self.caps_lbl = tk.Label(
                  self.container,
                  text="⚠️ Caps Lock is ON",
                  font=font.Font(family="Segoe UI", size=8, weight="bold"),
                  bg=self.theme_colors['bg_secondary'],
-                 fg="#f39c12"  # Warning Orange
+                 fg="#f39c12"  
              )
              
              def check_caps(event):
-                 # Check simple lock state (may vary by OS/driver but standard enough)
-                 # 0x0002 is generic lock mask
                  try:
                      state = event.state
                      if isinstance(state, str):
                          if state.isdigit():
                              state = int(state)
                          else:
-                             return # Cannot process non-numeric string state
+                             return 
                              
                      if state & 0x0002:
                          self.caps_lbl.place(in_=input_frame, relx=1.0, rely=1.0, y=4, anchor="ne")
@@ -589,7 +523,6 @@ class ModernInputDialog(ModernDialog):
              self.input_entry.bind("<KeyPress>", check_caps, add="+")
              self.input_entry.bind("<FocusIn>", check_caps, add="+")
 
-        # Focus Highlighting
         def set_border(color):
             try:
                 input_frame.config(highlightbackground=color)
@@ -599,9 +532,7 @@ class ModernInputDialog(ModernDialog):
         self.input_entry.bind("<FocusIn>", lambda e: set_border(self.theme_colors['button_bg']), add="+")
         self.input_entry.bind("<FocusOut>", lambda e: set_border(self.theme_colors['border']), add="+")
 
-        # --- Confirm Password Field (if enabled) ---
         if confirm_password:
-            # Confirm Prompt
             lbl = tk.Label(
                 self.container,
                 text="Confirm Password:",
@@ -611,7 +542,6 @@ class ModernInputDialog(ModernDialog):
             )
             lbl.pack(anchor="w", pady=(0, 4), padx=4)
 
-            # Confirm Input Frame
             conf_frame = tk.Frame(
                 self.container, 
                 bg=self.theme_colors['entry_bg'],
@@ -636,7 +566,6 @@ class ModernInputDialog(ModernDialog):
             )
             self.conf_entry.pack(side="left", fill="x", expand=True, ipady=4)
             
-            # Error Message for mismatch (Inline)
             self.conf_error_lbl = tk.Label(
                 self.container,
                 text="",
@@ -646,11 +575,11 @@ class ModernInputDialog(ModernDialog):
             )
             self.conf_error_lbl.pack(anchor="w", pady=(0, 8), padx=4)
 
-            # Trace for validation
             self.input_var.trace_add("write", self._validate_confirm)
             self.conf_var.trace_add("write", self._validate_confirm)
             
-            # Start disabled
+            self.conf_entry.bind("<Return>", lambda e: self._ok())
+            
             self.ok_btn.config(state="disabled", bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg_secondary'])
 
     def _validate_confirm(self, *args):
@@ -664,33 +593,27 @@ class ModernInputDialog(ModernDialog):
             return
 
         if pwd == conf:
-            # Match!
             self.ok_btn.config(state="normal", bg="#27ae60", fg="#ffffff")
             self.conf_error_lbl.config(text="✅ Passwords match", fg="#27ae60")
         else:
-            # Mismatch
             self.ok_btn.config(state="disabled", bg=self.theme_colors['bg_card'])
             self.conf_error_lbl.config(text="❌ Passwords do not match", fg="#e74c3c")
     
     def _validate_input(self, *args):
         """Validate input matches requirements"""
         val = self.input_var.get()
-        # Handle NativePlaceholderEntry edge case
         if hasattr(self.input_entry, 'placeholder') and val == self.input_entry.placeholder:
             val = ""
 
         if val == self.validation_match:
-             # Success
              bg_color = "#e74c3c" if self.danger else self.theme_colors['button_bg']
              self.ok_btn.config(state="normal", bg=bg_color, fg="#ffffff", cursor="hand2")
              self.status_icon.config(text="✅", fg="#27ae60")
              self.input_entry.config(fg=self.theme_colors['fg'])
         else:
-             # Fail
              self.ok_btn.config(state="disabled", bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg_secondary'], cursor="arrow")
              if val:
                 self.status_icon.config(text="❌", fg="#e74c3c")
-                # self.input_entry.config(fg="#e74c3c") # Red text while typing wrong? optional, might clash with placeholder logic
              else:
                 self.status_icon.config(text="") # Clear if empty
 
@@ -705,23 +628,21 @@ class ModernInputDialog(ModernDialog):
         from core.utils import password_strength_score
         score = password_strength_score(pwd)
         
-        # Update text and color
         if score >= 80:
             strength_text = "Strong"
-            color = "#27ae60"  # Green
+            color = "#27ae60"  
         elif score >= 50:
             strength_text = "Medium"
-            color = "#f39c12"  # Orange
+            color = "#f39c12"  
         else:
             strength_text = "Weak"
-            color = "#e74c3c"  # Red
+            color = "#e74c3c"  
             
         self.str_text.config(text=f"Strength: {strength_text}", fg=color)
         
-        # Update Bar
         self.str_bar.delete("all")
         width = self.str_bar.winfo_width()
-        if width < 10: width = 200 # Fallback
+        if width < 10: width = 200 
         
         fill_width = int((score / 100) * width)
         self.str_bar.create_rectangle(0, 0, fill_width, 6, fill=color, width=0)
@@ -735,20 +656,34 @@ class ModernInputDialog(ModernDialog):
             self.input_entry.config(show="*")
             self.toggle_btn.config(text="🙈", fg=self.theme_colors['fg_secondary'])
 
+    def _focus_confirm(self):
+        """Move focus to confirm password field"""
+        if hasattr(self, 'conf_entry'):
+            self.conf_entry.focus_set()
+
     def _ok(self):
         """OK button clicked"""
         value = self.input_var.get().strip()
         
-        # Validation
         if not self.allow_empty and not value:
             self.error_label.config(text="Enter your password")
             if not self.error_label.winfo_viewable():
                 self.error_label.pack(after=self.input_entry.master, anchor="w", padx=4, pady=(0, 16))
             return
 
-        self.result = self.input_var.get() # Get raw value (with spaces if intended, though strip above suggests otherwise. I'll stick to strip for consistency or keep raw?)
-        # Original used strip() for check but raw for result? No, current code line 500 does `value = .strip()`. line 502 `result = value`.
-        # I'll use `value` (stripped) as result.
+        if self.confirm_password:
+            conf = self.conf_var.get().strip() if hasattr(self, 'conf_var') else ""
+            if not conf:
+                if hasattr(self, 'conf_entry'):
+                    self.conf_entry.focus_set()
+                if hasattr(self, 'conf_error_lbl'):
+                    self.conf_error_lbl.config(text="⚠️ Please confirm your password", fg="#f39c12")
+                return
+            if value != conf:
+                if hasattr(self, 'conf_error_lbl'):
+                    self.conf_error_lbl.config(text="❌ Passwords do not match", fg="#e74c3c")
+                return
+
         self.result = value
         self.destroy()
     
@@ -797,11 +732,9 @@ class OTPFrame(tk.Frame):
             entry.pack(side="left", padx=4, ipady=8)
             self.digit_entries.append(entry)
             
-            # Bind events
             entry.bind("<KeyRelease>", lambda e, idx=i: self._on_key(e, idx))
             entry.bind("<BackSpace>", lambda e, idx=i: self._on_backspace(e, idx))
             entry.bind("<FocusIn>", lambda e, ent=entry: ent.select_range(0, "end"))
-            # Paste support (Custom event handling often better on parent or specific entry)
             entry.bind("<Control-v>", self._on_paste)
             
     def focus_first(self):
@@ -823,20 +756,15 @@ class OTPFrame(tk.Frame):
         """Handle key input - move to next box on digit entry"""
         char = event.char
         if char.isdigit():
-            # Set value
             self.digit_vars[idx].set(char)
-            # Move to next
             if idx < 5:
                 self.digit_entries[idx + 1].focus_set()
-                # Select the content so typing overwrites
                 self.digit_entries[idx + 1].select_range(0, tk.END)
             else:
-                # Last digit - check for auto-submit
                 self._check_auto_submit()
-            return "break" # Prevent double entry
+            return "break" 
             
-        elif not char.isdigit() and char and ord(char) > 31: # Ignore control chars
-            # Clear non-digit input
+        elif not char.isdigit() and char and ord(char) > 31: 
             return "break"
         
         if self.on_change:
@@ -844,18 +772,10 @@ class OTPFrame(tk.Frame):
     
     def _on_backspace(self, event, idx):
         """Move to previous box on backspace if current is empty or just deleted"""
-        # If current box has text, just clearing it is enough (handled by default backspace?)
-        # Actually better to clear and stay, OR verify logic.
-        # Premium feel: Backspace always clears current. If empty, moves back.
-        
         current_val = self.digit_vars[idx].get()
         if not current_val and idx > 0:
             self.digit_entries[idx - 1].focus_set()
             self.digit_entries[idx - 1].select_range(0, tk.END)
-            # self.digit_vars[idx - 1].set("") # Optional: auto-clear previous?
-            # Standard: Backspace moves focus, user presses again to delete.
-            # OR: Backspace on empty moves back AND deletes.
-            # Let's do: Move focus back.
             
         if self.on_change:
             self.on_change()
@@ -868,9 +788,6 @@ class OTPFrame(tk.Frame):
         """Handle paste - fill boxes from clipboard"""
         try:
             text = self.clipboard_get().strip()
-            # If it's a recovery code (has dashes), trigger special callback if defined?
-            # For now, just handle digits. logic for recovery code paste needs help from parent? 
-            # We will handle standard 6 digits here.
             
             if text.isdigit() and len(text) == 6:
                 for i, char in enumerate(text):
@@ -893,7 +810,6 @@ class OTPFrame(tk.Frame):
 
 
 
-# Helper functions for easy replacement
 def ask_otp(parent, title, prompt, ok_label="Verify", step=None, step_color=None):
     """Modern OTP dialog wrapper"""
     dlg = ModernOTPDialog(parent, title, prompt, ok_label=ok_label, step=step, step_color=step_color)
@@ -910,7 +826,6 @@ class ModernOTPDialog(ModernDialog):
         self.initial_error = error_message
         super().__init__(parent, title, 420, 380, step=step, step_color=step_color)
         
-        # Title
         title_lbl = tk.Label(
             self.container,
             text=title,
@@ -920,7 +835,6 @@ class ModernOTPDialog(ModernDialog):
         )
         title_lbl.pack(anchor="w", pady=(0, 8))
         
-        # Prompt
         prompt_lbl = tk.Label(
             self.container,
             text=prompt,
@@ -932,11 +846,10 @@ class ModernOTPDialog(ModernDialog):
         )
         prompt_lbl.pack(anchor="w", pady=(0, 20))
         
-        # OTP Frame (Replaced manual creation)
         self.otp_frame = OTPFrame(
             self.container,
             on_complete=self._ok,
-            on_change=self._on_otp_change, # Bind new callback
+            on_change=self._on_otp_change, 
             bg=self.theme_colors['bg_secondary'],
             fg=self.theme_colors['fg'],
             entry_bg=self.theme_colors['entry_bg'],
@@ -945,10 +858,8 @@ class ModernOTPDialog(ModernDialog):
         )
         self.otp_frame.pack(pady=(0, 8))
         
-        # Focus first box
         self.otp_frame.focus_first()
         
-        # Source Hint
         hint_lbl = tk.Label(
             self.container,
             text="Enter the code from your authenticator app\nCode refreshes every 30 seconds.",
@@ -958,7 +869,6 @@ class ModernOTPDialog(ModernDialog):
         )
         hint_lbl.pack(pady=(8, 4))
         
-        # Recovery code link
         recovery_lbl = tk.Label(
             self.container,
             text="Or paste a recovery code",
@@ -970,7 +880,6 @@ class ModernOTPDialog(ModernDialog):
         recovery_lbl.pack(pady=(0, 8))
         recovery_lbl.bind("<Button-1>", lambda e: self._show_recovery_input())
         
-        # Error Message (Reserved Space - Hidden by default)
         self.error_lbl = tk.Label(
             self.container,
             text="",
@@ -981,7 +890,6 @@ class ModernOTPDialog(ModernDialog):
         )
         self.error_lbl.pack(pady=(0, 8))
         
-        # Buttons
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         btn_frame.pack(side="bottom", fill="x", pady=(0, 0))
         
@@ -989,14 +897,14 @@ class ModernOTPDialog(ModernDialog):
             btn_frame,
             text=ok_label,
             font=font.Font(family="Segoe UI", size=10, weight="bold"),
-            bg="#95a5a6", # Start DISABLED (Gray)
+            bg="#95a5a6", 
             fg=self.theme_colors['button_fg'],
-            state="disabled", # Start DISABLED
+            state="disabled", 
             relief="flat",
             bd=0,
             activebackground=self.theme_colors['button_hover'],
             activeforeground=self.theme_colors['button_fg'],
-            cursor="arrow", # Not clickable
+            cursor="arrow", 
             command=self._ok,
             padx=20,
             pady=6
@@ -1025,7 +933,6 @@ class ModernOTPDialog(ModernDialog):
         self.bind("<Escape>", lambda e: self._cancel())
         self.bind("<Return>", lambda e: self._ok())
         
-        # Paste support bubbling
         self.bind("<Control-v>", self._on_paste_dlg)
 
     def _on_paste_dlg(self, event):
@@ -1033,10 +940,8 @@ class ModernOTPDialog(ModernDialog):
         try:
             text = self.clipboard_get().strip()
             if "-" in text and len(text) > 10:
-                # Likely a recovery code
                 self._show_recovery_input(text)
                 return "break"
-            # Otherwise see if it's digits for the frame
             if text.isdigit() and len(text) == 6:
                 self.otp_frame._on_paste(event)
                 return "break"
@@ -1056,7 +961,7 @@ class ModernOTPDialog(ModernDialog):
         else:
             self.ok_btn.config(
                 state="disabled",
-                bg="#95a5a6", # Gray
+                bg="#95a5a6", 
                 cursor="arrow"
             )
 
@@ -1079,7 +984,6 @@ class ModernOTPDialog(ModernDialog):
         otp = self.otp_frame.get_otp()
         
         if len(otp) < 6:
-             # Just shake or do nothing if button is disabled (Enter key protection)
              return
              
         self.result = otp
@@ -1091,7 +995,6 @@ class ModernOTPDialog(ModernDialog):
         self.destroy()
 
 
-# Helper functions for easy replacement
 def ask_string(parent, title, prompt, password=False, allow_empty=True, ok_label="OK", danger=False, warning=None, validation_match=None, placeholder=None, step=None, step_color=None):
     """Modern replacement for simpledialog.askstring"""
     dialog = ModernInputDialog(parent, title, prompt, password, allow_empty=allow_empty, ok_label=ok_label, danger=danger, warning=warning, validation_match=validation_match, placeholder=placeholder, step=step, step_color=step_color)
@@ -1101,10 +1004,7 @@ def ask_string(parent, title, prompt, password=False, allow_empty=True, ok_label
 
 def ask_yesno(parent, title, message, icon="⚠", icon_color="#f39c12", yes_label="Yes", no_label="No"):
     """Modern replacement for messagebox.askyesno"""
-    # Calculate height based on message length - ensure enough space for buttons
     lines = message.count('\n') + 1
-    # Base: 120 (icon + padding) + 40 (buttons) + 20 (message per line)
-    # INCREASED BASE HEIGHT AGAIN +40px
     height = max(380, 240 + (lines * 25))  
     dlg = ModernConfirmDialog(parent, title, message, width=540, height=height, icon=icon, icon_color=icon_color, yes_label=yes_label, no_label=no_label)
     parent.wait_window(dlg)
@@ -1117,7 +1017,6 @@ class ModernMessageDialog(ModernDialog):
     def __init__(self, parent, title, message, type="info", width=420, height=280, ok_label="OK"): # Increased default size
         super().__init__(parent, title, width, height)
         
-        # Icon
         icon_text = "ℹ"
         icon_color = self.theme_colors['button_bg']
         if type == "error":
@@ -1131,7 +1030,7 @@ class ModernMessageDialog(ModernDialog):
             icon_color = "#27ae60"
         elif type == "security":
             icon_text = "🛡️"
-            icon_color = "#3498db" # Identity Blue
+            icon_color = "#3498db" 
             
         icon_lbl = tk.Label(
             self.container,
@@ -1142,7 +1041,6 @@ class ModernMessageDialog(ModernDialog):
         )
         icon_lbl.pack(pady=(0, 16))
         
-        # Message
         msg_lbl = tk.Label(
             self.container,
             text=message,
@@ -1154,9 +1052,8 @@ class ModernMessageDialog(ModernDialog):
         )
         msg_lbl.pack(fill="both", expand=True)
         
-        # Button Frame - Stick to bottom with large padding
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
-        btn_frame.pack(side="bottom", fill="x", pady=(24, 30)) # 30px bottom padding safety
+        btn_frame.pack(side="bottom", fill="x", pady=(24, 30)) 
         
         ok_btn = tk.Button(
             btn_frame,
@@ -1174,18 +1071,16 @@ class ModernMessageDialog(ModernDialog):
             pady=14,
             width=12
         )
-        ok_btn.pack() # Center button
+        ok_btn.pack() 
         
-        # Key bindings
         self.bind("<Return>", lambda e: self.destroy())
         self.bind("<Escape>", lambda e: self.destroy())
 
 
 def show_error(parent, title, message):
     """Modern replacement for messagebox.showerror"""
-    # Calculate height
     lines = message.count('\n') + 1
-    height = max(360, 240 + (lines * 25)) # Increased height 
+    height = max(360, 240 + (lines * 25)) 
     dlg = ModernMessageDialog(parent, title, message, type="error", width=540, height=height)
     parent.wait_window(dlg)
 
@@ -1198,11 +1093,9 @@ class ModernGeneratedPasswordDialog(ModernDialog):
         self.password = password
         super().__init__(parent, "Generated Password", 500, 360)
         
-        # Content Frame
         content_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         content_frame.pack(fill="both", expand=True)
         
-        # Icon
         icon_label = tk.Label(
             content_frame,
             text=icon,
@@ -1212,7 +1105,6 @@ class ModernGeneratedPasswordDialog(ModernDialog):
         )
         icon_label.pack(pady=(0, 16))
         
-        # Password Container (Centered)
         pwd_frame = tk.Frame(
             content_frame, 
             bg=self.theme_colors['entry_bg'],
@@ -1223,11 +1115,9 @@ class ModernGeneratedPasswordDialog(ModernDialog):
         )
         pwd_frame.pack(fill="x", padx=40, pady=(0, 20))
         
-        # Password Field
         self.pwd_var = tk.StringVar(value=password)
         self.show_pwd = False
         
-        # Toggle Button (Right)
         self.toggle_btn = tk.Button(
             pwd_frame,
             text="👁",
@@ -1243,7 +1133,6 @@ class ModernGeneratedPasswordDialog(ModernDialog):
         )
         self.toggle_btn.pack(side="right", padx=(0, 8), pady=4)
         
-        # Entry (Left)
         self.pwd_entry = tk.Entry(
             pwd_frame,
             textvariable=self.pwd_var,
@@ -1260,7 +1149,6 @@ class ModernGeneratedPasswordDialog(ModernDialog):
         )
         self.pwd_entry.pack(side="left", fill="x", expand=True, padx=(12, 0), pady=8)
         
-        # Message
         msg_lbl = tk.Label(
             content_frame,
             text=f"Copy password to clipboard?\nThe clipboard will be cleared automatically after 15 seconds.",
@@ -1271,7 +1159,6 @@ class ModernGeneratedPasswordDialog(ModernDialog):
         )
         msg_lbl.pack(pady=(0, 0))
         
-        # Buttons
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         btn_frame.pack(side="bottom", fill="x", pady=(0, 0))
         
@@ -1344,7 +1231,7 @@ def show_generated_password_dialog(parent, password):
 def show_info(parent, title, message, ok_label="OK", type="info"):
     """Modern replacement for messagebox.showinfo"""
     lines = message.count('\n') + 1
-    height = max(360, 240 + (lines * 25)) # Increased height
+    height = max(360, 240 + (lines * 25)) 
     dlg = ModernMessageDialog(parent, title, message, type=type, width=540, height=height, ok_label=ok_label)
     parent.wait_window(dlg)
 
@@ -1352,7 +1239,7 @@ def show_info(parent, title, message, ok_label="OK", type="info"):
 def show_warning(parent, title, message, ok_label="OK"):
     """Modern replacement for messagebox.showwarning"""
     lines = message.count('\n') + 1
-    height = max(360, 240 + (lines * 25)) # Increased height
+    height = max(360, 240 + (lines * 25)) 
     dlg = ModernMessageDialog(parent, title, message, type="warning", width=540, height=height, ok_label=ok_label)
     parent.wait_window(dlg)
 

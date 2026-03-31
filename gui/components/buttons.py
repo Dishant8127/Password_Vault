@@ -1,5 +1,6 @@
 import tkinter as tk
 from gui.theme import get_theme_colors
+from gui.dpi_scaler import scale
 
 class StyledButton(tk.Button):
     def __init__(self, parent, text, command, button_type="primary", width=None, icon=None, theme_colors=None, padx=16, pady=8):
@@ -7,7 +8,6 @@ class StyledButton(tk.Button):
         self.theme_colors = theme_colors or get_theme_colors()
         self.original_width = width
         
-        # Define Colors based on type
         self.colors = self._get_colors(button_type)
         
         super().__init__(
@@ -22,47 +22,44 @@ class StyledButton(tk.Button):
             relief="flat",
             bd=0,
             cursor="hand2",
-            padx=padx,
-            pady=pady,
+            padx=scale(padx),
+            pady=scale(pady),
             width=width
         )
         
-        # Icon support (if passed as image)
         if icon:
             self.config(image=icon, compound="left", padx=12)
-            self.image = icon # Keep reference
+            self.image = icon 
             
-        # Bind Hover Effects
         self.bind("<Enter>", self._on_enter)
         self.bind("<Leave>", self._on_leave)
 
     def _get_colors(self, btn_type):
         if btn_type == "primary":
             return {
-                "bg": "#3498db", # Blue
+                "bg": "#3498db", 
                 "fg": "#ffffff",
-                "hover": "#5dade2" # Lighter Blue (Glow)
+                "hover": "#5dade2" 
             }
         elif btn_type == "secondary":
-            # White/Light Gray
             return {
                 "bg": "#ecf0f1", 
                 "fg": "#2c3e50",
-                "hover": "#ffffff" # White (Glow)
+                "hover": "#ffffff" 
             }
         elif btn_type == "danger":
              return {
-                "bg": "#e74c3c", # Red
+                "bg": "#e74c3c", 
                 "fg": "#ffffff",
-                "hover": "#ec7063" # Lighter Red (Glow)
+                "hover": "#ec7063" 
             }
         elif btn_type == "success":
              return {
-                "bg": "#2ecc71", # Green
+                "bg": "#2ecc71", 
                 "fg": "#ffffff",
-                "hover": "#58d68d" # Lighter Green (Glow)
+                "hover": "#58d68d" 
             }
-        else: # Neutral/Default
+        else: 
             return {
                 "bg": self.theme_colors['button_bg'],
                 "fg": self.theme_colors['button_fg'],
@@ -86,14 +83,11 @@ class GradientButton(tk.Canvas):
         self.color_end = color_end
         self.text_color = text_color
         
-        # State
         self._pressed = False
         self._hovered = False
         
-        # Initial Draw
         self._draw()
         
-        # Bindings
         self.bind("<Enter>", self._on_enter)
         self.bind("<Leave>", self._on_leave)
         self.bind("<Button-1>", self._on_press)
@@ -101,10 +95,6 @@ class GradientButton(tk.Canvas):
 
     def _draw(self):
         self.delete("all")
-        # Draw gradient manually or simplified
-        # For performance, we'll use a solid pill shape with gradient approximation or just solid colors if complex
-        # But actually, let's keep it simple for now or implement if needed. 
-        # Since we are moving ModernButton, let's just accept ModernButton is better for the user request.
         pass
 
     def _on_enter(self, e): pass
@@ -116,17 +106,25 @@ class GradientButton(tk.Canvas):
 class ModernButton(tk.Canvas):
     """
     Modern Pill-Shaped Button with animations.
-    Uses Canvas to draw smooth rounded corners.
+    Uses PIL for perfect anti-aliased rounded corners.
     """
     def __init__(self, parent, text, command=None, image=None, bg_color="#3498db", hover_color="#2980b9", fg_color="white", width=220, height=50, font_size=11, parent_bg=None, shape="pill"):
-        # Determine parent background color safely
         if parent_bg is None:
             try:
-                parent_bg = parent['bg']
-            except tk.TclError:
-                parent_bg = parent.cget('background') if hasattr(parent, 'cget') and 'background' in parent.keys() else "#2b2b2b"
+                parent_bg = parent.cget('bg')
+            except:
+                try:
+                    parent_bg = parent['background']
+                except:
+                    parent_bg = "#1e1e1e" 
 
-        super().__init__(parent, width=width, height=height, bg=parent_bg, highlightthickness=0)
+        self.width = scale(width)
+        self.height = scale(height)
+        self.canvas_w = self.width + 2
+        self.canvas_h = self.height + 2
+
+        super().__init__(parent, width=self.canvas_w, height=self.canvas_h, bg=parent_bg, 
+                         highlightthickness=0, borderwidth=0, bd=0, cursor="hand2")
         self.command = command
         self.bg_color = bg_color
         self.hover_color = hover_color
@@ -137,60 +135,73 @@ class ModernButton(tk.Canvas):
         self.image = image
         self.font = ("Segoe UI", font_size, "bold")
         
-        # State
         self.is_hovering = False
         
-        # Init Draw
+        self._normal_bg = self._create_pil_bg(self.bg_color)
+        self._hover_bg = self._create_pil_bg(self.hover_color)
+        self._pressed_bg = self._create_pil_bg("#ffffff")
+        
         self.render()
         
-        # Bindings
         self.bind("<Enter>", self.on_enter)
         self.bind("<Leave>", self.on_leave)
         self.bind("<Button-1>", self.on_click)
+        
+        self.tag_bind("action", "<Enter>", self.on_enter)
+        self.tag_bind("action", "<Leave>", self.on_leave)
+
+    def _create_pil_bg(self, hex_color):
+        from PIL import Image, ImageDraw, ImageTk
+        
+        w, h = self.width, self.height
+        
+        SCALE = 4  
+        sw, sh = w * SCALE, h * SCALE
+        
+        def to_rgb(c_str):
+            try:
+                r, g, b = self.winfo_rgb(c_str)
+                return (r // 256, g // 256, b // 256)
+            except:
+                if c_str.startswith("#"):
+                    c_str = c_str.lstrip("#")
+                    return tuple(int(c_str[i:i+2], 16) for i in (0, 2, 4))
+                return (30, 30, 30)
+
+        btn_rgb = to_rgb(hex_color)
+        
+        img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0)) 
+        draw = ImageDraw.Draw(img)
+        
+        if self.shape in ["rect", "square"]:
+            draw.rectangle([0, 0, sw, sh], fill=(*btn_rgb, 255))
+        else:
+            draw.rounded_rectangle([0, 0, sw, sh], radius=sh//2, fill=(*btn_rgb, 255))
+            
+        img = img.resize((w, h), Image.LANCZOS)
+        return ImageTk.PhotoImage(img)
 
     def render(self):
         self.delete("all")
-        w = int(self['width'])
-        h = int(self['height'])
+        w, h = self.canvas_w, self.canvas_h
         
-        # 1. Background
-        if self.shape == "rect" or self.shape == "square":
-            # Rectangular (Sharp corners) using butt cap
-            # Line in center, width=height
-            self.bg_id = self.create_line(
-                0, h/2,
-                w, h/2,
-                width=h,
-                fill=self.bg_color,
-                capstyle="butt",
-                tags="action"
-            )
-        else:
-            # Pill Shape (Default)
-            radius = h / 2
-            self.bg_id = self.create_line(
-                radius, h/2,
-                w - radius, h/2,
-                width=h,
-                fill=self.bg_color,
-                capstyle="round",
-                tags="action"
-            )
+        self.bg_id = self.create_image(w/2, h/2, image=self._normal_bg, tags="action")
         
-        # 2. Content
         cx, cy = w/2, h/2
         
         if self.image:
-             # Measure content
              try:
-                 from tkinter import font
                  icon_w = self.image.width()
              except:
                  icon_w = 24
                  
-             f = font.Font(font=self.font)
-             text_w = f.measure(self.text)
-             
+             try:
+                 from tkinter import font
+                 f = font.Font(font=self.font)
+                 text_w = f.measure(self.text)
+             except:
+                 text_w = len(self.text) * 8
+                 
              gap = 12
              total_w = icon_w + gap + text_w
              
@@ -203,25 +214,25 @@ class ModernButton(tk.Canvas):
         else:
              self.text_id = self.create_text(cx, cy, text=self.text, fill=self.fg_color, font=self.font, tags="action")
 
-    def on_enter(self, e):
+    def on_enter(self, e=None):
         self.is_hovering = True
-        self.itemconfig(self.bg_id, fill=self.hover_color)
+        self.itemconfig(self.bg_id, image=self._hover_bg)
 
-    def on_leave(self, e):
+    def on_leave(self, e=None):
         self.is_hovering = False
-        self.itemconfig(self.bg_id, fill=self.bg_color)
+        self.itemconfig(self.bg_id, image=self._normal_bg)
             
-    def on_click(self, e):
-        # Ripple Effect
-        self.itemconfig(self.bg_id, fill="white")
+    def on_click(self, e=None):
+        # Ripple Effect Match
+        self.itemconfig(self.bg_id, image=self._pressed_bg)
         if hasattr(self, 'text_id'):
             self.itemconfig(self.text_id, fill=self.bg_color)
             
         def restore():
             if self.is_hovering:
-                self.itemconfig(self.bg_id, fill=self.hover_color)
+                self.itemconfig(self.bg_id, image=self._hover_bg)
             else:
-                self.itemconfig(self.bg_id, fill=self.bg_color)
+                self.itemconfig(self.bg_id, image=self._normal_bg)
             if hasattr(self, 'text_id'):
                 self.itemconfig(self.text_id, fill=self.fg_color)
             
@@ -233,17 +244,13 @@ class ModernButton(tk.Canvas):
     def _draw(self):
         self.delete("all")
         
-        # Determine current colors based on state
         c_start = self.color_start
         c_end = self.color_end
         
-        # Draw Gradient (Horizontal)
-        # We'll simulate a gradient with thin vertical lines
         steps = 40
         w = self.width
         h = self.height
         
-        # Shrink if pressed
         pad = 0
         if self._pressed:
             pad = 2
@@ -253,11 +260,9 @@ class ModernButton(tk.Canvas):
         r1, g1, b1 = self.winfo_rgb(c_start)
         r2, g2, b2 = self.winfo_rgb(c_end)
         
-        # Normalize
         r1, g1, b1 = r1//256, g1//256, b1//256
         r2, g2, b2 = r2//256, g2//256, b2//256
         
-        # Brighten on hover logic
         bright_boost = 30 if self._hovered else 0
 
         for i in range(steps):
@@ -265,7 +270,6 @@ class ModernButton(tk.Canvas):
              g = int(g1 + (g2 - g1) * i / steps)
              b = int(b1 + (b2 - b1) * i / steps)
              
-             # Apply boost
              r = min(255, r + bright_boost)
              g = min(255, g + bright_boost)
              b = min(255, b + bright_boost)
@@ -280,7 +284,6 @@ class ModernButton(tk.Canvas):
                  fill=color, outline="", tags="bg"
              )
              
-        # Text
         font_spec = ("Segoe UI", 11, "bold")
         self.create_text(
             self.width/2, self.height/2,
@@ -323,7 +326,6 @@ class ModernCheckbutton(tk.Frame):
         self.select_color = select_color
         self.command = command
         
-        # Determine colors
         if bg_color is None:
              try: bg_color = parent.cget("bg")
              except: bg_color = "#2b2b2b"
@@ -336,20 +338,18 @@ class ModernCheckbutton(tk.Frame):
         
         super().__init__(parent, bg=self.bg_default, cursor="hand2")
         
-        # Icon Label (Fixed width to prevent jitter)
         self.icon_label = tk.Label(
             self, 
             text="☐", 
-            font=("Segoe UI", 12), # Slightly larger for icon
+            font=("Segoe UI", 12), 
             bg=self.bg_default, 
             fg=self.fg_default,
-            width=2, # Fixed width!
+            width=2, 
             anchor="center",
             cursor="hand2"
         )
         self.icon_label.pack(side="left")
         
-        # Text Label
         self.text_label = tk.Label(
             self, 
             text=text, 
@@ -360,11 +360,9 @@ class ModernCheckbutton(tk.Frame):
         )
         self.text_label.pack(side="left")
         
-        # Bind events to all elements
         for widget in [self, self.icon_label, self.text_label]:
             widget.bind("<Button-1>", self.toggle)
         
-        # Trace variable
         try:
             self.variable.trace_add("write", self._update)
         except AttributeError:

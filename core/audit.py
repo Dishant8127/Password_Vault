@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from core.database import DB_FILE, get_notification_setting
 from core.config import APP_DIR
-from core.mailer import send_security_alert # 📧 Mailer Integration
+from core.mailer import send_security_alert 
 
 def get_or_create_device_secret():
     """
@@ -17,17 +17,15 @@ def get_or_create_device_secret():
     secret_file = os.path.join(str(APP_DIR), "device.secret")
     if os.path.exists(secret_file):
         try:
-            with open(secret_file, "r") as f:
+            with open(secret_file, "r") as f:   
                 return f.read().strip()
         except:
             pass
     
-    # Generate new
     new_secret = str(uuid.uuid4())
     try:
         with open(secret_file, "w") as f:
             f.write(new_secret)
-        # Hide file on Windows
         if platform.system().lower() == "windows":
             import subprocess
             subprocess.run(['attrib', '+h', secret_file], capture_output=True)
@@ -81,27 +79,12 @@ def log_login_event(event_type="LOGIN", fernet=None, failed_callback=None):
         device = get_device_info()
         location = "Local Device"
 
-        # Unique Device ID logic
         d_hash = get_device_hash(device)
         is_new = 0
 
         with sqlite3.connect(DB_FILE) as conn:
             c = conn.cursor()
 
-            # Check if trusted
-            c.execute("SELECT 1 FROM trusted_devices WHERE device_hash = ?", (d_hash,))
-            if not c.fetchone():
-                is_new = 1
-                # Auto-trust on first successful login
-                c.execute("""
-                    INSERT INTO trusted_devices (device_hash, device_name, first_seen, last_seen)
-                    VALUES (?, ?, ?, ?)
-                """, (d_hash, device, timestamp, timestamp))
-            else:
-                # Update last seen
-                c.execute("UPDATE trusted_devices SET last_seen = ? WHERE device_hash = ?", (timestamp, d_hash))
-
-            # Log event
             c.execute("""
                 INSERT INTO login_events 
                 (user_id, event_type, timestamp, ip_address, device_info, location, is_new_device)
@@ -110,17 +93,15 @@ def log_login_event(event_type="LOGIN", fernet=None, failed_callback=None):
             
             conn.commit()
 
-        # 📧 Trigger Email Alert (Threaded)
         should_send = False
         is_enabled = get_notification_setting("email_notifications_enabled", default=True)
 
         if is_new == 1:
-            should_send = True # Always alert on new device
+            should_send = True 
         elif is_enabled and event_type == "LOGIN":
             should_send = True
 
         if should_send:
-            # print(f"DEBUG: Triggering email alert. Passing fernet? {fernet is not None}")
             send_security_alert(
                 event_type=event_type,
                 device_info=device,

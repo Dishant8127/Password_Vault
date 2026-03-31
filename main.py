@@ -1,4 +1,3 @@
-# main.py
 """
 SimpleVault - Secure Entry Point
 - Clean auth flow
@@ -9,7 +8,7 @@ SimpleVault - Secure Entry Point
 
 import tkinter as tk
 import threading
-import ctypes # 🖥️ DPI Awareness
+import ctypes
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(1)
 except Exception:
@@ -17,9 +16,8 @@ except Exception:
 import sqlite3
 from tkinter import messagebox
 import logging
-import os # Import os explicitly
+import os
 
-# Setup Logging & Context
 from core.app_context import logger, get_resource_path
 
 
@@ -48,48 +46,39 @@ from core.decoy_manager import (
     load_decoy_passwords,
     backfill_decoy_password_hashes
 )
-from core.audit import log_login_event # 🛡️ Audit Logging
-from core.database import get_force_reset_flag # 🚨 Emergency Check
+from core.audit import log_login_event
+from core.database import get_force_reset_flag
 
 from gui.dialogs import MasterPasswordDialog
 from gui.auth_controller import change_master_password
 from gui.modern_dialogs import show_warning
 import types
-# ... (existing imports)
 
 def main():
-    # Setup Root
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1) # 🖥️ Make DPI aware
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
-        pass # Fallback for non-Windows or older Windows
+        pass
 
     root = tk.Tk()
-    root.withdraw() # Hide initially
-    set_app_icon(root) # Set icon early
+    root.withdraw()
+    set_app_icon(root)
 
-    # Check if this is a fresh install (DB missing)
     is_fresh_install = not os.path.exists(DB_FILE)
-
-    # Initialize DB (creates structure if missing)
     init_db()
     migrate_decoy_passwords_schema()
     
-    # ♻️ Auto-Restore Logic (Fresh Install Only)
     if is_fresh_install:
         backup_path = find_latest_backup()
         if backup_path and os.path.exists(backup_path):
             try:
-                # Use main root for dialogs (it's withdrawn but works as parent)
                 
-                # We need imports locally if not at top, but they are at top now.
                 
                 from datetime import datetime
                 mod_time = os.path.getmtime(backup_path)
-                file_size = os.path.getsize(backup_path) / 1024 # KB
+                file_size = os.path.getsize(backup_path) / 1024
                 backup_date = datetime.fromtimestamp(mod_time).strftime('%b %d, %Y at %I:%M %p')
                 
-                # Note: "Contains" count requires decryption, so we show Size instead.
                 msg = (
                     f"📂 Backup Found: {os.path.basename(backup_path)}\n"
                     f"📅 Created: {backup_date}\n"
@@ -98,19 +87,15 @@ def main():
                     "Since this is a new installation, would you like to restore your passwords from this backup?"
                 )
                 
-                # Force root to be updated so dialog centers correctly?
-                # Dialogs usually center on screen if parent is withdrawn.
-                
                 if ask_yesno(
                     root, 
                     "Restore Backup?", 
                     msg, 
                     icon="♻️", 
-                    icon_color="#3498db", # Blue for information/action (not warning)
+                    icon_color="#3498db",
                     yes_label="Restore Backup", 
                     no_label="Cancel"
                 ):
-                     # Password Loop
                      for attempt in range(3):
                          remaining = 2 - attempt
                          
@@ -129,15 +114,14 @@ def main():
                              ok_label="Decrypt & Restore"
                          )
                          if not pwd:
-                             break # User skipped
+                             break
                              
                          try:
                              restore_from_vault(pwd, backup_path, clear_existing=True)
                              show_info(root, "Success", f"Vault restored successfully! ✅\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
-                             break # Done
+                             break
                              
                          except Requires2FAError:
-                             # 🔐 2FA Required for Restore
                              from gui.modern_dialogs import ask_otp
                              otp_code = ask_otp(
                                  root, 
@@ -146,10 +130,9 @@ def main():
                                  ok_label="Verify Code"
                              )
                              if not otp_code:
-                                 break # Cancelled
+                                 break
                                  
                              try:
-                                 # Retry with OTP
                                  restore_from_vault(pwd, backup_path, clear_existing=True, otp_code=otp_code)
                                  show_info(root, "Success", f"Vault restored successfully! ✅\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
                                  break
@@ -168,15 +151,13 @@ def main():
                 print(f"Auto-Restore Error: {e}") 
 
 
-    # 📏 Geometry & Sizing (Configure main root now)
-    root.geometry("1200x800")
-    root.minsize(1100, 750) 
+    from gui.dpi_scaler import scale
+    root.geometry(f"{scale(1050)}x{scale(650)}")
+    root.minsize(scale(950), scale(600))
     root.resizable(True, True)
     current_theme = get_theme()
     apply_title_bar_theme(root, current_theme == "dark")
-    # set_app_icon(root) # Already set above
 
-    # Late imports to avoid circular deps
     from gui.login_screen import ModernLoginScreen
     from gui.main_window import VaultGUI
     from gui.onboarding import OnboardingScreen
@@ -194,18 +175,14 @@ def main():
         if check_decoy_password(password):
              print("🎭 DECOY PASSWORD DETECTED")
              
-             # Log it
              from core.decoy import log_decoy_access
              log_decoy_access(password, source="login_screen")
              
-             # Build Fake Fernet
              fake_fernet = build_decoy_fernet("fake_vault", salt)
              
-             # Clear login screen
              for widget in root.winfo_children():
                  widget.destroy()
                  
-             # Launch Dashboard in FAKE MODE
              VaultGUI(
                  root, 
                  fake_fernet, 
@@ -222,27 +199,20 @@ def main():
             key = derive_key(password, salt)
             fernet = build_fernet(key)
 
-            # Verify password by attempting to decrypt an entry (if vault has entries)
             rows = fetch_all_entries(fake=False)
             is_first_run = len(rows) == 0
             
             if rows:
                 try:
-                    decrypt_entry(fernet, rows[0][2])  # verify key
+                    decrypt_entry(fernet, rows[0][2])
                 except Exception as decrypt_err:
-                    # Decryption failed - wrong password
-                    # Re-raise as ValueError so we can catch it specifically
                     raise ValueError("Invalid password - decryption failed") from decrypt_err
 
-            # 🛡️ LOG SUCCESSFUL LOGIN
             try:
-                # Save Last Login Time 🕒
                 from core.prefs import save_last_login
                 save_last_login()
 
-                # Callback for email errors (threaded)
                 def on_email_fail(err_msg):
-                    # Schedule toast on main thread
                     try:
                         root.after(0, lambda: show_toast(
                             root, 
@@ -253,7 +223,6 @@ def main():
                     except:
                         pass
 
-                # Run Audit + Email in Background Thread 🚀
                 threading.Thread(
                     target=log_login_event,
                     args=("LOGIN",),
@@ -263,7 +232,6 @@ def main():
             except Exception:
                 pass
 
-            # 🚨 EMERGENCY LOCKDOWN CHECK
             if get_force_reset_flag():
                 show_warning(
                     root,
@@ -272,7 +240,6 @@ def main():
                     "You MUST change your Master Password to continue."
                 )
                 
-                # Create temp controller for password change
                 class TempController:
                     def __init__(self, r, f, p):
                         self.root = r
@@ -282,38 +249,28 @@ def main():
                 
                 temp_ctrl = TempController(root, fernet, password)
                 
-                # Force change
                 change_master_password(temp_ctrl)
                 
-                # Check if successful (flag should be cleared)
                 if get_force_reset_flag():
                     show_error(root, "Access Denied", "Password change required.")
-                    # Clear any widgets if any
                     for widget in root.winfo_children():
                         widget.destroy()
-                    # Re-show login
                     login_screen = ModernLoginScreen(root, handle_login)
                     return
                 
-                # Update locals with NEW credentials
                 password = temp_ctrl.master_password
                 fernet = temp_ctrl.fernet
 
-            # � Backfill decoy hashes (safe, once) - don't fail login if this errors
             try:
                 backfill_decoy_password_hashes(fernet)
             except Exception:
-                # Backfill failure shouldn't prevent login - just continue silently
                 pass
             
-            # Clear login screen
             for widget in root.winfo_children():
                 widget.destroy()
             
-            # Show onboarding for first-time users, otherwise show vault
             if is_first_run:
                 def on_onboarding_complete():
-                    """After onboarding, show vault"""
                     for widget in root.winfo_children():
                         widget.destroy()
                     VaultGUI(
@@ -333,11 +290,9 @@ def main():
                     fake_mode=False,
                     on_logout=handle_logout
                 )
-            # root.mainloop() # Removed redundant mainloop
             return
 
         except ValueError:
-            # Wrong password (decryption failed)
             wrong_attempts += 1
             if wrong_attempts >= MAX_WRONG_ATTEMPTS:
                 show_error(
@@ -348,31 +303,23 @@ def main():
                 root.destroy()
                 return
             else:
-                # Show toast instead of popup
                 show_toast(
                     root, 
                     f"❌ Wrong password. Please enter valid password. ({MAX_WRONG_ATTEMPTS - wrong_attempts} left)", 
                     toast_type="error", 
                     duration=3000
                 )
-                # Clear password field without recreating screen
                 if 'login_screen' in locals() or 'login_screen' in globals():
                      try:
                          login_screen.pw_var.set("")
                      except:
                          pass
-                # Also try to clear assuming it's closed over
                 try:
-                    # In case login_screen is not bound yet or overwritten
-                    # We can iterate widgets to find the entry? No need if we just don't destroy it.
-                    # The user can just backspace. But clearing is nice.
-                    # Due to closure scoping, accessing 'login_screen' here checks the variable in main() scope.
                     if login_screen:
                         login_screen.pw_var.set("")
                 except Exception:
                    pass
         except Exception as e:
-            # Other unexpected errors - show more details for debugging
             import traceback
             error_msg = str(e)
             show_error(
@@ -380,17 +327,15 @@ def main():
                 "Login Error",
                 f"An unexpected error occurred during login:\n{error_msg}\n\nPlease try again or contact support."
             )
-            # Recreate login screen
             for widget in root.winfo_children():
                 widget.destroy()
             login_screen = ModernLoginScreen(root, handle_login)
-            login_screen.pw_var.set("")  # Clear password field
+            login_screen.pw_var.set("")
 
     def handle_logout():
         """Handle logout - return to login screen"""
         nonlocal login_screen
         
-        # 🛡️ LOG LOGOUT
         try:
             log_login_event("LOGOUT")
         except Exception:
@@ -398,12 +343,7 @@ def main():
             
         for widget in root.winfo_children():
             widget.destroy()
-        # Re-show login screen
         login_screen = ModernLoginScreen(root, handle_login)
-
-    # Show Splash Screen then Login
-    # Show Login Screen directly
-    # print("Showing login screen now...")
     login_screen = ModernLoginScreen(root, handle_login)
     root.deiconify()
     
@@ -422,8 +362,7 @@ if __name__ == "__main__":
         main()
     except Exception as e:
         if "application has been destroyed" in str(e):
-             # Ignore destruction errors on exit
-             pass
+            pass
         else:
             logger.critical("Fatal application error", exc_info=True)
             try:

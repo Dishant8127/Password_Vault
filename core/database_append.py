@@ -1,7 +1,6 @@
 import sqlite3
 from core.config import DB_FILE
 
-# ---------------- EXPORT / IMPORT SECURITY ----------------
 
 def get_full_security_export():
     """
@@ -13,12 +12,10 @@ def get_full_security_export():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     
-    # 1. Security Table (OTP Secret)
     c.execute("SELECT k, v FROM security")
     sec_rows = c.fetchall()
     data['security_table'] = {k: v for k, v in sec_rows}
     
-    # 2. Meta Table (SMTP, Alerts, Settings)
     keys_to_export = [
         'alert_email', 
         'smtp_user', 
@@ -46,12 +43,10 @@ def restore_security_import(data):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     
-    # 1. Restore Security Table
     sec_data = data.get('security_table', {})
     for k, v in sec_data.items():
         c.execute("INSERT OR REPLACE INTO security (k, v) VALUES (?, ?)", (k, v))
         
-    # 2. Restore Meta Table
     meta_data = data.get('meta_table', {})
     for k, v in meta_data.items():
         c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (k, v))

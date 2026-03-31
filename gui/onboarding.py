@@ -1,4 +1,3 @@
-# gui/onboarding.py
 """
 Onboarding Screen for First-Time Users
 - Step-by-step guide for new users
@@ -29,45 +28,36 @@ class OnboardingScreen:
         self.current_step = 1
         self.total_steps = 3
         
-        # Load theme
         self.current_theme = get_theme()
         self.theme_colors = get_theme_colors(self.current_theme)
         
-        # Configure root
         self.root.title("Password_Vault - Welcome")
         self.root.state("zoomed")
         self.root.configure(bg=self.theme_colors['bg_secondary'])
         
-        # Create UI
         self._create_ui()
     
     def _create_ui(self):
-        """Create the onboarding UI"""
-        # Main container
         main_frame = tk.Frame(self.root, bg=self.theme_colors['bg_secondary'])
         main_frame.pack(fill="both", expand=True, padx=40, pady=40)
         
-        # Header
         header_frame = tk.Frame(main_frame, bg=self.theme_colors['bg_secondary'])
         header_frame.pack(fill="x", pady=(0, 30))
         
         title_font = font.Font(family="Segoe UI", size=32, weight="bold")
         
-        # Header Row Container
         header_row = tk.Frame(header_frame, bg=self.theme_colors['bg_secondary'])
         header_row.pack(anchor="w")
         
-        # Icon (Colored)
         header_icon = tk.Label(
             header_row,
             text="🔐",
             font=title_font,
             bg=self.theme_colors['bg_secondary'],
-            fg="#f39c12" # Gold
+            fg="#f39c12"
         )
         header_icon.pack(side="left", padx=(0, 10))
         
-        # Text (Standard)
         title_label = tk.Label(
             header_row,
             text="Welcome to Password_Vault",
@@ -77,7 +67,6 @@ class OnboardingScreen:
         )
         title_label.pack(side="left")
         
-        # Subtitle with Personal Touch
         import os
         try:
             user_name = os.getlogin().title()
@@ -94,7 +83,6 @@ class OnboardingScreen:
         )
         subtitle_label.pack(anchor="w", pady=(4, 0))
         
-        # Progress indicator
         progress_frame = tk.Frame(main_frame, bg=self.theme_colors['bg_secondary'])
         progress_frame.pack(fill="x", pady=(0, 30))
         
@@ -109,7 +97,6 @@ class OnboardingScreen:
         )
         progress_label.pack(anchor="w")
         
-        # Progress bar
         progress_bar_frame = tk.Frame(progress_frame, bg=self.theme_colors['bg_secondary'], height=8)
         progress_bar_frame.pack(fill="x", pady=(8, 0))
         progress_bar_frame.pack_propagate(False)
@@ -130,7 +117,6 @@ class OnboardingScreen:
         )
         progress_fill.place(x=0, y=0, relwidth=(self.current_step / self.total_steps), height=8)
         
-        # Leading edge glow (highlight)
         glow_bar = tk.Frame(
             progress_fill,
             bg="#ffffff",
@@ -138,7 +124,6 @@ class OnboardingScreen:
         )
         glow_bar.pack(side="right", fill="y")
         
-        # Content card
         self.content_card = tk.Frame(
             main_frame,
             bg=self.theme_colors['bg_card'],
@@ -149,48 +134,40 @@ class OnboardingScreen:
         )
         self.content_card.pack(fill="both", expand=True, pady=(0, 20))
         
-        # Background Watermark (Subtle Illustration)
         self.watermark = tk.Label(
             self.content_card,
             text="",
             font=font.Font(family="Segoe UI", size=120),
             bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['bg_secondary'] # Very subtle contrast
+            fg=self.theme_colors['bg_secondary'] 
         )
         self.watermark.place(relx=1.0, rely=1.0, anchor="se", x=20, y=20)
         
-        # Store references for updates
         self.progress_label = progress_label
         self.progress_fill = progress_fill
         self.content_card_inner = None
         
-        # Show step 1
         self._show_step(1)
     
     def _show_step(self, step):
         """Show a specific onboarding step"""
         self.current_step = step
         
-        # Update progress
-        # Update progress label immediately
         self.progress_label.config(text=f"Step {step} of {self.total_steps}")
         
-        # Animate progress bar
         self._animate_progress(step)
 
     def _pulse_icon(self, label):
         """Gentle pulse animation for icon"""
         original_size = 48
-        target_size = 56 # ~1.15x scale
+        target_size = 56 
         steps = 10
-        duration = 300 # ms
+        duration = 300 
         interval = duration // steps
         
-        # Scale up
         def _anim(step, growing=True):
             if step > steps:
                 if growing:
-                    # Switch to shrinking
                     self.root.after(50, lambda: _anim(0, False))
                 return
                 
@@ -204,45 +181,36 @@ class OnboardingScreen:
                 label.config(font=font.Font(family="Segoe UI", size=current_size))
                 self.root.after(interval, lambda: _anim(step + 1, growing))
             except:
-                pass # Label destroyed
+                pass 
         
-        # Start after short delay
         self.root.after(200, lambda: _anim(0, True))
 
     def _animate_progress(self, target_step):
         """Smoothly animate the progress bar"""
-        # Get start and end ratios
         start_ratio = (getattr(self, '_current_anim_step', 0) if hasattr(self, '_current_anim_step') else (self.current_step - 1)) / self.total_steps
         if start_ratio < 0: start_ratio = 0
         
         target_ratio = target_step / self.total_steps
         
-        # Animation parameters
         frames = 30
-        duration = 400 # ms
+        duration = 400 
         interval = duration // frames
         
-        # Step increment
         step_val = (target_ratio - start_ratio) / frames
         
         def _update(current_frame, current_ratio):
             if current_frame >= frames:
-                # Final position
                 self.progress_fill.place(x=0, y=0, relwidth=target_ratio, height=8)
                 self._current_anim_step = target_step
                 return
             
-            # Update position
             new_ratio = current_ratio + step_val
             self.progress_fill.place(x=0, y=0, relwidth=new_ratio, height=8)
             
-            # Schedule next frame
             self.root.after(interval, lambda: _update(current_frame + 1, new_ratio))
         
-        # Start animation
         _update(0, start_ratio)
         
-        # Clear content card
         if self.content_card_inner:
             self.content_card_inner.destroy()
         
@@ -261,18 +229,16 @@ class OnboardingScreen:
     
     def _show_step1(self):
         """Step 1: Master Password"""
-        # Icon
         icon_font = font.Font(family="Segoe UI", size=48)
         icon_label = tk.Label(
             self.content_card_inner,
             text="🔐",
             font=icon_font,
             bg=self.theme_colors['bg_card'],
-            fg="#f39c12" # Gold
+            fg="#f39c12" 
         )
         icon_label.pack(pady=(0, 20))
         
-        # Title
         title_font = font.Font(family="Segoe UI", size=20, weight="bold")
         title_label = tk.Label(
             self.content_card_inner,
@@ -283,7 +249,6 @@ class OnboardingScreen:
         )
         title_label.pack(pady=(0, 12))
         
-        # Description
         desc_font = font.Font(family="Segoe UI", size=11)
         desc_text = (
             "Your master password encrypts all your stored passwords.\n\n"
@@ -304,7 +269,6 @@ class OnboardingScreen:
         )
         desc_label.pack(pady=(0, 30))
         
-        # Next button
         next_btn = tk.Button(
             self.content_card_inner,
             text="Continue →",
@@ -326,21 +290,18 @@ class OnboardingScreen:
     
     def _show_step2(self):
         """Step 2: Add First Account"""
-        # Icon
         icon_font = font.Font(family="Segoe UI", size=48)
         icon_label = tk.Label(
             self.content_card_inner,
             text="🛡️",
             font=icon_font,
             bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['button_bg']  # Cyan - matches primary CTA
+            fg=self.theme_colors['button_bg']
         )
         icon_label.pack(pady=(0, 20))
         
-        # Pulse animation
         self._pulse_icon(icon_label)
         
-        # Title
         title_font = font.Font(family="Segoe UI", size=20, weight="bold")
         title_label = tk.Label(
             self.content_card_inner,
@@ -351,7 +312,6 @@ class OnboardingScreen:
         )
         title_label.pack(pady=(0, 12))
         
-        # Description
         desc_font = font.Font(family="Segoe UI", size=11)
         desc_text = (
             "Let's add your first password entry to get started.\n\n"
@@ -369,11 +329,9 @@ class OnboardingScreen:
         )
         desc_label.pack(pady=(0, 30))
         
-        # Button frame
         btn_frame = tk.Frame(self.content_card_inner, bg=self.theme_colors['bg_card'])
         btn_frame.pack()
         
-        # Add Account button
         add_btn = tk.Button(
             btn_frame,
             text="➕ Add Your First Account",
@@ -393,13 +351,12 @@ class OnboardingScreen:
         add_btn.bind("<Enter>", lambda e: add_btn.config(bg=self.theme_colors['button_hover']))
         add_btn.bind("<Leave>", lambda e: add_btn.config(bg=self.theme_colors['button_bg']))
         
-        # Skip button
         skip_btn = tk.Button(
             btn_frame,
             text="Skip for now →",
             font=font.Font(family="Segoe UI", size=10),
             bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['button_bg'], # Use primary color for subtle link feel
+            fg=self.theme_colors['button_bg'], 
             relief="flat",
             bd=0,
             activebackground=self.theme_colors['bg_card'],
@@ -415,18 +372,16 @@ class OnboardingScreen:
     
     def _show_step3(self):
         """Step 3: Backup Enabled"""
-        # Icon
         icon_font = font.Font(family="Segoe UI", size=48)
         icon_label = tk.Label(
             self.content_card_inner,
             text="✅",
             font=icon_font,
             bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['button_bg']  # Cyan - matches theme accent
+            fg=self.theme_colors['button_bg']  
         )
         icon_label.pack(pady=(0, 20))
         
-        # Title
         title_font = font.Font(family="Segoe UI", size=20, weight="bold")
         title_label = tk.Label(
             self.content_card_inner,
@@ -437,7 +392,6 @@ class OnboardingScreen:
         )
         title_label.pack(pady=(0, 12))
         
-        # Description
         desc_font = font.Font(family="Segoe UI", size=11)
         backup_location = "OneDrive" if "OneDrive" in BACKUP_DIR else "Local folder"
         desc_text = (
@@ -460,7 +414,6 @@ class OnboardingScreen:
         )
         desc_label.pack(pady=(0, 30))
         
-        # Complete button
         complete_btn = tk.Button(
             self.content_card_inner,
             text="Get Started →",
@@ -490,15 +443,12 @@ class OnboardingScreen:
         if dlg.result:
             add_entry_db(self.fernet, dlg.result, fake=False)
             
-            # Auto backup
             try:
                 auto_export_backup(self.fernet)
                 rotate_backups(BACKUP_DIR, BACKUP_KEEP)
             except Exception:
                 pass
             
-            # Show success and move to next step
-            # Auto-advance with Toast (Premium Feel)
             from gui.toast import show_toast
             show_toast(
                 self.root,
@@ -507,12 +457,10 @@ class OnboardingScreen:
                 duration=1500
             )
             
-            # Smooth auto-advance
             self.root.after(1500, lambda: self._show_step(3))
     
     def _complete_onboarding(self):
         """Complete onboarding and proceed to dashboard"""
-        # Show success toast
         from gui.toast import show_toast
         show_toast(
             self.root,
@@ -521,6 +469,5 @@ class OnboardingScreen:
             duration=2000
         )
         
-        # Animate button glow then proceed
         if self.on_complete:
             self.root.after(500, self.on_complete)

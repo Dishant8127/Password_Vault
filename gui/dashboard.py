@@ -1,4 +1,3 @@
-# gui/dashboard.py
 """
 Modern Dashboard Screen for Password_Vault
 - Shows key statistics and security health
@@ -24,17 +23,33 @@ from gui.otp_controller import enable_otp, disable_otp
 from gui.recovery_ui import regenerate_recovery_codes
 from gui.backup_ui import manual_backup, gui_export, gui_import
 from gui.backup_ui import manual_backup, gui_export, gui_import
-from gui.components.scroll_frame import ScrollableFrame
 from gui.components.tooltip import ToolTip
+from gui.dpi_scaler import scale, scale_tuple
 
 
 
 
 
 def get_username():
-    """Get system username for greeting"""
+    """Get system username or Windows Display Name for greeting"""
+    try:
+        if os.name == "nt":
+            import ctypes
+            GetUserNameEx = ctypes.windll.secur32.GetUserNameExW
+            NameDisplay = 3
+            
+            size = ctypes.c_ulong(0)
+            GetUserNameEx(NameDisplay, None, ctypes.byref(size))
+            
+            if size.value > 0:
+                name_ptr = ctypes.create_unicode_buffer(size.value)
+                if GetUserNameEx(NameDisplay, name_ptr, ctypes.byref(size)):
+                    res = name_ptr.value
+                    if res: return res
+    except Exception:
+        pass
+
     username = os.getenv("USERNAME") or os.getenv("USER") or "User"
-    # Capitalize first letter
     return username.capitalize() if username else "User"
 
 
@@ -50,47 +65,36 @@ def get_dashboard_stats(fernet, fake_mode=False):
         except Exception:
             continue
 
-    # Calculate Statistics
     total_passwords = len(entries)
     weak_passwords = 0
     favorites = 0
     old_passwords = 0 
     
-    # Helper for efficient reuse check
     password_hashes = {}
     
-    # Prepare list for "Old Passwords" dialog
-    old_entries_for_display = [] # Renamed to avoid conflict with local var old_passwords
+    old_entries_for_display = []
 
     for entry in entries:
         password = entry.get("password", "")
         
-        # Check if weak (score < 70)
         if password:
             strength = password_strength_score(password)
-            if strength < 70: # Original was < 70, new snippet was < 50. Sticking to original for consistency.
+            if strength < 70: 
                 weak_passwords += 1
         
-        # Check if favorite (if favorite field exists)
         if entry.get("favorite", False):
             favorites += 1
             
-        # Reuse (logic from snippet)
-        if password: # Only check reuse for non-empty passwords
-            p_hash = hash(password) # Simple hash for counting
+        if password:
+            p_hash = hash(password)
             if p_hash in password_hashes:
                 password_hashes[p_hash] += 1
             else:
                  password_hashes[p_hash] = 1
 
-        # Age Check (Centralized)
         updated_str = entry.get('updated_at') or entry.get('created_at')
         if is_password_old(updated_str):
              old_passwords += 1
-             # Add to list with calculated age for display
-             # (We need to recalculate age just for display "X days old")
-             # Or use a helper that returns age? is_password_old checks boolean.
-             # Let's just recalculate age safely for display if True.
              try:
                  safe_str = updated_str
                  if safe_str.endswith("Z"): safe_str = safe_str.replace("Z", "+00:00")
@@ -102,12 +106,9 @@ def get_dashboard_stats(fernet, fake_mode=False):
                  entry_copy['days'] = age
                  old_entries_for_display.append(entry_copy)
              except:
-                 pass # Should not happen if is_password_old returned True
+                 pass
     
-    # Calculate reused_count from password_hashes
     reused_count = sum(count for count in password_hashes.values() if count > 1)
-
-    # Get last backup time
     last_backup = get_last_backup_time()
     
     return {
@@ -116,7 +117,7 @@ def get_dashboard_stats(fernet, fake_mode=False):
         "favorites": favorites,
         "last_backup": last_backup,
         "old_passwords": old_passwords,
-        "reused_passwords": reused_count # Added for completeness, though not used in UI yet
+        "reused_passwords": reused_count
     }
 
 
@@ -174,11 +175,9 @@ class DashboardScreen:
         self.on_security_health = on_security_health
         self.on_theme_toggle = on_theme_toggle
         
-        # Load theme
         self.current_theme = get_theme()
         self.theme_colors = get_theme_colors(self.current_theme)
         
-        # Load Icons (Colorful) with Resize
         asset_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets")
         
         def load_icon(name, size=(64, 64)):
@@ -196,70 +195,34 @@ class DashboardScreen:
         self.icon_weak = load_icon("icon_weak.png")
         self.icon_fav = load_icon("icon_favorite.png")
         self.icon_backup = load_icon("icon_backup.png")
-        self.icon_hand = load_icon("icon_hand.png", size=(48, 48)) # Hand slightly smaller
+        self.icon_hand = load_icon("icon_hand.png", size=(48, 48))
         
-        # Small icons for buttons (32x32)
         self.icon_key_small = load_icon("icon_key.png", size=(24, 24))
         self.icon_weak_small = load_icon("icon_weak.png", size=(24, 24))
         self.icon_fav_small = load_icon("icon_favorite.png", size=(24, 24))
         self.icon_backup_small = load_icon("icon_backup.png", size=(24, 24))
         
-        # Configure root
-        # Configure root
-        # self.root is now a Frame (content_area), so we need top level for window operations
         toplevel = self.root.winfo_toplevel()
         toplevel.title("Password_Vault - Dashboard")
-        # toplevel.state("zoomed") # Main window is already zoomed
         
-        # Configure Frame background
         self.root.configure(bg=self.theme_colors['bg_secondary'])
         
-        # Get stats
         self.stats = get_dashboard_stats(fernet, fake_mode)
         self.security_health = calculate_security_health(
             self.stats["total_passwords"],
             self.stats["weak_passwords"]
         )
         
-        # Create UI
         self._create_ui()
     
     def _create_ui(self):
         """Create the dashboard UI"""
-        # -----------------------------------------------
-        # SCROLLABLE MAIN CONTENT
-        # -----------------------------------------------
-        # Use simple Frame/Canvas approach or reusable ScrollableFrame if available.
-        # We will use ScrollableFrame for stability.
-        
-        scroll_container = ScrollableFrame(self.root, bg=self.theme_colors['bg_secondary'])
-        scroll_container.pack(fill="both", expand=True, pady=0)
-        
-        main_frame = scroll_container.scrollable_frame
-        # Padding inside the scrollable content
-        inner_padding = tk.Frame(main_frame, bg=self.theme_colors['bg_secondary'])
+        inner_padding = tk.Frame(self.root, bg=self.theme_colors['bg_secondary'])
         inner_padding.pack(fill="both", expand=True, padx=40, pady=40)
         
-        # Direct all subsequent widgets to inner_padding or main_frame
-        # We'll use inner_padding as the new parent for content
-        
-        # Header with greeting and theme toggle
         header_frame = tk.Frame(inner_padding, bg=self.theme_colors['bg_secondary'])
         header_frame.pack(fill="x", pady=(0, 30))
         
-        # Logout Button
-        # Logout Button - REMOVED (Moved to Sidebar)
-        # logout_btn = tk.Button(...)
-
-        # Theme Toggle (Right aligned)
-        # Theme Toggle - REMOVED (Moved to Settings/Sidebar)
-        # if self.on_theme_toggle:
-        #    theme_btn = tk.Button(...)
-        #    theme_btn.pack(...)
-        
-
-        
-        # Greeting
         greeting_text_frame = tk.Frame(header_frame, bg=self.theme_colors['bg_secondary'])
         greeting_text_frame.pack(side="left", fill="x", expand=True)
 
@@ -285,7 +248,6 @@ class DashboardScreen:
             )
         greeting_label.pack(anchor="w")
         
-        # Subtitle Line (Frame for row layout)
         subtitle_frame = tk.Frame(greeting_text_frame, bg=self.theme_colors['bg_secondary'])
         subtitle_frame.pack(anchor="w", pady=(4, 0))
 
@@ -299,7 +261,6 @@ class DashboardScreen:
         )
         subtitle_label.pack(side="left")
         
-        # Separator / Dot
         dot_label = tk.Label(
             subtitle_frame,
             text="•",
@@ -309,7 +270,6 @@ class DashboardScreen:
         )
         dot_label.pack(side="left", padx=10)
         
-        # Last Login (Moved here)
         try:
             from core.prefs import get_last_login
             last_login_text = get_last_login()
@@ -319,145 +279,19 @@ class DashboardScreen:
         last_login_label = tk.Label(
             subtitle_frame,
             text=f"Last login: {last_login_text}",
-            font=("Segoe UI", 10), # Slightly larger to match subtitle context
+            font=("Segoe UI", 10),
             bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['fg_secondary'] # Same color as subtitle
+            fg=self.theme_colors['fg_secondary']
         )
         last_login_label.pack(side="left")
         
         
-        # Divider 1 (Header Separator)
         divider1 = tk.Frame(inner_padding, bg=self.theme_colors['border'], height=1)
         divider1.pack(fill="x", pady=(20, 0))
         
-        # Circular Security Health
-        health_frame = tk.Frame(inner_padding, bg=self.theme_colors['bg_card'], relief="flat", bd=1)
-        health_frame.pack(fill="x", pady=(0, 30), padx=0)
-        
-        health_inner = tk.Frame(health_frame, bg=self.theme_colors['bg_card'], padx=24, pady=20)
-        health_inner.pack(fill="both", expand=True)
-
-        # Left side: Text
-        text_frame = tk.Frame(health_inner, bg=self.theme_colors['bg_card'])
-        text_frame.pack(side="left", fill="both", expand=True)
-        
-        health_label_font = font.Font(family="Segoe UI", size=16, weight="bold")
-        health_title = tk.Label(
-            text_frame,
-            text="Security Health",
-            font=font.Font(family="Segoe UI", size=11),
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg_secondary']
-        )
-        health_title.pack(anchor="w")
-
-        # Dynamic Status Text
-        status_text, status_emoji = self._get_health_status(self.security_health)
-        
-        health_status_label = tk.Label(
-            text_frame,
-            text=f"{status_text} {status_emoji}",
-            font=health_label_font,
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg']
-        )
-        health_status_label.pack(anchor="w", pady=(4, 0))
-
-        desc_label = tk.Label(
-            text_frame,
-            text="Based on your password strength and reuse.",
-            font=font.Font(family="Segoe UI", size=10),
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg_secondary']
-        )
-        desc_label.pack(anchor="w", pady=(4, 0))
-        
-        # Right side: Circular Progress
-        canvas_size = 100
-        self.health_canvas = tk.Canvas(
-            health_inner,
-            width=canvas_size,
-            height=canvas_size,
-            bg=self.theme_colors['bg_card'],
-            highlightthickness=0
-        )
-        self.health_canvas.pack(side="right")
-
-        # Hero Card Hover Effect
-        def on_hero_enter(e):
-             # Get color based on current health
-             color = self._get_health_color(self.security_health)
-             health_frame.config(
-                 highlightbackground=color,
-                 highlightthickness=2,
-                 bg=self.theme_colors['bg_secondary']
-             )
-             health_inner.config(bg=self.theme_colors['bg_secondary'])
-             text_frame.config(bg=self.theme_colors['bg_secondary'])
-             health_title.config(bg=self.theme_colors['bg_secondary'])
-             health_status_label.config(bg=self.theme_colors['bg_secondary'])
-             desc_label.config(bg=self.theme_colors['bg_secondary'])
-             self.health_canvas.config(bg=self.theme_colors['bg_secondary'])
-
-        def on_hero_leave(e):
-             health_frame.config(
-                 highlightbackground=self.theme_colors['border'],
-                 highlightthickness=1,
-                 bg=self.theme_colors['bg_card']
-             )
-             health_inner.config(bg=self.theme_colors['bg_card'])
-             text_frame.config(bg=self.theme_colors['bg_card'])
-             text_frame.config(bg=self.theme_colors['bg_card'])
-             health_title.config(bg=self.theme_colors['bg_card'])
-             health_status_label.config(bg=self.theme_colors['bg_card'])
-             desc_label.config(bg=self.theme_colors['bg_card'])
-             self.health_canvas.config(bg=self.theme_colors['bg_card'])
-        
-        # Bind to all children
-        for w in [health_frame, health_inner, text_frame, health_title, health_status_label, desc_label, self.health_canvas]:
-            w.bind("<Enter>", on_hero_enter)
-            w.bind("<Leave>", on_hero_leave)
-
-        # Draw Background Ring
-        padding = 10
-        self.health_canvas.create_oval(
-            padding, padding, canvas_size-padding, canvas_size-padding,
-            outline=self.theme_colors['border'],
-            width=8
-        )
-
-        # Draw Progress Arc (Initial 0)
-        health_color = self._get_health_color(self.security_health)
-        self.arc_id = self.health_canvas.create_arc(
-            padding, padding, canvas_size-padding, canvas_size-padding,
-            start=90,
-            extent=0, # Start at 0
-            outline=health_color,
-            width=8,
-            style="arc"
-        )
-        
-        # Center Text
-        self.percent_text_id = self.health_canvas.create_text(
-            canvas_size/2,
-            canvas_size/2,
-            text="0%",
-            font=font.Font(family="Segoe UI", size=14, weight="bold"),
-            fill=self.theme_colors['fg']
-        )
-
-        # Animate
-        self._animate_progress(0, self.security_health)
-
-        # Divider 2 (Hero Separator)
-        divider2 = tk.Frame(inner_padding, bg=self.theme_colors['border'], height=1)
-        divider2.pack(fill="x", pady=(20, 20))
-        
-        # Stats cards container
         cards_frame = tk.Frame(inner_padding, bg=self.theme_colors['bg_secondary'])
         cards_frame.pack(fill="both", expand=True)
         
-        # Create 4 cards in a grid
         cards = [
             {
                 "icon": "🔐",
@@ -489,7 +323,6 @@ class DashboardScreen:
             }
         ]
         
-        # Create cards in 2x2 grid
         for i, card_data in enumerate(cards):
             row = i // 2
             col = i % 2
@@ -497,22 +330,18 @@ class DashboardScreen:
             card = self._create_stat_card(cards_frame, card_data)
             card.grid(row=row, column=col, padx=15, pady=15, sticky="nsew")
         
-        # Configure grid weights
         cards_frame.grid_rowconfigure(0, weight=1)
         cards_frame.grid_rowconfigure(1, weight=1)
         cards_frame.grid_columnconfigure(0, weight=1)
         cards_frame.grid_columnconfigure(1, weight=1)
         
         # -----------------------------------------------
-        # RECOMMENDATION CARD (Old Passwords)
-        # -----------------------------------------------
         old_count = self.stats.get("old_passwords", 0)
         from core.config import PASSWORD_AGE_LIMIT_DAYS
         
-        if True: # Always show logic
+        if True: 
             is_secure = (old_count == 0)
             
-            # Colors and Icon
             border_col = "#27ae60" if is_secure else "#e67e22"
             icon_text = "✅" if is_secure else "⚠"
             icon_col = "#27ae60" if is_secure else "#e67e22"
@@ -521,28 +350,25 @@ class DashboardScreen:
                 cards_frame, 
                 bg=self.theme_colors['bg_card'],
                 relief="flat",
-                bd=1,
-                highlightbackground=self.theme_colors['border'], # Default border color
-                highlightthickness=1
+                bd=0,
+                highlightbackground=self.theme_colors['border'],
+                highlightthickness=scale(2)
             )
-            rec_frame.grid(row=2, column=0, columnspan=2, padx=15, pady=15, sticky="ew")
+            rec_frame.grid(row=2, column=0, columnspan=2, padx=scale(15), pady=scale(15), sticky="ew")
             
-            # Increased padding to match other cards height
-            rec_inner = tk.Frame(rec_frame, bg=self.theme_colors['bg_card'], padx=25, pady=90)
+            rec_inner = tk.Frame(rec_frame, bg=self.theme_colors['bg_card'], padx=scale(25), pady=scale(30))
             rec_inner.pack(fill="both", expand=True)
             
-            # Left: Icon + Text
             left_rec = tk.Frame(rec_inner, bg=self.theme_colors['bg_card'])
             left_rec.pack(side="left", fill="both", expand=True)
             
-            # Icon Size increased slightly to balance
             tk.Label(
                 left_rec, 
                 text=icon_text, 
                 font=("Segoe UI Emoji", 24), 
                 bg=self.theme_colors['bg_card'], 
                 fg=icon_col
-            ).pack(side="left", padx=(0, 20))
+            ).pack(side="left", padx=(0, scale(20)))
             
             text_container = tk.Frame(left_rec, bg=self.theme_colors['bg_card'])
             text_container.pack(side="left", anchor="w")
@@ -570,7 +396,6 @@ class DashboardScreen:
                 fg=self.theme_colors['fg_secondary']
             ).pack(anchor="w")
             
-            # Right: Action Button
             if not is_secure:
                 ModernButton(
                     rec_inner,
@@ -585,34 +410,29 @@ class DashboardScreen:
             else:
                  pass
             
-            # Hover Effect for Recommendation Card
             def on_rec_enter(e):
                 rec_frame.config(
-                    highlightbackground=border_col, # Active Color on Hover
-                    highlightthickness=2, # Thicker border
-                    bg=self.theme_colors['bg_secondary'] # Lighter background
+                    highlightbackground=border_col,
+                    highlightthickness=2,
+                    bg=self.theme_colors['bg_secondary']
                 )
-                # Update background for all known children containers and labels
                 for w in [rec_inner, left_rec, text_container]:
                     w.config(bg=self.theme_colors['bg_secondary'])
                     
-                # Update labels in containers
                 for container in [text_container, left_rec]:
                     for child in container.winfo_children():
                         if isinstance(child, tk.Label):
                             child.config(bg=self.theme_colors['bg_secondary'])
 
             def on_rec_leave(e):
-                # Check if mouse is still inside the rec_frame hierarchy
                 x, y = self.root.winfo_pointerxy()
                 widget_under_mouse = self.root.winfo_containing(x, y)
                 
-                # If we are still inside the card (or its children), don't "leave"
                 if widget_under_mouse and str(widget_under_mouse).startswith(str(rec_frame)):
                     return
 
                 rec_frame.config(
-                    highlightbackground=self.theme_colors['border'], # Return to default border
+                    highlightbackground=self.theme_colors['border'],
                     highlightthickness=1,
                     bg=self.theme_colors['bg_card']
                 )
@@ -624,12 +444,9 @@ class DashboardScreen:
                         if isinstance(child, tk.Label):
                             child.config(bg=self.theme_colors['bg_card'])
 
-            # Bind events recursively to ALL children to ensure continuity
-            # We use add='+' to avoid breaking existing bindings (like button hover)
             widgets_to_bind = [rec_frame, rec_inner, left_rec, text_container]
             widgets_to_bind.extend(text_container.winfo_children())
             widgets_to_bind.extend(left_rec.winfo_children())
-            # Add rec_inner children (includes button)
             widgets_to_bind.extend(rec_inner.winfo_children())
             
             for w in widgets_to_bind:
@@ -657,8 +474,7 @@ class DashboardScreen:
             try:
                 payload = decrypt_entry(self.fernet, blob)
                 updated_str = payload.get("updated_at") or payload.get("created_at")
-                if is_password_old(updated_str): # Use the centralized check
-                     # Recalculate days for display purposes
+                if is_password_old(updated_str): 
                      if updated_str.endswith("Z"): updated_str = updated_str.replace("Z", "+00:00")
                      dt = datetime.fromisoformat(updated_str)
                      if dt.tzinfo is None: dt = dt.replace(tzinfo=timezone.utc)
@@ -676,24 +492,23 @@ class DashboardScreen:
             show_info(self.root, "Great Job!", "No old passwords found.")
             return
 
-        # 2. Show Custom Dialog
+        from gui.dpi_scaler import scale
         dialog = tk.Toplevel(self.root)
-        dialog.withdraw() # Hide initially to prevent white flash
+        dialog.withdraw()
         dialog.title("Old Passwords Review")
-        dialog.geometry("500x400")
+        
+        w, h = scale(500), scale(400)
+        dialog.geometry(f"{w}x{h}")
         dialog.configure(bg=self.theme_colors['bg'])
         dialog.transient(self.root)
         dialog.grab_set()
         
-        # Apply Title Bar Theme
         apply_title_bar_theme(dialog, self.current_theme == "dark")
         
-        # Center dialog
-        x = self.root.winfo_x() + (self.root.winfo_width() // 2) - 250
-        y = self.root.winfo_y() + (self.root.winfo_height() // 2) - 200
+        x = self.root.winfo_x() + (self.root.winfo_width() // 2) - (w // 2)
+        y = self.root.winfo_y() + (self.root.winfo_height() // 2) - (h // 2)
         dialog.geometry(f"+{x}+{y}")
         
-        # Header
         tk.Label(
             dialog, 
             text=f"Found {len(old_entries)} Old Passwords", 
@@ -702,11 +517,9 @@ class DashboardScreen:
             fg=self.theme_colors['fg']
         ).pack(pady=(25, 20))
         
-        # FOOTER (Close Button) - Pack first at bottom to ensure visibility
         footer = tk.Frame(dialog, bg=self.theme_colors['bg'])
         footer.pack(side="bottom", fill="x", pady=20)
         
-        # Center container for buttons
         btn_frame = tk.Frame(footer, bg=self.theme_colors['bg'])
         btn_frame.pack()
         
@@ -730,23 +543,18 @@ class DashboardScreen:
              btn_frame,
              text="Fix in Vault ↗",
              command=go_to_filter,
-             bg_color="#e67e22", # Orange to match alert
+             bg_color="#e67e22",
              hover_color="#d35400",
              fg_color="#ffffff",
              width=140,
              height=40
         ).pack(side="left", padx=10)
 
-        # Scrollable List Container (Fills remaining space)
         list_container = tk.Frame(dialog, bg=self.theme_colors['bg_card'])
         list_container.pack(fill="both", expand=True, padx=30, pady=(0, 10))
         
-        # Canvas & Scrollbar
         canvas = tk.Canvas(list_container, bg=self.theme_colors['bg_card'], highlightthickness=0)
         
-        # Custom Scrollbar Style or standard? 
-        # ttk Scrollbar usually adapts. If it was cyan, it might be a custom theme issue.
-        # Let's try to style it or just place it cleanly.
         scrollbar = ttk.Scrollbar(list_container, orient="vertical", command=canvas.yview)
         
         scroll_frame = tk.Frame(canvas, bg=self.theme_colors['bg_card'])
@@ -756,26 +564,21 @@ class DashboardScreen:
             lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
         )
         
-        canvas.create_window((0, 0), window=scroll_frame, anchor="nw", width=420) # Slightly less than container
+        canvas.create_window((0, 0), window=scroll_frame, anchor="nw", width=420)
         canvas.configure(yscrollcommand=scrollbar.set)
         
-        # Pack list elements
         scrollbar.pack(side="right", fill="y")
         canvas.pack(side="left", fill="both", expand=True)
         
-        # Add a little padding inside the scroll frame
         tk.Frame(scroll_frame, bg=self.theme_colors['bg_card'], height=10).pack()
 
-        # Items
         for entry in old_entries:
             row = tk.Frame(scroll_frame, bg=self.theme_colors['bg_card'])
             row.pack(fill="x", pady=5, padx=10)
             
-            # Info
             info = tk.Frame(row, bg=self.theme_colors['bg_card'])
             info.pack(side="left", fill="x", expand=True)
             
-            # Service Name
             tk.Label(
                 info, 
                 text=entry['service'], 
@@ -784,7 +587,6 @@ class DashboardScreen:
                 fg=self.theme_colors['fg']
             ).pack(anchor="w")
             
-            # Details (Login + Age)
             details_frame = tk.Frame(info, bg=self.theme_colors['bg_card'])
             details_frame.pack(anchor="w", pady=(2, 0))
             
@@ -804,7 +606,6 @@ class DashboardScreen:
                 fg=self.theme_colors['border']
             ).pack(side="left")
             
-            # Age highlight
             age_color = "#e74c3c" if entry['days'] > 90 else "#f39c12"
             tk.Label(
                 details_frame, 
@@ -814,10 +615,8 @@ class DashboardScreen:
                 fg=age_color
             ).pack(side="left")
             
-            # Separator line
             tk.Frame(scroll_frame, bg=self.theme_colors['border'], height=1).pack(fill="x", padx=10, pady=5)
             
-        # Mousewheel scrolling
         def _on_mousewheel(event):
             if canvas.yview() != (0.0, 1.0):
                 canvas.yview_scroll(int(-1*(event.delta/120)), "units")
@@ -825,7 +624,7 @@ class DashboardScreen:
         canvas.bind_all("<MouseWheel>", _on_mousewheel)
         dialog.bind("<Destroy>", lambda e: canvas.unbind_all("<MouseWheel>"))
         
-        dialog.deiconify() # Show dialog only after everything is ready
+        dialog.deiconify()
 
 
 
@@ -836,17 +635,15 @@ class DashboardScreen:
             parent,
             bg=self.theme_colors['bg_card'],
             relief="flat",
-            bd=1,
+            bd=0,
             highlightbackground=self.theme_colors['border'],
-            highlightthickness=1,
+            highlightthickness=scale(2),
             cursor="hand2"
         )
         
-        # Card content
-        content = tk.Frame(card, bg=self.theme_colors['bg_card'], padx=24, pady=24, cursor="hand2")
+        content = tk.Frame(card, bg=self.theme_colors['bg_card'], padx=scale(24), pady=scale(24), cursor="hand2")
         content.pack(fill="both", expand=True)
         
-        # Icon
         if card_data.get("image"):
             icon_label = tk.Label(
                 content,
@@ -863,28 +660,25 @@ class DashboardScreen:
                 bg=self.theme_colors['bg_card'],
                 cursor="hand2"
             )
-        icon_label.pack(anchor="w", pady=(0, 12))
+        icon_label.pack(anchor="w", pady=(0, scale(12)))
         
-        # Value (Animated)
         value_font = font.Font(family="Segoe UI", size=36, weight="bold")
         value_label = tk.Label(
             content,
-            text="0", # Start at 0 for animation
+            text="0",
             font=value_font,
             bg=self.theme_colors['bg_card'],
             fg=card_data["color"],
             cursor="hand2"
         )
-        value_label.pack(anchor="w", pady=(0, 4))
+        value_label.pack(anchor="w", pady=(0, scale(4)))
         
-        # Trigger Animation
         target_val = card_data["value"]
         if target_val.isdigit():
              self._animate_count(value_label, 0, int(target_val))
         else:
              value_label.config(text=target_val)
 
-        # Title
         title_font = font.Font(family="Segoe UI", size=11)
         title_label = tk.Label(
             content,
@@ -896,15 +690,13 @@ class DashboardScreen:
         )
         title_label.pack(anchor="w")
 
-        # Tooltip
         ToolTip(card, f"View details for {card_data['title']}")
 
-        # Hover Effects
         def on_enter(e):
             card.config(
                 highlightbackground=card_data["color"],
-                highlightthickness=2,
-                bg=self.theme_colors['bg_secondary'] # Slight lift via color change
+                highlightthickness=scale(2),
+                bg=self.theme_colors['bg_secondary']
             )
             content.config(bg=self.theme_colors['bg_secondary'])
             icon_label.config(bg=self.theme_colors['bg_secondary'])
@@ -914,7 +706,7 @@ class DashboardScreen:
         def on_leave(e):
             card.config(
                 highlightbackground=self.theme_colors['border'],
-                highlightthickness=1,
+                highlightthickness=scale(2),
                 bg=self.theme_colors['bg_card']
             )
             content.config(bg=self.theme_colors['bg_card'])
@@ -922,7 +714,6 @@ class DashboardScreen:
             value_label.config(bg=self.theme_colors['bg_card'])
             title_label.config(bg=self.theme_colors['bg_card'])
 
-        # Bind events to all elements
         for widget in [card, content, icon_label, value_label, title_label]:
             widget.bind("<Enter>", on_enter)
             widget.bind("<Leave>", on_leave)
@@ -934,7 +725,6 @@ class DashboardScreen:
         if not label.winfo_exists(): return
             
         if current < target:
-            # Determine step size (faster for larger numbers)
             step = max(1, int((target - current) / 10))
             new_val = min(current + step, target)
             label.config(text=str(new_val))
@@ -943,11 +733,11 @@ class DashboardScreen:
     def _get_health_color(self, health):
         """Get color based on health percentage"""
         if health >= 80:
-            return "#27ae60"  # Green
+            return "#27ae60"
         elif health >= 60:
-            return "#f39c12"  # Orange
+            return "#f39c12"
         else:
-            return "#e74c3c"  # Red
+            return "#e74c3c"
     
     def _enter_vault(self):
         """Handle enter vault button click"""
@@ -970,17 +760,13 @@ class DashboardScreen:
             return "🚨 Critical: Your Vault Is At Risk", ""
 
     def _animate_progress(self, current, target):
-        # 🛡️ Safety Check: Stop if canvas is destroyed (e.g. user left dashboard)
         if not hasattr(self, 'health_canvas') or not self.health_canvas.winfo_exists():
             return
 
         if current < target:
-            new_val = min(current + 2, target) # Increment by 2
-            # Update arc extent (negative for clockwise)
+            new_val = min(current + 2, target)
             extent = -(new_val / 100) * 360
             self.health_canvas.itemconfig(self.arc_id, extent=extent)
             self.health_canvas.itemconfig(self.percent_text_id, text=f"{new_val}%")
             
-            # Recurse
-            self.root.after(16, lambda: self._animate_progress(new_val, target)) # ~60fps
-    
+            self.root.after(16, lambda: self._animate_progress(new_val, target))

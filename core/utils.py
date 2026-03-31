@@ -1,4 +1,3 @@
-# core/utils.py
 """
 Utility helpers for Password_Vault
 - Clipboard hardening
@@ -35,7 +34,6 @@ def anti_debug():
         return
 
     try:
-        # sys.gettrace() returns None in normal execution
         if sys.gettrace() is not None:
             sys.exit("Debugger detected. Exiting.")
     except Exception:
@@ -58,12 +56,10 @@ def set_app_icon(window):
         HAS_PIL = False
     
     try:
-        # Determine path to asset
         base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         icon_path = os.path.join(base_dir, "assets", "icon.png")
         
         if os.path.exists(icon_path):
-            # print(f"DEBUG: Found icon at {icon_path}")
             if HAS_PIL:
                 img = Image.open(icon_path)
                 photo = ImageTk.PhotoImage(img)
@@ -71,15 +67,10 @@ def set_app_icon(window):
                 photo = tk.PhotoImage(file=icon_path)
                 
             window.iconphoto(True, photo)
-            # Keep valid reference to garbage collection prevention
             window._icon_reference = photo
-            # print("DEBUG: Icon set successfully")
         else:
-            # print(f"DEBUG: Icon NOT found at {icon_path}")
             pass
     except Exception as e:
-        # print(f"DEBUG: Failed to set icon: {e}")
-        # Fail silently if icon issue
         pass
 
 
@@ -105,7 +96,6 @@ def windows_secure_copy(text: str) -> bool:
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
         
-        # Define types to prevent 64-bit truncation
         kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
         kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
         
@@ -130,7 +120,6 @@ def windows_secure_copy(text: str) -> bool:
         user32.CloseClipboard.argtypes = []
         user32.CloseClipboard.restype = wintypes.BOOL
 
-        # Constants
         CF_UNICODETEXT = 13
         GMEM_MOVEABLE = 0x0002
         GMEM_ZEROINIT = 0x0040
@@ -142,7 +131,6 @@ def windows_secure_copy(text: str) -> bool:
             if not user32.EmptyClipboard():
                 return False
             
-            # 1. Set Text
             text_bytes = text.encode('utf-16le') + b'\x00\x00'
             h_text = kernel32.GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, len(text_bytes))
             if not h_text:
@@ -158,7 +146,6 @@ def windows_secure_copy(text: str) -> bool:
             if not user32.SetClipboardData(CF_UNICODETEXT, h_text):
                 return False
             
-            # 2. Exclude from History
             fmt_name = "CanIncludeInClipboardHistory"
             cf_history = user32.RegisterClipboardFormatW(fmt_name)
             
@@ -167,7 +154,6 @@ def windows_secure_copy(text: str) -> bool:
                 if h_hist:
                     p_hist = kernel32.GlobalLock(h_hist)
                     if p_hist:
-                        # Set value to 0 (DWORD)
                         ctypes.memmove(p_hist, (0).to_bytes(4, byteorder='little'), 4)
                         kernel32.GlobalUnlock(h_hist)
                         user32.SetClipboardData(cf_history, h_hist)
@@ -178,7 +164,6 @@ def windows_secure_copy(text: str) -> bool:
             user32.CloseClipboard()
             
     except Exception as e:
-        # print(f"DEBUG: Windows Secure Copy Failed: {e}")
         return False
 
 
@@ -187,14 +172,12 @@ def copy_and_clear(text: str, timeout: int = CLIPBOARD_CLEAR_SEC) -> bool:
     Copy text to clipboard and auto-clear after timeout.
     Thread-safe.
     """
-    # 1. Platform-specific copy
     success = False
     
     if sys.platform == "win32":
         if windows_secure_copy(text):
             success = True
         elif PYPERCLIP_AVAILABLE:
-            # Fallback
             try:
                 with _clipboard_lock:
                     pyperclip.copy(text)
@@ -202,7 +185,6 @@ def copy_and_clear(text: str, timeout: int = CLIPBOARD_CLEAR_SEC) -> bool:
             except Exception:
                 pass
     else:
-        # Mac/Linux
         if PYPERCLIP_AVAILABLE:
              try:
                 with _clipboard_lock:
@@ -221,7 +203,6 @@ def copy_and_clear(text: str, timeout: int = CLIPBOARD_CLEAR_SEC) -> bool:
                 try:
                     curr = pyperclip.paste()
                     
-                    # Check exact or stripped match (handles potential newline diffs)
                     if curr == orig_text or curr.strip() == orig_text.strip():
                         pyperclip.copy("")
                 except Exception:
@@ -254,14 +235,12 @@ def generate_password(length: int = DEFAULT_PWD_LENGTH, use_upper=True, use_digi
     if use_symbols:
         chars += string.punctuation
         
-    # Fallback if nothing selected (shouldn't happen in UI but safe practice)
     if not chars:
         chars = string.ascii_lowercase
 
     while True:
         pwd = "".join(secrets.choice(chars) for _ in range(length))
         
-        # Simple validation: checks if password includes at least one of each SELECTED type
         valid = True
         if use_upper and not any(c.isupper() for c in pwd): valid = False
         if use_digits and not any(c.isdigit() for c in pwd): valid = False
@@ -372,7 +351,6 @@ def mask_login(login: str) -> str:
         return ""
     
     if "@" in login:
-        # Email: show first 4 chars before @, mask rest
         parts = login.split("@")
         if len(parts[0]) > 4:
             masked = parts[0][:4] + "***"
@@ -380,7 +358,6 @@ def mask_login(login: str) -> str:
             masked = parts[0][:2] + "***"
         return f"{masked}@{parts[1]}"
     else:
-        # Username: show first 4 chars, mask rest
         if len(login) > 4:
             return login[:4] + "***"
         elif len(login) > 2:
@@ -412,13 +389,11 @@ def is_password_old(date_str: str) -> bool:
         if not date_str or not isinstance(date_str, str):
             return False
             
-        # Handle 'Z' suffix manually for older Python versions or strict ISO
         if date_str.endswith("Z"):
             date_str = date_str.replace("Z", "+00:00")
             
         dt = datetime.fromisoformat(date_str)
         
-        # Ensure timezone awareness (assume UTC if naive)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
             
@@ -427,5 +402,4 @@ def is_password_old(date_str: str) -> bool:
         
         return age_days >= PASSWORD_AGE_LIMIT_DAYS
     except Exception:
-        # If parsing fails, don't flag as old (fail safe)
         return False
