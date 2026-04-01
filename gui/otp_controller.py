@@ -87,14 +87,15 @@ def enable_otp(self):
     win.grab_set()
     win.resizable(False, False)
     win.configure(bg=theme_colors['bg_secondary'])
-    apply_title_bar_theme(win, get_theme() == "dark")
 
     from gui.dpi_scaler import scale
-    w, h = scale(800) , scale(570)
+    w, h = scale(850) , scale(600) # Slightly wider to prevent clipping
     sw = win.winfo_screenwidth()
     sh = win.winfo_screenheight()
     win.geometry(f"{w}x{h}+{(sw-w)//2}+{(sh-h)//2}")
-    win.deiconify()  
+    win.update()
+    apply_title_bar_theme(win, get_theme() == "dark")
+    win.deiconify()
 
     container = tk.Frame(win, padx=15, pady=15, bg=theme_colors['bg_secondary'])
     container.pack(fill="both", expand=True)
@@ -108,10 +109,10 @@ def enable_otp(self):
     tk.Label(
         left,
         text="Step 1 of 2 – Scan QR",
-        font=("Segoe UI", 10, "bold"),
+        font=("Segoe UI", 11, "bold"),
         bg=theme_colors['bg_secondary'],
-        fg=theme_colors['fg']
-    ).pack(pady=(0, 10))
+        fg="#00BCD4" # Cyan
+    ).pack(pady=(0, 12))
 
     img = tk.PhotoImage(data=qr_png)
     qr_label = tk.Label(left, image=img)
@@ -131,10 +132,10 @@ def enable_otp(self):
     tk.Label(
         right,
         text="Step 2 of 2 – Verify code",
-        font=("Segoe UI", 10, "bold"),
+        font=("Segoe UI", 11, "bold"),
         bg=theme_colors['bg_secondary'],
-        fg=theme_colors['fg']
-    ).pack(anchor="w", pady=(0, 10))
+        fg="#00BCD4" # Cyan
+    ).pack(anchor="w", pady=(0, 12))
 
     tk.Label(
         right,
@@ -276,10 +277,11 @@ def enable_otp(self):
                 from gui.modern_dialogs import ask_string
                 pdf_pwd = ask_string(
                     codes_dlg,
-                    "PDF Password",
-                    "Enter password for PDF (NOT master password):",
+                    "PDF Security",
+                    "Choose a password to encrypt this PDF document:",
                     password=True,
-                    ok_label="Encrypt & Download"
+                    ok_label="Encrypt & Download",
+                    placeholder="Not your master password"
                 )
                 if pdf_pwd:
                     export_recovery_codes_pdf(codes, out, pdf_pwd)
@@ -373,29 +375,32 @@ def enable_otp(self):
 
         show_toast(self.root, "✅ Two-factor authentication enabled", "success", duration=3000)
 
-    verify_btn = tk.Button(
+    from gui.components.buttons import ModernButton
+    verify_btn = ModernButton(
         right,
         text="Verify OTP",
-        width=20,
         command=verify_and_finish,
-        font=("Segoe UI", 10),
-        bg="#95a5a6", # Start DISABLED
-        fg=theme_colors['button_fg'],
-        relief="flat",
-        bd=0,
-        state="disabled",
-        activebackground=theme_colors['button_hover'],
-        activeforeground=theme_colors['button_fg'],
-        cursor="arrow",
-        pady=5
+        bg_color="#95a5a6", # Start Grey
+        hover_color=theme_colors['button_hover'],
+        fg_color=theme_colors['button_fg'],
+        width=200,
+        height=45
     )
-    verify_btn.pack(pady=10)
+    verify_btn.pack(pady=15)
+    # verify_btn is a Canvas, we need to handle state differently or use it as is
+    # For now, let's keep it simple or implement state in ModernButton
 
     def on_otp_change():
         if len(otp_frame.get_otp()) == 6:
-            verify_btn.config(state="normal", bg=theme_colors['button_bg'], cursor="hand2")
+            verify_btn.bg_color = theme_colors['button_bg']
+            verify_btn._normal_bg = verify_btn._create_pil_bg(verify_btn.bg_color)
+            verify_btn.render()
+            verify_btn.config(cursor="hand2")
         else:
-            verify_btn.config(state="disabled", bg="#95a5a6", cursor="arrow")
+            verify_btn.bg_color = "#95a5a6"
+            verify_btn._normal_bg = verify_btn._create_pil_bg(verify_btn.bg_color)
+            verify_btn.render()
+            verify_btn.config(cursor="arrow")
     
     otp_frame.on_change = on_otp_change
 
@@ -423,7 +428,7 @@ def disable_otp(self):
         "Disable OTP",
         "Type DISABLE to confirm:",
         step="Step 1/3",
-        step_color="#e74c3c", 
+        step_color="#00BCD4", 
         ok_label="Confirm Disable",
         warning="⚠️ Disabling two-factor authentication reduces your account security.\nYou can re-enable OTP at any time."
     )
@@ -448,7 +453,7 @@ def disable_otp(self):
         "Re-enter master password:",
         password=True,
         step="Step 2/3",
-        step_color="#3498db", 
+        step_color="#00BCD4", 
         ok_label="Verify Password"
     )
 
@@ -494,7 +499,7 @@ def disable_otp(self):
                 "OTP Verification",
                 "Enter 6-digit OTP:",
                 step="Step 3/3",
-                step_color="#9b59b6", 
+                step_color="#00BCD4", 
                 ok_label="Verify OTP"
             )
 

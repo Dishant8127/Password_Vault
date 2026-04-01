@@ -186,7 +186,7 @@ def export_encrypted_file(fernet, out_file):
 # 📥 MANUAL IMPORT (SAFE)
 # =========================================================
 
-def import_encrypted_file(fernet, in_file):
+def import_encrypted_file(fernet, in_file, otp_code=None):
     """
     Import encrypted backup into existing DB.
     """
@@ -198,6 +198,47 @@ def import_encrypted_file(fernet, in_file):
 
     raw = fernet.decrypt(token)
     payload = json.loads(raw.decode("utf-8"))
+    
+    security_export = payload.get("security_export", {})
+    sec_table = security_export.get('security_table', {})
+    otp_secret = sec_table.get('otp_secret')
+    
+    if otp_secret:
+        if not otp_code:
+            raise Requires2FAError("Backup file is protected by 2FA.")
+            
+        from core.otp import verify_otp
+        import hashlib
+        
+        real_secret = None
+        decrypted_ok = False
+        
+        try:
+            if isinstance(otp_secret, str):
+                encrypted_blob = base64.b64decode(otp_secret)
+            else:
+                encrypted_blob = otp_secret
+                
+            decrypted_data = decrypt_entry(fernet, encrypted_blob)
+            real_secret = decrypted_data.get("otp_secret")
+            if real_secret:
+                decrypted_ok = True
+        except Exception:
+            pass
+
+        is_valid_totp = False
+        if decrypted_ok and real_secret:
+             is_valid_totp = verify_otp(real_secret, otp_code)
+             
+        if not is_valid_totp:
+             input_hash = hashlib.sha256(otp_code.encode()).hexdigest()
+             backup_recovery_hashes = security_export.get('recovery_codes', [])
+             
+             if input_hash not in backup_recovery_hashes:
+                 if not decrypted_ok:
+                      raise Invalid2FAError("Backup 2FA Data Corrupt & Invalid Recovery Code")
+                 raise Invalid2FAError("Invalid 2FA Code or Recovery Code for this backup.")
+
     entries = payload.get("entries", [])
 
     conn = sqlite3.connect(DB_FILE)

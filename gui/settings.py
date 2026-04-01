@@ -35,8 +35,6 @@ class SettingsScreen:
         self.current_theme = get_theme()
         self.theme_colors = get_theme_colors(self.current_theme)
         
-        toplevel = self.root.winfo_toplevel()
-        toplevel.title("Password_Vault - Settings")
         
         self.root.configure(bg=self.theme_colors['bg_secondary'])
         
@@ -52,6 +50,16 @@ class SettingsScreen:
             highlightthickness=0
         )
         
+        style = ttk.Style()
+        if self.current_theme == "dark":
+            try:
+                if "clam" in style.theme_names():
+                    style.theme_use("clam")
+            except:
+                pass
+            style.configure("Vertical.TScrollbar", background="#555555", troughcolor="#2a2a2a", bordercolor="#2a2a2a", arrowcolor="#e0e0e0", width=6, relief="flat")
+            style.configure("TCombobox", fieldbackground="#2d2d2d", background="#2d2d2d", foreground="white", bordercolor="#333333", arrowcolor="white")
+
         self.scrollbar = ttk.Scrollbar(
             wrapper, 
             orient="vertical", 
@@ -88,15 +96,24 @@ class SettingsScreen:
         header_frame.pack(fill="x", pady=(0, 20)) 
         
         title_font = font.Font(family="Segoe UI", size=28, weight="bold")
+        title_frame = tk.Frame(header_frame, bg=self.theme_colors['bg_secondary'])
+        title_frame.pack(anchor="w")
+        
         tk.Label(
-            header_frame,
-            text="⚙️ Settings",
+            title_frame,
+            text="⚙️",
+            font=title_font,
+            bg=self.theme_colors['bg_secondary'],
+            fg="#3498db"
+        ).pack(side="left", padx=(0, 10))
+        
+        tk.Label(
+            title_frame,
+            text="Settings",
             font=title_font,
             bg=self.theme_colors['bg_secondary'],
             fg=self.theme_colors['fg']
-        ).pack(anchor="w")
-
-
+        ).pack(side="left")
         tk.Label(
             header_frame,
             text="Manage application preferences and security",
@@ -146,7 +163,7 @@ class SettingsScreen:
                     {
                         "text": "Configure Decoy",
                         "cmd": lambda: open_decoy_settings(self.controller),
-                        "type": "secondary"
+                        "type": "primary"
                     }
                 ]
             )
@@ -239,11 +256,9 @@ class SettingsScreen:
             relief="flat",
             bd=1,
             highlightthickness=1,
-            highlightbackground=border_normal,
-            height=240
+            highlightbackground=border_normal
         )
         card.pack(fill="x", pady=(0, 12))
-        card.pack_propagate(False)
         
         content = tk.Frame(card, bg=bg_normal, padx=24, pady=12)
         content.pack(fill="both", expand=True)
@@ -356,10 +371,10 @@ class SettingsScreen:
                 action_inner,
                 text="Configure SMTP",
                 command=self._show_email_config_dialog,
-                bg_color=self.theme_colors['bg_secondary'],
-                hover_color=self.theme_colors['border'],
-                fg_color=self.theme_colors['fg'],
-                width=160, height=35,
+                bg_color="#333333" if self.current_theme == "dark" else "#ecf0f1",
+                hover_color="#555555" if self.current_theme == "dark" else "#bdc3c7",
+                fg_color="white" if self.current_theme == "dark" else "#2c3e50",
+                width=180, height=35,
                 parent_bg=bg_normal
             )
             
@@ -372,12 +387,11 @@ class SettingsScreen:
             
             self.otp_btn = ModernButton(
                 action_inner,
-                text="DISABLE 2FA" if is_otp_enabled else "ENABLE 2FA",
+                text="Disable 2FA" if is_otp_enabled else "Enable 2FA",
                 command=self._handle_2fa_toggle,
-                bg_color="#e74c3c" if is_otp_enabled else "#3498db",
-                hover_color="#c0392b" if is_otp_enabled else "#5dade2",
-                fg_color="white",
-                width=160, height=35,
+                bg_color="#e74c3c" if is_otp_enabled else self.theme_colors.get('button_bg', "#3498db"),
+                hover_color="#c0392b" if is_otp_enabled else self.theme_colors.get('button_hover', "#5dade2"),
+                width=180, height=35,
                 parent_bg=bg_normal
             )
             self.otp_btn.pack(side="top")
@@ -390,7 +404,7 @@ class SettingsScreen:
                     bg_color=self.theme_colors['bg_secondary'],
                     hover_color=self.theme_colors['border'],
                     fg_color=self.theme_colors['fg'],
-                    width=160, height=35,
+                    width=180, height=35,
                     parent_bg=bg_normal
                 ).pack(side="top", pady=(10, 0))
 
@@ -399,18 +413,28 @@ class SettingsScreen:
             is_on = current_min > 0
             
             def _on_lock_toggle():
-                new_state = toggle_btn.text == "OFF"
+                new_state = hasattr(toggle_btn, 'text') and "Enable" in toggle_btn.text
                 if new_state:
                     self._on_idle_time_change("1 min")
                 else:
                     self._on_idle_time_change("0 min")
                 
-                toggle_btn.text = "ON" if new_state else "OFF"
-                toggle_btn.bg_color = "#27ae60" if new_state else "#95a5a6"
-                toggle_btn.hover_color = "#2ecc71" if new_state else "#bdc3c7"
-                toggle_btn._normal_bg = toggle_btn._create_pil_bg(toggle_btn.bg_color)
-                toggle_btn._hover_bg = toggle_btn._create_pil_bg(toggle_btn.hover_color)
-                toggle_btn.render()
+                txt = "Disable Auto Lock" if new_state else "Enable Auto Lock"
+                bgc = "#e74c3c" if new_state else self.theme_colors.get('button_bg', "#27ae60")
+                hvc = "#c0392b" if new_state else self.theme_colors.get('button_hover', "#2ecc71")
+                
+                toggle_btn.text = txt
+                toggle_btn.bg_color = bgc
+                toggle_btn.hover_color = hvc
+                if hasattr(toggle_btn, '_normal_bg'):
+                    toggle_btn._normal_bg = toggle_btn._create_pil_bg(bgc)
+                    toggle_btn._hover_bg = toggle_btn._create_pil_bg(hvc)
+                    toggle_btn.render()
+                else:
+                    try:
+                        toggle_btn.config(bg=bgc)
+                    except:
+                        pass
                 
                 if new_state:
                     timeout_row.pack(side="top", pady=(10, 0))
@@ -419,12 +443,11 @@ class SettingsScreen:
 
             toggle_btn = ModernButton(
                 action_inner,
-                text="ON" if is_on else "OFF",
+                text="Disable Auto Lock" if is_on else "Enable Auto Lock",
                 command=_on_lock_toggle,
-                bg_color="#27ae60" if is_on else "#95a5a6",
-                hover_color="#2ecc71" if is_on else "#bdc3c7",
-                fg_color="white",
-                width=160, height=35,
+                bg_color="#e74c3c" if is_on else self.theme_colors.get('button_bg', "#27ae60"),
+                hover_color="#c0392b" if is_on else self.theme_colors.get('button_hover', "#2ecc71"),
+                width=180, height=35,
                 parent_bg=bg_normal
             )
             toggle_btn.pack(side="top", anchor="e")
@@ -478,16 +501,31 @@ class SettingsScreen:
                         command=action["cmd"],
                         bg_color=btn_colors['bg'],
                         hover_color=btn_colors['hover'],
-                        fg_color=btn_colors['fg'],
-                        width=160, height=35,
+                        fg_color=action.get("fg_override", btn_colors['fg']),
+                        width=180, height=35,
                         parent_bg=bg_normal
                     ).pack(side="top", pady=(5 if action != actions[0] else 0))
                     
     def _get_btn_colors(self, btn_type):
-        if btn_type == "primary": return {"bg": "#3498db", "hover": "#5dade2", "fg": "white"}
-        elif btn_type == "secondary": return {"bg": "#ecf0f1", "hover": "#bdc3c7", "fg": "#2c3e50"}
-        elif btn_type == "danger": return {"bg": "#e74c3c", "hover": "#ec7063", "fg": "white"}
-        return {"bg": "#3498db", "hover": "#5dade2", "fg": "white"}
+        if btn_type == "primary": 
+            return {
+                "bg": self.theme_colors.get('button_bg', "#00BCD4"), 
+                "hover": self.theme_colors.get('button_hover', "#00ACC1"), 
+                "fg": "auto"
+            }
+        elif btn_type == "secondary": 
+            return {
+                "bg": "#3a3a3a" if self.current_theme == "dark" else "#ecf0f1",
+                "hover": "#555555" if self.current_theme == "dark" else "#bdc3c7",
+                "fg": "white" if self.current_theme == "dark" else "#2c3e50"
+            }
+        elif btn_type == "danger": 
+            return {
+                "bg": "#e74c3c", 
+                "hover": "#ec7063", 
+                "fg": "auto"
+            }
+        return {"bg": self.theme_colors.get('button_bg', "#00BCD4"), "hover": self.theme_colors.get('button_hover', "#00ACC1"), "fg": "auto"}
 
     def _show_email_config_dialog(self):
         try:

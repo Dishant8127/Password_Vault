@@ -179,6 +179,7 @@ def refresh_list(self):
                 "login": login,
                 "password": password,
                 "updated": updated,
+                "raw_updated": updated_time,
                 "strength_text": f"{strength_emoji} {strength_str} ({strength_score}%)",
                 "strength_color": strength_color
             })
@@ -540,14 +541,17 @@ def view_selected(self):
 
     import tkinter as tk
     from tkinter import ttk, font
-
     import sqlite3
+    import webbrowser
+    from datetime import datetime
+    
     from core.database import DB_FILE
     from core.crypto import decrypt_entry
+    from core.utils import time_ago
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    table = "fake_entries" if self.fake_mode else "entries"
+    table = "fake_entries" if getattr(self, "fake_mode", False) else "entries"
     c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
     row = c.fetchone()
     conn.close()
@@ -570,15 +574,26 @@ def view_selected(self):
     win = tk.Toplevel(self.root)
     self.details_window = win
     win.title("Entry Details")
-    win.resizable(False, False)
+    win.minsize(600, 400)
     win.configure(bg=colors['bg_secondary'])
     
     win.transient(self.root)
     win.grab_set()
     win.focus_force()
     
+    def on_edit(e=None):
+        win.destroy()
+        edit_selected(self)
+    
+    def on_delete(e=None):
+        win.destroy()
+        delete_selected(self)
+        
     win.bind("<Return>", lambda e: win.destroy())
     win.bind("<Escape>", lambda e: win.destroy())
+    win.bind("e", on_edit)
+    win.bind("E", on_edit)
+    win.bind("<Delete>", on_delete)
 
     win.update()
     apply_title_bar_theme(win, current_theme == "dark")
@@ -598,13 +613,13 @@ def view_selected(self):
     )
     cred_title.pack(anchor="w", pady=(0, 12))
 
-    cred_frame = tk.Frame(container, bg=colors['bg_card'], highlightthickness=1, highlightbackground=colors['border'])
+    cred_frame = tk.Frame(container, bg=colors['bg_card'], highlightthickness=1, highlightbackground="#333333" if current_theme == "dark" else colors['border'])
     cred_frame.pack(fill="x", pady=(0, 16))
 
     row_num = 0
-    def add_row(label_text, value_text, is_password=False, copyable=False):
+    def add_row(label_text, value_text, is_password=False, copyable=False, is_service=False, is_url=False):
         nonlocal row_num
-        lbl = tk.Label(cred_frame, text=label_text, font=("Segoe UI", 10), bg=colors['bg_card'], fg=colors['fg_secondary'], anchor="e", width=12)
+        lbl = tk.Label(cred_frame, text=label_text, font=("Segoe UI", 10), bg=colors['bg_card'], fg=colors['fg_secondary'], anchor="e", width=14)
         lbl.grid(row=row_num, column=0, sticky="e", padx=(12, 8), pady=8)
 
         if is_password:
@@ -613,13 +628,13 @@ def view_selected(self):
             pwd_lbl.grid(row=row_num, column=1, sticky="w", pady=8)
 
             toggle_btn = tk.Button(
-                cred_frame, text="👁", font=("Segoe UI", 10),
+                cred_frame, text="👁", font=("Segoe UI", 12),
                 bg=colors['bg_card'], fg=colors['button_bg'], bd=0, relief="flat", cursor="hand2"
             )
             toggle_btn.grid(row=row_num, column=2, padx=4)
 
             copy_btn = tk.Button(
-                cred_frame, text="📋", font=("Segoe UI", 10),
+                cred_frame, text="📋", font=("Segoe UI", 12),
                 bg=colors['bg_card'], fg=colors['button_bg'], bd=0, relief="flat", cursor="hand2",
                 command=lambda: (copy_and_clear(value_text), show_toast(self.root, f"Password copied ({CLIPBOARD_CLEAR_SEC}s)", "success", 2000))
             )
@@ -642,22 +657,54 @@ def view_selected(self):
                     toggle_btn.configure(text="👁")
 
             toggle_btn.configure(command=toggle)
+            
+        elif is_service:
+            val_lbl = tk.Label(cred_frame, text=str(value_text) if value_text else "—", font=("Segoe UI", 12, "bold"), bg=colors['bg_card'], fg=colors['fg'])
+            val_lbl.grid(row=row_num, column=1, sticky="w", pady=8, columnspan=3)
+
+        elif copyable: 
+            val_lbl = tk.Label(cred_frame, text=str(value_text) if value_text else "—", font=("Segoe UI", 11), bg=colors['bg_card'], fg=colors['fg'], cursor="hand2")
+            val_lbl.grid(row=row_num, column=1, sticky="w", pady=8, columnspan=3)
+            def do_cp(e):
+                if value_text:
+                    copy_and_clear(value_text)
+                    show_toast(self.root, f"Login username copied ({CLIPBOARD_CLEAR_SEC}s)", "success", 2000)
+            val_lbl.bind("<Button-1>", do_cp)
+            from gui.components.tooltips import ToolTip
+            ToolTip(val_lbl, "Click to copy username")
+            
+        elif is_url:
+            url_frame = tk.Frame(cred_frame, bg=colors['bg_card'])
+            url_frame.grid(row=row_num, column=1, sticky="w", pady=8, columnspan=3)
+            val_lbl = tk.Label(url_frame, text=str(value_text), font=("Segoe UI", 11), bg=colors['bg_card'], fg=colors['fg'])
+            val_lbl.pack(side="left", padx=(0, 6))
+            
+            if value_text and value_text != "—":
+                btn = tk.Button(url_frame, text="🌍 Open", cursor="hand2", font=("Segoe UI", 9),
+                               bg=colors['bg_card'], fg=colors['button_bg'], bd=0, relief="flat",
+                               command=lambda: webbrowser.open(value_text))
+                btn.pack(side="left")
+                
         else:
-            val_font = ("Segoe UI", 11)
-            if label_text == "Service:":
-                val_font = ("Segoe UI", 12, "bold")
-            val_lbl = tk.Label(cred_frame, text=str(value_text) if value_text else "—", font=val_font, bg=colors['bg_card'], fg=colors['fg'])
+            val_lbl = tk.Label(cred_frame, text=str(value_text) if value_text else "—", font=("Segoe UI", 11), bg=colors['bg_card'], fg=colors['fg'])
             val_lbl.grid(row=row_num, column=1, sticky="w", pady=8, columnspan=3)
         row_num += 1
 
-    add_row("Service:", payload.get("service", ""))
-    add_row("Login:", payload.get("login", ""))
+    add_row("Service:", payload.get("service", ""), is_service=True)
+    add_row("Login:", payload.get("login", ""), copyable=True)
     add_row("Password:", payload.get("password", ""), is_password=True)
+    if payload.get("url"):
+        add_row("URL:", payload.get("url"), is_url=True)
     add_row("Category:", payload.get("category", "Personal"))
     
     tags = payload.get("tags", [])
     if isinstance(tags, list):
-        tags = ", ".join(tags) if tags else "—"
+        tags = ", ".join(t for t in tags if t.strip()) if tags else "—"
+    elif isinstance(tags, str):
+        tags = tags.strip() if tags.strip() else "—"
+    else:
+        tags = "—"
+        
     add_row("Tags:", tags)
 
     notes = payload.get("notes", "")
@@ -686,84 +733,87 @@ def view_selected(self):
     meta_frame.pack(fill="x")
 
     created = payload.get("created_at", "—")
-    updated = payload.get("updated_at", "—")
+    updated_raw = payload.get("updated_at", "—")
     favorite = payload.get("favorite", False)
+    
+    age_str = ""
 
     if created and created != "—":
         try:
-            from datetime import datetime
-            dt = datetime.fromisoformat(created)
-            created = dt.strftime("%b %d, %Y")
+            dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
+            created = dt.strftime("%B %d, %Y at %I:%M %p")
         except:
             pass
-    if updated and updated != "—":
-        updated = time_ago(updated)
+            
+    if updated_raw and updated_raw != "—":
+        try:
+            dt = datetime.fromisoformat(updated_raw.replace("Z", "+00:00"))
+            from datetime import timezone
+            now = datetime.now(timezone.utc)
+            delta = now - dt
+            days = delta.days
+            if days == 0:
+                age_str = " (Today)"
+            elif days == 1:
+                age_str = " (1 day old)"
+            else:
+                age_str = f" ({days} days old)"
+                
+            updated = dt.strftime("%B %d, %Y at %I:%M %p") + age_str
+        except Exception as e:
+            updated = time_ago(updated_raw)
+    else:
+        updated = "—"
 
-    meta_text = f"Created: {created}  •  Last updated: {updated}  •  Favorite: {'⭐ Yes' if favorite else 'No'}"
+    fav_str = '⭐ Yes' if favorite else '☆ No'
+    meta_text = f"Created: {created}\nLast updated: {updated}\nFavorite: {fav_str}"
+    
     meta_lbl = tk.Label(
         meta_frame,
         text=meta_text,
         font=("Segoe UI", 9),
         bg=colors['bg_secondary'],
-        fg=colors['fg_secondary']
+        fg=colors['fg_secondary'],
+        justify="left"
     )
     meta_lbl.pack(anchor="w")
 
     btn_frame = tk.Frame(container, bg=colors['bg_secondary'])
     btn_frame.pack(fill="x", pady=(20, 0))
 
-    close_btn = tk.Button(
+    from gui.components.buttons import ModernButton
+    
+    close_btn = ModernButton(
         btn_frame,
         text="Close",
-        font=("Segoe UI", 10),
-        bg=colors['bg_card'],
-        fg=colors['fg'],
-        relief="flat",
-        bd=1,
-        highlightbackground=colors['border'],
-        highlightthickness=1,
-        cursor="hand2",
         command=win.destroy,
-        padx=24,
-        pady=6
+        bg_color="#333333" if current_theme == "dark" else "#e2e6ea",
+        hover_color="#4d4d4d" if current_theme == "dark" else "#dae0e5",
+        fg_color=colors['fg'],
+        width=120,
+        height=45
     )
     close_btn.pack(side="right")
 
-    def on_edit():
-        win.destroy()
-        edit_selected(self)
-
-    edit_btn = tk.Button(
+    edit_btn = ModernButton(
         btn_frame,
         text="✏️ Edit",
-        font=("Segoe UI", 10),
-        bg=colors['button_bg'],
-        fg=colors['button_fg'],
-        relief="flat",
-        bd=0,
-        cursor="hand2",
         command=on_edit,
-        padx=16,
-        pady=6
+        bg_color=colors['button_bg'],
+        hover_color=colors['button_hover'],
+        width=120,
+        height=45
     )
     edit_btn.pack(side="left", padx=(0, 8))
 
-    def on_delete():
-        win.destroy()
-        delete_selected(self)
-
-    delete_btn = tk.Button(
+    delete_btn = ModernButton(
         btn_frame,
         text="🗑️ Delete",
-        font=("Segoe UI", 10),
-        bg="#e74c3c",
-        fg="#ffffff",
-        relief="flat",
-        bd=0,
-        cursor="hand2",
         command=on_delete,
-        padx=16,
-        pady=6
+        bg_color="#e74c3c",
+        hover_color="#c0392b",
+        width=120,
+        height=45
     )
     delete_btn.pack(side="left")
 

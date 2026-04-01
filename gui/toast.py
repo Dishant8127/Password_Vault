@@ -58,8 +58,7 @@ class ToastNotification:
             elif self.toast_type == "error":
                 self.image = "dot_red.png"
             elif self.toast_type == "info":
-                self.image = "icon.png" 
-                self.image = "icon_lock.png" 
+                self.image = "icon.png"
 
         self.toast_window = None
         self._animation_id = None

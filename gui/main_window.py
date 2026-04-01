@@ -25,7 +25,7 @@ from gui.components.sidebar import Sidebar
 from gui.settings import SettingsScreen
 from gui.recycle_bin import RecycleBinScreen
 
-from gui.theme import get_theme, toggle_theme, get_theme_colors, apply_title_bar_theme
+from gui.theme import get_theme, toggle_theme, get_theme_colors, apply_title_bar_theme, save_theme_preference
 
 from gui.components.vault_list import VaultList
 from gui.components.buttons import StyledButton, ModernButton
@@ -127,6 +127,8 @@ class VaultGUI:
         
         self.content_area = tk.Frame(self.main_container, bg=get_theme_colors(self.current_theme)['bg'])
         self.content_area.pack(side="right", fill="both", expand=True)
+
+        self.cached_views = {}
 
         self.is_locked = False 
         self.root.bind_all("<Any-KeyPress>", lambda e: reset_idle_timer(self))
@@ -246,12 +248,23 @@ class VaultGUI:
             return
         
         self.sidebar.set_active("dashboard")
+        self.root.title("Dashboard")
         
-        for widget in self.content_area.winfo_children():
-            widget.destroy()
-        
+        if not hasattr(self, 'cached_views'):
+            self.cached_views = {}
+            
+        for name, frame in list(self.cached_views.items()):
+            if name != "dashboard":
+                frame.pack_forget()
+                
+        if "dashboard" in self.cached_views:
+            self.cached_views["dashboard"].destroy()
+            del self.cached_views["dashboard"]
+            
+        container = tk.Frame(self.content_area, bg=get_theme_colors(self.current_theme)['bg'])
+        self.cached_views["dashboard"] = container
         self.dashboard = DashboardScreen(
-            self.content_area,
+            container,
             self.fernet,
             controller=self,
             fake_mode=self.fake_mode,
@@ -259,6 +272,8 @@ class VaultGUI:
             on_security_health=self.show_settings,
             on_theme_toggle=self.toggle_theme_mode
         )
+            
+        self.cached_views["dashboard"].pack(fill="both", expand=True)
     
     def show_vault_view(self):
         """Show vault view (main password list)"""
@@ -267,16 +282,25 @@ class VaultGUI:
             
         self.sidebar.set_active("vault")
         
-        for widget in self.content_area.winfo_children():
-            widget.destroy()
-        
-        self.setup_vault_ui(self.content_area)
-        refresh_list(self)
-        
-        title = "Encrypted Password Vault"
+        title = "Passwords"
         if self.fake_mode:
             title += " (Decoy)"
         self.root.title(title)
+        
+        for name, frame in getattr(self, 'cached_views', {}).items():
+            if name != "vault":
+                frame.pack_forget()
+                
+        if not hasattr(self, 'cached_views'):
+            self.cached_views = {}
+            
+        if "vault" not in self.cached_views:
+            container = tk.Frame(self.content_area, bg=get_theme_colors(self.current_theme)['bg'])
+            self.cached_views["vault"] = container
+            self.setup_vault_ui(container)
+
+        self.cached_views["vault"].pack(fill="both", expand=True)
+        refresh_list(self)
     
     
     def show_settings(self):
@@ -285,13 +309,21 @@ class VaultGUI:
             return
             
         self.sidebar.set_active("settings")
-        
-        for widget in self.content_area.winfo_children():
-            widget.destroy()
-            
-        SettingsScreen(self.content_area, self.fernet, controller=self)
-        
         self.root.title("Settings")
+        
+        for name, frame in getattr(self, 'cached_views', {}).items():
+            if name != "settings":
+                frame.pack_forget()
+                
+        if not hasattr(self, 'cached_views'):
+            self.cached_views = {}
+            
+        if "settings" not in self.cached_views:
+            container = tk.Frame(self.content_area, bg=get_theme_colors(self.current_theme)['bg'])
+            self.cached_views["settings"] = container
+            SettingsScreen(container, self.fernet, controller=self)
+            
+        self.cached_views["settings"].pack(fill="both", expand=True)
 
     def show_recycle_bin(self):
         """Show recycle bin screen"""
@@ -299,19 +331,30 @@ class VaultGUI:
             return
             
         self.sidebar.set_active("recycle_bin")
-        
-        for widget in self.content_area.winfo_children():
-            widget.destroy()
-            
-        theme_colors = get_theme_colors(self.current_theme)
-        self.recycle_bin_view = RecycleBinScreen(
-            self.content_area, 
-            self.fernet, 
-            theme_colors,
-            fake_mode=self.fake_mode,
-            controller=self
-        )
         self.root.title("Recycle Bin")
+        
+        for name, frame in getattr(self, 'cached_views', {}).items():
+            if name != "recycle_bin":
+                frame.pack_forget()
+                
+        if not hasattr(self, 'cached_views'):
+            self.cached_views = {}
+            
+        if "recycle_bin" not in self.cached_views:
+            container = tk.Frame(self.content_area, bg=get_theme_colors(self.current_theme)['bg'])
+            self.cached_views["recycle_bin"] = container
+            self.recycle_bin_view = RecycleBinScreen(
+                container, 
+                self.fernet, 
+                get_theme_colors(self.current_theme),
+                fake_mode=self.fake_mode,
+                controller=self
+            )
+        else:
+            if hasattr(self, 'recycle_bin_view') and self.recycle_bin_view:
+                self.recycle_bin_view.refresh_list()
+            
+        self.cached_views["recycle_bin"].pack(fill="both", expand=True)
 
     def logout(self):
         """Handle logout request - effectively close app for now as it restarts lock flow"""
@@ -332,7 +375,7 @@ class VaultGUI:
         title_frame.pack(fill="x", pady=(0, 20))
         tk.Label(
             title_frame, 
-            text="All Items", 
+            text="Passwords", 
             font=("Segoe UI", 24, "bold"), 
             bg=theme_colors['bg'], 
             fg=theme_colors['fg']
@@ -341,13 +384,13 @@ class VaultGUI:
         ctrl = ttk.Frame(frm)
         ctrl.pack(fill="x", pady=4)
 
-        StyledButton(ctrl, text="✚ Add Item", command=lambda: add_dialog(self), button_type="primary").pack(side="left", padx=(0, 10))
+        ModernButton(ctrl, text="✚ Add Item", command=lambda: add_dialog(self), bg_color=theme_colors['button_bg'], hover_color=theme_colors['button_hover'], width=160, height=40, parent_bg=theme_colors['bg']).pack(side="left", padx=(0, 10))
         
-        StyledButton(ctrl, text="✎ Edit", command=lambda: edit_selected(self), button_type="secondary").pack(side="left", padx=(0, 10))
+        ModernButton(ctrl, text="✎ Edit", command=lambda: edit_selected(self), bg_color="#333333" if self.current_theme == "dark" else "#e2e6ea", hover_color="#4d4d4d" if self.current_theme == "dark" else "#dae0e5", fg_color=theme_colors['fg'], width=120, height=40, parent_bg=theme_colors['bg']).pack(side="left", padx=(0, 10))
         
-        StyledButton(ctrl, text="🗑 Delete", command=lambda: delete_selected(self), button_type="danger").pack(side="left", padx=(0, 10))
+        ModernButton(ctrl, text="🗑 Delete", command=lambda: delete_selected(self), bg_color="#e74c3c", hover_color="#c0392b", width=120, height=40, parent_bg=theme_colors['bg']).pack(side="left", padx=(0, 10))
         
-        StyledButton(ctrl, text="⚡ Generate Password", command=lambda: show_generated(self), button_type="secondary").pack(side="right", padx=0)
+        ModernButton(ctrl, text="⚡ Generate Password", command=lambda: show_generated(self), bg_color="#333333" if self.current_theme == "dark" else "#e2e6ea", hover_color="#4d4d4d" if self.current_theme == "dark" else "#dae0e5", fg_color=theme_colors['fg'], width=200, height=40, parent_bg=theme_colors['bg']).pack(side="right", padx=0)
 
         filter_search_fr = ttk.Frame(frm)
         filter_search_fr.pack(fill="x", pady=15)
@@ -398,11 +441,12 @@ class VaultGUI:
             filter_search_fr,
             textvariable=self.category_filter_var,
             values=categories,
-            width=15,
-            state="readonly"
+            state="readonly",
+            width=12,
+            font=("Segoe UI", 9)
         )
-        category_combo.pack(side="left", padx=4)
         category_combo.bind("<<ComboboxSelected>>", lambda e: refresh_list(self))
+        category_combo.pack(side="left", padx=4)
         
         search_frame = tk.Frame(filter_search_fr, bg=theme_colors['entry_bg'], bd=1, relief="solid")
         
@@ -453,7 +497,7 @@ class VaultGUI:
             self.root.focus()
             refresh_list(self)
 
-        StyledButton(filter_search_fr, text="✕", command=custom_clear, button_type="neutral", width=None, padx=10, pady=2).pack(side="left", padx=4)
+        ModernButton(filter_search_fr, text="✕", command=custom_clear, bg_color="#333333" if self.current_theme == "dark" else "#e2e6ea", hover_color="#4d4d4d" if self.current_theme == "dark" else "#dae0e5", fg_color=theme_colors['fg'], width=40, height=36).pack(side="left", padx=4)
 
         def on_row_select(entry_id):
             pass
@@ -508,13 +552,15 @@ class VaultGUI:
             self.fav_btn.config(
                 text="⭐ Favorites Only",
                 bg="#f1c40f",
-                fg="#2c3e50"
+                fg="#2c3e50",
+                font=("Segoe UI", 10, "bold")
             )
         else:
             self.fav_btn.config(
                 text="☆ Favorites",
                 bg=colors['bg_secondary'],
-                fg=colors['fg']
+                fg=colors['fg'],
+                font=("Segoe UI", 10)
             )
             
         refresh_list(self)
@@ -542,13 +588,15 @@ class VaultGUI:
             self.old_pwd_btn.config(
                 text="⚠ Old Passwords Only",
                 bg="#e67e22",
-                fg="#ffffff"
+                fg="#ffffff",
+                font=("Segoe UI", 10, "bold")
             )
         else:
             self.old_pwd_btn.config(
                 text="⏳ Old Passwords",
                 bg=colors['bg_secondary'],
-                fg=colors['fg']
+                fg=colors['fg'],
+                font=("Segoe UI", 10)
             )
             
         refresh_list(self)
@@ -642,12 +690,24 @@ class VaultGUI:
              
         self.vault_list.handle_row_click(entry_id)
         
-        menu = tk.Menu(self.root, tearoff=0)
-        menu.add_command(label="View", command=lambda: view_selected(self))
-        menu.add_command(label="Copy Password", command=lambda: copy_password_selected(self))
+        from gui.theme import get_theme_colors
+        colors = get_theme_colors(self.current_theme)
+        
+        menu = tk.Menu(
+            self.root,
+            tearoff=0,
+            bg=colors['bg_secondary'],
+            fg=colors['fg'],
+            activebackground=colors['button_hover'],
+            activeforeground="#ffffff",
+            font=("Segoe UI", 10),
+            relief="flat",
+            bd=0
+        )
+        menu.add_command(label="📋 Copy Password", command=lambda: self._copy_password_from_id(entry_id))
+        menu.add_command(label="✏️ Edit", command=lambda: edit_selected(self))
         menu.add_separator()
-        menu.add_command(label="Edit", command=lambda: edit_selected(self))
-        menu.add_command(label="Delete", command=lambda: delete_selected(self))
+        menu.add_command(label="🗑️ Delete", command=lambda: delete_selected(self))
         
         try:
             menu.tk_popup(event.x_root, event.y_root)
@@ -658,28 +718,52 @@ class VaultGUI:
         """Apply current theme to root window"""
         theme_colors = get_theme_colors(self.current_theme)
         self.root.configure(bg=theme_colors['bg'])
-        apply_title_bar_theme(self.root, self.current_theme == "dark")
         
         self._apply_theme_to_frame(self.root, theme_colors)
-    
+
     def toggle_theme_mode(self):
-        """Toggle between light and dark mode"""
-        new_theme = toggle_theme()
+        """
+        Toggle light/dark theme with full synchronization:
+        - Titlebar, sidebar, UI all change at the same time
+        - No flicker, no minimize, no mismatch frames
+        """
+        new_theme = "dark" if self.current_theme == "light" else "light"
         self.current_theme = new_theme
-        
-        apply_title_bar_theme(self.root, self.current_theme == "dark")
-        
-        from gui.toast import show_toast
         theme_colors = get_theme_colors(new_theme)
-        show_toast(
-            self.root,
-            f"{theme_colors['icon']} Switched to {theme_colors['name']} mode",
-            "info",
-            duration=2000
-        )
-        
+
+        save_theme_preference(new_theme)
         current_view = getattr(self.sidebar, 'active_id', 'dashboard')
-        
+
+        if hasattr(self, 'cached_views'):
+            for frame in self.cached_views.values():
+                frame.destroy()
+            self.cached_views = {}
+
+        sidebar_bg = theme_colors.get('sidebar_bg', '#13233A')
+        self.root.configure(bg=theme_colors['bg'])
+        self.main_container.configure(bg=theme_colors['bg'])
+        self.content_area.configure(bg=theme_colors['bg'])
+        self.sidebar.destroy()
+        self.sidebar = Sidebar(self.main_container, width=90, theme=new_theme)
+        self.sidebar.pack(side="left", fill="y")
+        self.sidebar.add_logo()
+        self.sidebar.add_nav_btn("dashboard", "Dashboard", self.show_dashboard,
+                                  image=self.icons.get('dashboard_small'))
+        self.sidebar.add_nav_btn("vault", "Passwords", self.show_vault_view,
+                                  image=self.icons.get('key_small'))
+        self.sidebar.add_nav_btn("settings", "Settings", self.show_settings,
+                                  image=self.icons.get('settings_small'))
+        self.sidebar.add_nav_btn("recycle_bin", "Recycle Bin", self.show_recycle_bin,
+                                  image=self.icons.get('delete_small'))
+        self.sidebar.add_nav_btn("lock", "Lock Vault",
+                                  lambda: lock_vault(self, reason="idle"),
+                                  image=self.icons.get('lock_small'), bottom=True)
+        self.sidebar.set_active(current_view)
+
+        self.apply_theme()
+        apply_title_bar_theme(self.root, new_theme == "dark")
+        self.root.update_idletasks()
+
         if current_view == "settings":
             self.show_settings()
         elif current_view == "security":
@@ -688,6 +772,15 @@ class VaultGUI:
             self.show_vault_view()
         else:
             self.show_dashboard()
+
+        from gui.toast import show_toast
+        show_toast(
+            self.root,
+            f"Switched to {theme_colors['name']} mode",
+            "info",
+            duration=2000,
+            icon=theme_colors['icon']
+        )
     
     def _apply_theme_to_frame(self, frame, theme_colors):
         """Apply theme colors to frame and children"""
@@ -743,20 +836,27 @@ class VaultGUI:
                 foreground=[('selected', theme_colors['fg'])]
             )
             
+            is_dark = theme_colors.get('bg') == "#121212"
+            scroll_bg = "#555555" if is_dark else "#cccccc"
+            scroll_trough = "#2a2a2a" if is_dark else "#f5f7fa"
+            scroll_active = "#777777" if is_dark else "#aaaaaa"
+            
             style.configure(
                 "Vertical.TScrollbar",
                 gripcount=0,
-                background=theme_colors['button_bg'],
-                darkcolor=theme_colors['bg_secondary'],
-                lightcolor=theme_colors['bg_secondary'],
-                troughcolor=theme_colors['bg_secondary'],
-                bordercolor=theme_colors['bg_secondary'],
-                arrowcolor=theme_colors['fg']
+                background=scroll_bg,
+                darkcolor=scroll_trough,
+                lightcolor=scroll_trough,
+                troughcolor=scroll_trough,
+                bordercolor=scroll_trough,
+                arrowcolor=theme_colors['fg'],
+                width=10,
+                relief="flat"
             )
             style.map(
                 "Vertical.TScrollbar",
-                background=[('active', theme_colors['button_hover']), ('!disabled', theme_colors['button_bg'])],
-                arrowcolor=[('active', theme_colors['fg_secondary'])]
+                background=[('active', scroll_active), ('!disabled', scroll_bg)],
+                arrowcolor=[('active', theme_colors['fg'])]
             )
             
             style.configure(
@@ -787,3 +887,27 @@ class VaultGUI:
         except Exception:
             pass
 
+    def _copy_password_from_id(self, entry_id):
+        """Extracts and copies a password directly from DB given its ID."""
+        import sqlite3
+        from core.database import DB_FILE
+        from core.crypto import decrypt_entry, get_fernet_for_current_session
+        
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        table = "fake_entries" if getattr(self, "fake_mode", False) else "entries"
+        c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
+        row = c.fetchone()
+        conn.close()
+        
+        if row:
+            f = get_fernet_for_current_session()
+            if f:
+                decrypted = decrypt_entry(row[0], f)
+                if decrypted and 'password' in decrypted:
+                     self.root.clipboard_clear()
+                     self.root.clipboard_append(decrypted['password'])
+                     
+                     toplevel = self.root.winfo_toplevel()
+                     from gui.modern_dialogs import ModernDialog
+                     ModernDialog(toplevel, "Success", "Password copied to clipboard!", "success")

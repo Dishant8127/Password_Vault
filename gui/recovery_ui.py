@@ -34,10 +34,12 @@ def regenerate_recovery_codes(self):
 
     pw = ask_string(
         self.root,
-        "Confirm",
+        "Master Password Verify",
         "Enter master password to continue:",
         password=True,
-        ok_label="Verify Password"
+        ok_label="Verify Password",
+        step="Security Check",
+        step_color="#00BCD4"
     )
 
     if pw is None:
@@ -57,7 +59,8 @@ def regenerate_recovery_codes(self):
         "This will INVALIDATE all existing recovery codes.\n\n"
         "Do you want to continue?",
         yes_label="Continue Anyway",
-        no_label="Cancel"
+        no_label="Cancel",
+        accent_type="warning" # Orange button for warning
     )
 
     if not confirm:
@@ -157,16 +160,17 @@ class RecoveryCodesDialog(tk.Toplevel):
         
         for i, code in enumerate(self.codes):
             row = tk.Frame(self.code_frame, bg=self.colors['bg_card'])
-            row.pack(fill="x", pady=6)
+            row.pack(fill="x", pady=4, padx=10) # Less pady, add padx
             
             tk.Label(
                 row, 
                 text=f"{i+1}.", 
-                font=("Segoe UI", 10), 
+                font=("Segoe UI", 11, "bold"), 
                 bg=self.colors['bg_card'], 
-                fg=self.colors['fg_secondary'],
-                width=3
-            ).pack(side="left")
+                fg="#00BCD4", # Cyan for numbers
+                width=4,
+                anchor="e" # Right align number
+            ).pack(side="left", padx=(0, 15))
             
             tk.Label(
                 row, 
@@ -174,7 +178,7 @@ class RecoveryCodesDialog(tk.Toplevel):
                 font=code_font, 
                 bg=self.colors['bg_card'], 
                 fg=self.colors['fg'],
-                width=24
+                anchor="w" # Left align code
             ).pack(side="left")
 
         footer = tk.Frame(self, bg=self.colors['bg_card'], padx=20, pady=20)
@@ -183,32 +187,27 @@ class RecoveryCodesDialog(tk.Toplevel):
         actions_row = tk.Frame(footer, bg=self.colors['bg_card'])
         actions_row.pack(fill="x", pady=(0, 15))
 
-        self.btn_copy = tk.Button(
+        from gui.components.buttons import ModernButton
+        self.btn_copy = ModernButton(
             actions_row,
-            text="📋 Copy All",
-            font=("Segoe UI", 11),
-            bg=self.colors['bg_secondary'],
-            fg=self.colors['fg'],
-            relief="flat",
-            bd=1,
-            highlightbackground=self.colors['border'],
-            highlightthickness=1,
-            padx=15, pady=10,
-            cursor="hand2",
-            command=self._copy_all
+            text="📋 Copy All Codes",
+            command=self._copy_all,
+            bg_color="#333333" if self.colors.get('bg') == "#121212" else "#e2e6ea",
+            hover_color="#4d4d4d" if self.colors.get('bg') == "#121212" else "#dae0e5",
+            fg_color="white" if self.colors.get('bg') == "#121212" else "#2c3e50",
+            width=200,
+            height=45
         )
-        self.btn_copy.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.btn_copy.pack(side="left", fill="x", expand=True, padx=(0, 12))
 
-        self.btn_save = tk.Button(
+        self.btn_save = ModernButton(
             actions_row,
             text="📥 Download PDF",
-            font=("Segoe UI", 11, "bold"),
-            bg="#3B82F6", # Blue
-            fg="white",
-            relief="flat",
-            padx=15, pady=10,
-            cursor="hand2",
-            command=self._save_pdf
+            command=self._save_pdf,
+            bg_color=self.colors['button_bg'],
+            hover_color=self.colors['button_hover'],
+            width=200,
+            height=45
         )
         self.btn_save.pack(side="left", fill="x", expand=True)
         
@@ -227,19 +226,18 @@ class RecoveryCodesDialog(tk.Toplevel):
         )
         self.chk_confirm.pack(pady=(0, 15))
         
-        self.btn_done = tk.Button(
+        self.btn_done = ModernButton(
             footer,
             text="I'm Done",
-            font=("Segoe UI", 11),
-            bg=self.colors['bg_secondary'],
-            fg=self.colors['fg_secondary'],
-            relief="flat",
-            state="disabled",
-            padx=20, pady=10,
-            cursor="arrow",
-            command=self.destroy
+            command=self.destroy,
+            bg_color="#333333" if self.colors.get('bg') == "#121212" else "#e2e6ea",
+            hover_color="#4d4d4d" if self.colors.get('bg') == "#121212" else "#dae0e5",
+            fg_color="white" if self.colors.get('bg') == "#121212" else "#2c3e50",
+            width=400,
+            height=50
         )
         self.btn_done.pack(fill="x")
+        self.btn_done.set_state("disabled")
 
     def _center_window(self):
         from gui.dpi_scaler import scale
@@ -265,19 +263,10 @@ class RecoveryCodesDialog(tk.Toplevel):
 
     def _check_status(self):
         if self.var_confirm.get():
-            self.btn_done.config(
-                state="normal", 
-                bg=self.colors['button_bg'], 
-                fg=self.colors['button_fg'],
-                cursor="hand2"
-            )
+             self.btn_done.set_state("normal")
+             self.btn_done.set_colors(self.colors['button_bg'], self.colors['button_hover'])
         else:
-            self.btn_done.config(
-                state="disabled", 
-                bg=self.colors['bg_secondary'], 
-                fg=self.colors['fg_secondary'],
-                cursor="arrow"
-            )
+             self.btn_done.set_state("disabled")
 
     def _copy_all(self):
         codes_text = "\n".join(self.codes)
@@ -302,15 +291,16 @@ class RecoveryCodesDialog(tk.Toplevel):
         if out:
             pdf_pwd = ask_string(
                 self,
-                "PDF Password",
-                "Enter password for PDF (DO NOT use master password):",
+                "PDF Security",
+                "Set a password to encrypt this PDF document:",
                 password=True,
-                ok_label="Encrypt & Download"
+                ok_label="Encrypt & Download",
+                placeholder="Not your master password"
             )
             if pdf_pwd:
                 try:
                     export_recovery_codes_pdf(self.codes, out, pdf_pwd)
-                    show_info(self, "Saved", "PDF Saved Securely.", ok_label="Done")
+                    show_info(self, "Saved", "PDF Saved Securely.", ok_label="Done", type="success")
                     self.var_confirm.set(True) 
                     self._check_status()
                 except Exception as e:

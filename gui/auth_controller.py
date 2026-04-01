@@ -270,7 +270,7 @@ def change_master_password(self):
     dlg_cur = MasterPasswordDialog(
         self.root,
         title="Verify Your Identity",
-        prompt="Enter your CURRENT master password:",
+        prompt="Enter your current master password:",
         ok_label="Verify Password"
     )
     cur = dlg_cur.result
@@ -286,7 +286,7 @@ def change_master_password(self):
     dlg_new = MasterPasswordDialog(
         self.root,
         title="Set New Master Password",
-        prompt="Enter your NEW master password:",
+        prompt="Enter your new master password:",
         ok_label="Set New Master Password",
         accent_color="#27ae60",  # Green
         show_strength=True,
@@ -399,8 +399,8 @@ def open_decoy_settings(self):
     
     pw = ask_string(
         self.root,
-        "Confirm",
-        "Re-enter master password:",
+        "Verify Master Password",
+        "Re-enter your master password to continue:",
         password=True,
         ok_label="Verify Master Password"
     )
@@ -431,4 +431,66 @@ def open_decoy_settings(self):
     show_toast(self.root, "✅ Decoy passwords updated successfully", toast_type="success", duration=3000)
 
 
+# -----------------------------------------------------
+# IDENTITY VERIFICATION (FOR SENSITIVE ACTIONS)
+# -----------------------------------------------------
+def verify_user_identity(self, action_name="continue"):
+    """
+    Prompts the user to re-verify their Master Password and 2FA (if enabled)
+    before allowing a highly sensitive action like importing/exporting backups.
+    """
+    if getattr(self, "fake_mode", False):
+        return True
 
+    from gui.dialogs import MasterPasswordDialog
+    from gui.toast import show_toast
+
+    # 1. Master Password Verification
+    dlg_cur = MasterPasswordDialog(
+        self.root,
+        title="Verify Your Identity",
+        prompt=f"Enter master password to {action_name}:",
+        ok_label="Verify"
+    )
+
+    if not dlg_cur.result:
+        return False
+        
+    if dlg_cur.result != self.master_password:
+        show_toast(self.root, "❌ Incorrect master password", toast_type="warning", duration=3000)
+        return False
+
+    # 2. 2FA (OTP) Verification
+    enc_otp = load_security_value("otp_secret")
+    if enc_otp:
+        try:
+            data = decrypt_entry(self.fernet, enc_otp)
+            otp_secret = data.get("otp_secret")
+
+            from gui.modern_dialogs import ModernOTPDialog
+            otp_dlg = ModernOTPDialog(
+                self.root,
+                "Authentication Required",
+                f"Enter 6-digit OTP to {action_name}:"
+            )
+            self.root.wait_window(otp_dlg)
+            otp = otp_dlg.result
+
+            if not otp:
+                return False
+
+            if "-" in otp:
+                if verify_and_consume_recovery_code(otp):
+                    if count_recovery_codes() == 0:
+                        from gui.recovery_ui import auto_regenerate_recovery_codes
+                        auto_regenerate_recovery_codes(self)
+                else:
+                    show_toast(self.root, "❌ Invalid recovery code", "warning", duration=3000)
+                    return False
+            elif not verify_otp(otp_secret, otp):
+                show_toast(self.root, "❌ Invalid OTP code", "warning", duration=3000)
+                return False
+        except Exception:
+            pass
+            
+    return True

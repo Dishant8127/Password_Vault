@@ -6,7 +6,7 @@ from gui.dpi_scaler import scale
 
 class ServiceAvatar(tk.Label):
     def __init__(self, parent, service_name, size=40, bg_color=None):
-        super().__init__(parent, bg=bg_color)
+        super().__init__(parent, bg=bg_color, bd=0, padx=0, pady=0, highlightthickness=0)
         self.service_name = service_name
         self.size = scale(size)
         self.bg_color = bg_color 
@@ -63,12 +63,13 @@ class ServiceAvatar(tk.Label):
 
     def config_bg(self, color):
         self.bg_color = color
+        self.config(bg=color)
         self.render()
 
 
 class VaultRow(tk.Frame):
     def __init__(self, parent, entry_data, theme_colors, on_click, on_double_click, on_right_click):
-        super().__init__(parent, bg=theme_colors['bg_card'], cursor="hand2", padx=scale(10), pady=scale(12))
+        super().__init__(parent, bg=theme_colors['bg_card'], cursor="hand2", padx=scale(5), pady=scale(6))
         
         self.entry_data = entry_data
         self.theme_colors = theme_colors
@@ -80,7 +81,7 @@ class VaultRow(tk.Frame):
         self.hovered = False
         
         self.default_bg = theme_colors['bg_card']
-        self.hover_bg = theme_colors['bg_secondary']
+        self.hover_bg = "#2a2a2a" if theme_colors.get('bg') == "#121212" else "#e2e8f0"
         self.config(highlightthickness=2, highlightbackground=theme_colors['bg_card'], bd=0)
         
         self._build_ui(entry_data)
@@ -120,10 +121,12 @@ class VaultRow(tk.Frame):
         self.eye_btn = tk.Label(
             self,
             text="👁",
-            font=("Segoe UI Emoji", 12),
+            font=("Segoe UI Emoji", 14),
             bg=self.default_bg,
             fg=self.theme_colors['fg_secondary'],
-            cursor="hand2"
+            cursor="hand2",
+            padx=4,
+            width=2
         )
         self.eye_btn.pack(side="right", padx=(scale(10), 0))
         
@@ -138,6 +141,8 @@ class VaultRow(tk.Frame):
              return "break"
              
         self.eye_btn.bind("<Button-1>", toggle_reveal)
+        self.eye_btn.bind("<Enter>", lambda e: self.eye_btn.config(bg=self.theme_colors['button_hover'], fg="#ffffff") if not self.is_revealed else None)
+        self.eye_btn.bind("<Leave>", lambda e: self.eye_btn.config(bg=self.hover_bg if self.hovered else self.default_bg, fg=self.theme_colors['fg_secondary']) if not self.is_revealed else None)
 
         strength_text = data.get('strength_text', 'UNKNOWN')
         strength_color = data.get('strength_color', '#95a5a6')
@@ -155,8 +160,18 @@ class VaultRow(tk.Frame):
         self.badge_lbl.pack(side="right", padx=(scale(15), 0))
         self.badge_bg = strength_color
         
-        self.time_lbl = tk.Label(self, text=data.get('updated', ''), font=("Segoe UI", 9), bg=self.default_bg, fg=self.theme_colors['fg_secondary'], cursor="hand2")
+        self.time_lbl = tk.Label(self, text=data.get('updated', ''), font=("Segoe UI", 8), bg=self.default_bg, fg=self.theme_colors['fg_secondary'], cursor="hand2")
         self.time_lbl.pack(side="right", padx=(scale(15), 0))
+        
+        raw_updated = data.get("raw_updated")
+        if raw_updated:
+            from gui.components.tooltips import ToolTip
+            try:
+                from core.utils import format_dt_display # Try to see if there's a display format 
+                exact_str = raw_updated.replace("T", " ").split(".")[0]
+            except:
+                exact_str = raw_updated
+            ToolTip(self.time_lbl, f"Exact Date & Time: {exact_str}")
 
     def _bind_events(self):
         widgets = [self, self.fav_lbl, self.avatar, self.text_stack, self.service_lbl, self.login_lbl, self.badge_lbl, self.time_lbl]
@@ -321,10 +336,10 @@ class VaultList(tk.Frame):
             
             tk.Label(
                 self.scroll_frame, 
-                text="No passwords found", 
+                text="No passwords yet. Click + Add Item to get started!", 
                 font=("Segoe UI", 12), 
                 fg=self.theme_colors['fg_secondary'],
-                bg=self.theme_colors['bg']
+                bg=self.theme_colors['bg_card']
             ).pack(pady=40)
             return
 
@@ -363,7 +378,7 @@ class VaultList(tk.Frame):
                      )
                     self.rows[eid] = row
                 
-                self.rows[eid].pack(fill="x", pady=2, padx=5)
+                self.rows[eid].pack(fill="x", pady=0, padx=5)
             
             if end_idx < len(entries):
                 self.after(DELAY_MS, lambda: process_batch(end_idx))

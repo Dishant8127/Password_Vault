@@ -1,19 +1,13 @@
 # gui/theme.py
-"""
-Theme Manager for Password_Vault
-- Dark/Light mode support
-- Theme preference persistence
-"""
-
 import json
 import os
-import ctypes  
+import ctypes
+import ctypes.wintypes
 from pathlib import Path
 from core.config import APP_DIR
-import winreg 
+import winreg
 
 THEME_CONFIG_FILE = os.path.join(APP_DIR, "theme.json")
-
 DEFAULT_THEME = "light"
 
 THEMES = {
@@ -25,22 +19,25 @@ THEMES = {
         "bg_secondary": "#f5f7fa",
         "fg_secondary": "#7f8c8d",
         "bg_card": "#ffffff",
-        "border": "#e0e0e0",
+        "border": "#cccccc",
         "entry_bg": "#ffffff",
         "entry_fg": "#2c3e50",
         "entry_border": "#d0d0d0",
-        "button_bg": "#00BCD4", 
-        "button_fg": "#ffffff",
+        "button_bg": "#00BCD4",
+        "button_fg": "#000000",
         "button_hover": "#00ACC1",
         "tree_bg": "#ffffff",
         "tree_fg": "#2c3e50",
-        "tree_select": "#E0F7FA", 
-        "bg_gradient_top": "#e3f2fd", 
+        "tree_select": "#E0F7FA",
+        "bg_gradient_top": "#e3f2fd",
+        "sidebar_bg": "#1a2c42",
+        "sidebar_hover": "#243d58",
+        "sidebar_active": "#2e5080",
     },
     "dark": {
         "name": "Dark",
         "icon": "🌙",
-        "bg": "#121212", 
+        "bg": "#121212",
         "fg": "#e0e0e0",
         "bg_secondary": "#1e1e1e",
         "fg_secondary": "#b0b0b0",
@@ -49,33 +46,31 @@ THEMES = {
         "entry_bg": "#1e1e1e",
         "entry_fg": "#e0e0e0",
         "entry_border": "#333333",
-        "button_bg": "#00E5FF", 
-        "button_fg": "#000000", 
+        "button_bg": "#00E5FF",
+        "button_fg": "#000000",
         "button_hover": "#00B8CC",
         "tree_bg": "#1e1e1e",
         "tree_fg": "#e0e0e0",
-        "tree_select": "#004D40", 
-        "bg_gradient_top": "#2c3e50", 
+        "tree_select": "#004D40",
+        "bg_gradient_top": "#2c3e50",
+        "sidebar_bg": "#0d1117",
+        "sidebar_hover": "#161b22",
+        "sidebar_active": "#1f2937",
     }
 }
 
 
-
 def get_system_theme():
-    """
-    Detect Windows System Theme (Dark/Light).
-    Returns "dark" or "light".
-    """
     try:
         registry = winreg.ConnectRegistry(None, winreg.HKEY_CURRENT_USER)
         key = winreg.OpenKey(registry, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
         value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
         return "light" if value == 1 else "dark"
     except Exception:
-        return DEFAULT_THEME 
+        return DEFAULT_THEME
+
 
 def load_theme_preference():
-    """Load theme preference from config file"""
     try:
         if os.path.exists(THEME_CONFIG_FILE):
             with open(THEME_CONFIG_FILE, 'r') as f:
@@ -85,13 +80,10 @@ def load_theme_preference():
                     return theme
     except Exception:
         pass
-    
     return get_system_theme()
 
 
-
 def save_theme_preference(theme):
-    """Save theme preference to config file"""
     try:
         config = {"theme": theme}
         with open(THEME_CONFIG_FILE, 'w') as f:
@@ -102,19 +94,16 @@ def save_theme_preference(theme):
 
 
 def get_theme():
-    """Get current theme"""
     return load_theme_preference()
 
 
 def get_theme_colors(theme=None):
-    """Get color scheme for specified theme"""
     if theme is None:
         theme = get_theme()
     return THEMES.get(theme, THEMES[DEFAULT_THEME])
 
 
 def toggle_theme():
-    """Toggle between light and dark theme"""
     current = get_theme()
     new_theme = "dark" if current == "light" else "light"
     save_theme_preference(new_theme)
@@ -123,15 +112,35 @@ def toggle_theme():
 
 def apply_title_bar_theme(window, is_dark=False):
     """
-    Apply Windows Title Bar Theme (Dark/Light).
-    Args:
-        window: Tkinter window (root or Toplevel)
-        is_dark: Boolean, True for Dark Mode
+    Apply Windows titlebar dark/light theme WITHOUT hiding or minimizing window.
+    Uses SetWindowPos(SWP_FRAMECHANGED) to force titlebar redraw in-place.
     """
     try:
-        window.update_idletasks()
-        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        try:
+            hwnd = int(window.wm_frame(), 16)
+        except Exception:
+            hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+
+        if not hwnd:
+            return
+
         value = ctypes.c_int(1 if is_dark else 0)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), ctypes.sizeof(value))
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, 20, ctypes.byref(value), ctypes.sizeof(value)
+        )
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, 19, ctypes.byref(value), ctypes.sizeof(value)
+        )
+
+        SWP_NOMOVE       = 0x0002
+        SWP_NOSIZE       = 0x0001
+        SWP_NOZORDER     = 0x0004
+        SWP_FRAMECHANGED = 0x0020
+
+        ctypes.windll.user32.SetWindowPos(
+            hwnd, 0, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED
+        )
+
     except Exception:
         pass

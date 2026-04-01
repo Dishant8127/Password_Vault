@@ -16,9 +16,23 @@ class ModernDialog(tk.Toplevel):
     """Base class for modern dialogs with theme support"""
     
     def __init__(self, parent, title="Dialog", width=400, height=200, step=None, step_color=None):
-        if width < 300: width = 300
         super().__init__(parent)
         self.withdraw()  
+        
+        from gui.dpi_scaler import scale
+        sh = self.winfo_screenheight()
+        sw = self.winfo_screenwidth()
+        
+        self.width = scale(width)
+        self.height = scale(height)
+        
+        # Clamp to 90% of screen height to prevent clipping on 150% scaled laptops
+        if self.height > sh * 0.9:
+            self.height = int(sh * 0.9)
+        if self.width > sw * 0.9:
+            self.width = int(sw * 0.9)
+            
+        if self.width < scale(300): self.width = scale(300)
         
         set_app_icon(self)
         
@@ -32,10 +46,10 @@ class ModernDialog(tk.Toplevel):
         self.theme_colors = get_theme_colors(self.current_theme)
         
         self.configure(bg=self.theme_colors['bg_secondary'])
-        apply_title_bar_theme(self, self.current_theme == "dark")
         
-        self._center_window(width, height)
-        self.minsize(width, height)
+        self.center_coords = (0, 0)
+        self._center_window(self.width, self.height)
+        self.minsize(self.width, self.height)
         
         self._apply_theme()
         
@@ -49,21 +63,23 @@ class ModernDialog(tk.Toplevel):
         
         
         if step:
-            fg_color = step_color if step_color else self.theme_colors['fg_secondary']
+            fg_color = step_color if step_color else "#00BCD4" # Use consistent Cyan
             
             step_lbl = tk.Label(
                 self.container,
                 text=step,
-                font=font.Font(family="Segoe UI", size=9, weight="bold"),
+                font=font.Font(family="Segoe UI", size=10, weight="bold"),
                 bg=self.theme_colors['bg_secondary'],
                 fg=fg_color 
             )
-            step_lbl.pack(anchor="w", pady=(0, 4))
+            step_lbl.pack(anchor="w", pady=(0, 6))
             
+        self.update()
+        apply_title_bar_theme(self, self.current_theme == "dark")
         self.deiconify()  
         
         self.attributes("-alpha", 0.0)
-        self._animate_open(width, height)
+        self._animate_open(self.width, self.height)
         
         self.lift()
         self.focus_force()
@@ -77,8 +93,7 @@ class ModernDialog(tk.Toplevel):
             steps = 10
             interval = duration // steps
             
-            center_x = self.winfo_x() + (target_width // 2)
-            center_y = self.winfo_y() + (target_height // 2)
+            center_x, center_y = self.center_coords
             
             def _anim_step(step):
                 if step > steps:
@@ -108,13 +123,35 @@ class ModernDialog(tk.Toplevel):
             self.attributes("-alpha", 1.0)
     
     def _center_window(self, width, height):
-        """Center window on screen"""
+        """Center window relative to parent if visible, else screen"""
         self.update_idletasks()
+        
+        parent = self.master
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
-        x = (sw - width) // 2
-        y = (sh - height) // 2
-        self.geometry(f"{width}x{height}+{x}+{y}")
+        
+        if parent and parent.winfo_viewable():
+            # Center on parent window
+            pw = parent.winfo_width()
+            ph = parent.winfo_height()
+            px = parent.winfo_rootx()
+            py = parent.winfo_rooty()
+            
+            x = px + (pw - width) // 2
+            y = py + (ph - height) // 2
+        else:
+            # Fallback to screen center
+            x = (sw - width) // 2
+            y = (sh - height) // 2
+            
+        # Screen bounds clamping
+        if x < 0: x = 0
+        if y < 0: y = 0
+        if x + width > sw: x = sw - width
+        if y + height > sh: y = sh - height
+            
+        self.center_coords = (x + width // 2, y + height // 2)
+        self.geometry(f"{width}x{height}+{int(x)}+{int(y)}")
     
     def _apply_theme(self):
         """Apply theme to ttk widgets"""
@@ -159,7 +196,7 @@ class ModernDialog(tk.Toplevel):
 class ModernConfirmDialog(ModernDialog):
     """Modern confirmation dialog"""
     
-    def __init__(self, parent, title, message, width=450, height=250, icon="⚠", icon_color="#f39c12", yes_label="Yes", no_label="No"):
+    def __init__(self, parent, title, message, width=480, height=300, icon="⚠", icon_color="#f39c12", yes_label="Yes", no_label="No", accent_type="primary"):
         self.result = False
         super().__init__(parent, title, width, height)
         
@@ -189,46 +226,29 @@ class ModernConfirmDialog(ModernDialog):
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         btn_frame.pack(fill="x", pady=(0, 0))
         
-        yes_btn = tk.Button(
+        from gui.components.buttons import ModernButton
+        yes_btn = ModernButton(
             btn_frame,
             text=yes_label,
-            font=font.Font(family="Segoe UI", size=11, weight="bold"),
-            bg=self.theme_colors['button_bg'],
-            fg=self.theme_colors['button_fg'],
-            relief="flat",
-            bd=0,
-            activebackground=self.theme_colors['button_hover'],
-            activeforeground=self.theme_colors['button_fg'],
-            cursor="hand2",
             command=self._yes,
-            padx=32,
-            pady=10,
-            width=8
+            bg_color=self.theme_colors['button_bg'] if accent_type == "primary" else "#e74c3c",
+            hover_color=self.theme_colors['button_hover'] if accent_type == "primary" else "#c0392b",
+            width=140,
+            height=45
         )
         yes_btn.pack(side="right", padx=(12, 0))
-        yes_btn.bind("<Enter>", lambda e: yes_btn.config(bg=self.theme_colors['button_hover']))
-        yes_btn.bind("<Leave>", lambda e: yes_btn.config(bg=self.theme_colors['button_bg']))
         
-        no_btn = tk.Button(
+        no_btn = ModernButton(
             btn_frame,
             text=no_label,
-            font=font.Font(family="Segoe UI", size=11),
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg'],
-            relief="flat",
-            bd=1,
-            highlightbackground=self.theme_colors['border'],
-            highlightthickness=1,
-            activebackground=self.theme_colors['bg_secondary'],
-            activeforeground=self.theme_colors['fg'],
-            cursor="hand2",
             command=self._no,
-            padx=32,
-            pady=10,
-            width=8
+            bg_color="#333333" if self.theme_colors.get('bg') == "#121212" else "#e2e6ea",
+            hover_color="#4d4d4d" if self.theme_colors.get('bg') == "#121212" else "#dae0e5",
+            fg_color="white" if self.theme_colors.get('bg') == "#121212" else "#2c3e50",
+            width=120,
+            height=45
         )
         no_btn.pack(side="right")
-        no_btn.bind("<Leave>", lambda e: no_btn.config(bg=self.theme_colors['bg_card']))
         
         self.bind("<Return>", lambda e: self._yes())
         self.bind("<Escape>", lambda e: self._no())
@@ -251,26 +271,27 @@ class ModernInputDialog(ModernDialog):
     """
     Dialog for getting a string input.
     """
-    """
-    Dialog for getting a string input.
-    """
     def __init__(self, parent, title, prompt, password=False, width=450, height=None, allow_empty=True, ok_label="OK", danger=False, warning=None, validation_match=None, placeholder=None, show_strength=False, confirm_password=False, step=None, step_color=None):
-        # dynamic height based on prompt
         if height is None:
-            lines = prompt.count('\n') + 1
-            height = 360 + (lines * 25)
+            prompt_lines = prompt.count('\n') + 1
+            height = 220 + (prompt_lines * 35) # Increased baseline for more breathing room
             
         if not allow_empty or validation_match:
-            height += 40
+            height += 50
             
         if show_strength:
-            height += 80
+            height += 90
             
         if confirm_password:
-            height += 80
+            height += 90
+            
+        if warning:
+            w_lines = warning.count('\n') + 1
+            # Add significant height for warnings
+            height += 60 + (w_lines * 25)
             
         if step:
-            height += 20
+            height += 40
             
         self.prompt_text = prompt
         self.is_password = password
@@ -304,24 +325,28 @@ class ModernInputDialog(ModernDialog):
         title_label.pack(anchor="w", pady=(4, 8), padx=4)
         
         if warning:
+            # Scaled wrapping based on window width
+            wrap_val = self.width - 60 if hasattr(self, 'width') else 380
+            
             warn_lbl = tk.Label(
                 self.container,
                 text=warning,
-                font=font.Font(family="Segoe UI", size=9, weight="bold"),
+                font=font.Font(family="Segoe UI", size=10, weight="bold"),
                 bg=self.theme_colors['bg_secondary'],
-                fg="#f39c12", 
-                wraplength=380,
+                fg="#e67e22", # Use consistent Orange
+                wraplength=wrap_val,
                 justify="left"
             )
-            warn_lbl.pack(anchor="w", pady=(0, 8), padx=4)
+            warn_lbl.pack(anchor="w", pady=(0, 12), padx=4)
         
+        wrap_prompt = self.width - 60 if hasattr(self, 'width') else 380
         prompt_label = tk.Label(
             self.container,
             text=prompt,
             font=font.Font(family="Segoe UI", size=10),
             bg=self.theme_colors['bg_secondary'],
             fg=self.theme_colors['fg_secondary'],
-            wraplength=380,
+            wraplength=wrap_prompt,
             justify="left"
         )
         prompt_label.pack(anchor="w", pady=(0, 16), padx=4)
@@ -331,10 +356,10 @@ class ModernInputDialog(ModernDialog):
             bg=self.theme_colors['entry_bg'],
             highlightthickness=1,
             highlightbackground=self.theme_colors['border'],
-            highlightcolor=self.theme_colors['button_bg'],
+            highlightcolor=self.theme_colors.get('button_bg', '#00BCD4'),
             bd=0
         )
-        input_frame.pack(fill="x", pady=(0, 24), padx=4)
+        input_frame.pack(fill="x", pady=(0, 24), padx=4, ipady=4) # Added ipady to frame, not child
         
         self.error_label = tk.Label(
             self.container,
@@ -385,9 +410,9 @@ class ModernInputDialog(ModernDialog):
             self.toggle_btn = tk.Button(
                 input_frame,
                 text="👁",
-                font=("Segoe UI", 12),
+                font=("Segoe UI", 13), # Larger icon
                 bg=self.theme_colors['entry_bg'], 
-                fg=self.theme_colors['button_bg'], 
+                fg=self.theme_colors.get('button_bg', '#00BCD4'), 
                 bd=0,
                 relief="flat",
                 activebackground=self.theme_colors['entry_bg'],
@@ -395,7 +420,7 @@ class ModernInputDialog(ModernDialog):
                 cursor="hand2",
                 command=self._toggle_password
             )
-            self.toggle_btn.pack(side="right", padx=(0, 4))
+            self.toggle_btn.pack(side="right", padx=(4, 8)) # More padding
         
         if self.validation_match:
             self.status_icon = tk.Label(
@@ -434,14 +459,14 @@ class ModernInputDialog(ModernDialog):
                 highlightthickness=0,
                 show=entry_show
             )
-        self.input_entry.pack(side="left", fill="x", expand=True, ipady=4)
+        self.input_entry.pack(side="left", fill="x", expand=True, padx=(8, 0)) # Standard pack
         self.input_entry.focus_set()
 
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         btn_frame.pack(side="bottom", fill="x", pady=(10, 20)) 
         
         ok_bg = self.theme_colors['button_bg']
-        ok_fg = self.theme_colors['button_fg']
+        ok_fg = "#ffffff"
         ok_hover = self.theme_colors['button_hover']
         
         if self.danger:
@@ -449,45 +474,40 @@ class ModernInputDialog(ModernDialog):
             ok_fg = "#ffffff"
             ok_hover = "#c0392b"
 
-        self.ok_btn = tk.Button(
+        from gui.components.buttons import ModernButton
+        self.ok_btn = ModernButton(
             btn_frame,
             text=self.ok_label,
-            font=font.Font(family="Segoe UI", size=10, weight="bold"),
-            bg=ok_bg,
-            fg=ok_fg,
-            relief="flat",
-            bd=0,
-            activebackground=ok_hover,
-            activeforeground=ok_fg,
-            cursor="hand2",
             command=self._ok,
-            padx=20,
-            pady=6
+            bg_color=ok_bg,
+            hover_color=ok_hover,
+            width=200, # Balanced width
+            height=45
         )
-        self.ok_btn.pack(side="right", padx=0)
+        self.ok_btn.pack(side="right", padx=(10, 0)) # Add space between buttons
+        
+        self.disabled_bg = "#2a2a2a" if self.theme_colors.get('bg') == "#121212" else "#e0e0e0"
+        self.disabled_fg = "#666666" if self.theme_colors.get('bg') == "#121212" else "#a0a0a0"
         
         if self.validation_match:
-             self.ok_btn.config(state="disabled", bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg_secondary'])
+             self.ok_btn.set_state("disabled")
              self.input_var.trace_add("write", self._validate_input)
         
-        cancel_btn = tk.Button(
+        cancel_bg = "#3a3a3a" if self.theme_colors.get('bg') == "#121212" else "#e2e6ea"
+        cancel_hover = "#555555" if self.theme_colors.get('bg') == "#121212" else "#dae0e5"
+        cancel_fg = "white" if self.theme_colors.get('bg') == "#121212" else "#2c3e50"
+        
+        cancel_btn = ModernButton(
             btn_frame,
             text="Cancel",
-            font=font.Font(family="Segoe UI", size=10),
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg'],
-            relief="flat",
-            bd=1,
-            highlightbackground="#bdc3c7", 
-            highlightthickness=1,
-            activebackground="#e0e0e0", 
-            activeforeground="#000000",
-            cursor="hand2",
             command=self._cancel,
-            padx=16,
-            pady=6
+            bg_color="#333333" if self.theme_colors.get('bg') == "#121212" else "#e2e6ea",
+            hover_color="#4d4d4d" if self.theme_colors.get('bg') == "#121212" else "#dae0e5",
+            fg_color="white" if self.theme_colors.get('bg') == "#121212" else "#2c3e50",
+            width=120,
+            height=45
         )
-        cancel_btn.pack(side="right", padx=(0, 12))
+        cancel_btn.pack(side="right")
         
         if confirm_password:
             self.input_entry.bind("<Return>", lambda e: self._focus_confirm())
@@ -523,14 +543,14 @@ class ModernInputDialog(ModernDialog):
              self.input_entry.bind("<KeyPress>", check_caps, add="+")
              self.input_entry.bind("<FocusIn>", check_caps, add="+")
 
-        def set_border(color):
+        def set_border(color, thickness):
             try:
-                input_frame.config(highlightbackground=color)
+                input_frame.config(highlightbackground=color, highlightthickness=thickness)
             except:
                 pass
 
-        self.input_entry.bind("<FocusIn>", lambda e: set_border(self.theme_colors['button_bg']), add="+")
-        self.input_entry.bind("<FocusOut>", lambda e: set_border(self.theme_colors['border']), add="+")
+        self.input_entry.bind("<FocusIn>", lambda e: set_border(self.theme_colors.get('button_bg', '#00BCD4'), 1), add="+")
+        self.input_entry.bind("<FocusOut>", lambda e: set_border(self.theme_colors['border'], 1), add="+")
 
         if confirm_password:
             lbl = tk.Label(
@@ -580,7 +600,7 @@ class ModernInputDialog(ModernDialog):
             
             self.conf_entry.bind("<Return>", lambda e: self._ok())
             
-            self.ok_btn.config(state="disabled", bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg_secondary'])
+            self.ok_btn.set_state("disabled")
 
     def _validate_confirm(self, *args):
         """Ensure passwords match"""
@@ -588,16 +608,17 @@ class ModernInputDialog(ModernDialog):
         conf = self.conf_var.get()
         
         if not pwd or not conf:
-            self.ok_btn.config(state="disabled", bg=self.theme_colors['bg_card'])
+            self.ok_btn.set_state("disabled")
             self.conf_error_lbl.config(text="")
             return
 
         if pwd == conf:
-            self.ok_btn.config(state="normal", bg="#27ae60", fg="#ffffff")
-            self.conf_error_lbl.config(text="✅ Passwords match", fg="#27ae60")
+            self.ok_btn.set_state("normal")
+            self.ok_btn.set_colors("#27ae60", "#2ecc71")
+            self.conf_error_lbl.config(text="✓ Passwords match", fg="#27ae60")
         else:
-            self.ok_btn.config(state="disabled", bg=self.theme_colors['bg_card'])
-            self.conf_error_lbl.config(text="❌ Passwords do not match", fg="#e74c3c")
+            self.ok_btn.set_state("disabled")
+            self.conf_error_lbl.config(text="✕ Passwords do not match", fg="#e74c3c")
     
     def _validate_input(self, *args):
         """Validate input matches requirements"""
@@ -607,15 +628,17 @@ class ModernInputDialog(ModernDialog):
 
         if val == self.validation_match:
              bg_color = "#e74c3c" if self.danger else self.theme_colors['button_bg']
-             self.ok_btn.config(state="normal", bg=bg_color, fg="#ffffff", cursor="hand2")
+             hov_color = "#c0392b" if self.danger else self.theme_colors['button_hover']
+             self.ok_btn.set_state("normal")
+             self.ok_btn.set_colors(bg_color, hov_color)
              self.status_icon.config(text="✅", fg="#27ae60")
              self.input_entry.config(fg=self.theme_colors['fg'])
         else:
-             self.ok_btn.config(state="disabled", bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg_secondary'], cursor="arrow")
+             self.ok_btn.set_state("disabled")
              if val:
                 self.status_icon.config(text="❌", fg="#e74c3c")
              else:
-                self.status_icon.config(text="") # Clear if empty
+                self.status_icon.config(text="")
 
     def _update_strength(self, *args):
         """Update strength bar when password changes"""
@@ -628,11 +651,14 @@ class ModernInputDialog(ModernDialog):
         from core.utils import password_strength_score
         score = password_strength_score(pwd)
         
-        if score >= 80:
+        if score >= 85:
             strength_text = "Strong"
             color = "#27ae60"  
-        elif score >= 50:
-            strength_text = "Medium"
+        elif score >= 65:
+            strength_text = "Good"
+            color = "#3498db"
+        elif score >= 40:
+            strength_text = "Fair"
             color = "#f39c12"  
         else:
             strength_text = "Weak"
@@ -718,18 +744,18 @@ class OTPFrame(tk.Frame):
             entry = tk.Entry(
                 self,
                 textvariable=var,
-                font=font.Font(family="Segoe UI", size=20, weight="bold"),
-                bg=self.entry_bg,
+                font=font.Font(family="Segoe UI", size=22, weight="bold"), # Slightly larger
+                bg="#2a2a2a" if self.entry_bg == self.theme_bg else self.entry_bg, # Lighten if same as bg
                 fg=self.theme_fg,
                 insertbackground=self.theme_fg,
                 relief="flat",
-                highlightthickness=2,
+                highlightthickness=1,
                 highlightbackground=self.border_color,
                 highlightcolor=self.focus_color,
                 width=2,
                 justify="center"
             )
-            entry.pack(side="left", padx=4, ipady=8)
+            entry.pack(side="left", padx=6, ipady=10) # More padding
             self.digit_entries.append(entry)
             
             entry.bind("<KeyRelease>", lambda e, idx=i: self._on_key(e, idx))
@@ -824,7 +850,7 @@ class ModernOTPDialog(ModernDialog):
         self.ok_label = ok_label
         self.prompt_text = prompt
         self.initial_error = error_message
-        super().__init__(parent, title, 420, 380, step=step, step_color=step_color)
+        super().__init__(parent, title, 450, 480, step=step, step_color=step_color)
         
         title_lbl = tk.Label(
             self.container,
@@ -893,40 +919,29 @@ class ModernOTPDialog(ModernDialog):
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         btn_frame.pack(side="bottom", fill="x", pady=(0, 0))
         
-        self.ok_btn = tk.Button(
+        from gui.components.buttons import ModernButton
+        self.ok_btn = ModernButton(
             btn_frame,
             text=ok_label,
-            font=font.Font(family="Segoe UI", size=10, weight="bold"),
-            bg="#95a5a6", 
-            fg=self.theme_colors['button_fg'],
-            state="disabled", 
-            relief="flat",
-            bd=0,
-            activebackground=self.theme_colors['button_hover'],
-            activeforeground=self.theme_colors['button_fg'],
-            cursor="arrow", 
             command=self._ok,
-            padx=20,
-            pady=6
+            bg_color=self.theme_colors['button_bg'],
+            hover_color=self.theme_colors['button_hover'],
+            width=220,
+            height=45
         )
-        self.ok_btn.pack(side="right", padx=0)
+        self.ok_btn.pack(side="right")
+        self.ok_btn.set_state("disabled")
         
-        cancel_btn = tk.Button(
+        from gui.components.buttons import ModernButton
+        cancel_btn = ModernButton(
             btn_frame,
             text="Cancel",
-            font=font.Font(family="Segoe UI", size=10),
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg'],
-            relief="flat",
-            bd=1,
-            highlightbackground=self.theme_colors['border'],
-            highlightthickness=1,
-            activebackground=self.theme_colors['bg_secondary'],
-            activeforeground=self.theme_colors['fg'],
-            cursor="hand2",
             command=self._cancel,
-            padx=16,
-            pady=6
+            bg_color="#333333" if self.theme_colors.get('bg') == "#121212" else "#e2e6ea",
+            hover_color="#4d4d4d" if self.theme_colors.get('bg') == "#121212" else "#dae0e5",
+            fg_color="white" if self.theme_colors.get('bg') == "#121212" else "#2c3e50",
+            width=120,
+            height=45
         )
         cancel_btn.pack(side="right", padx=(0, 12))
         
@@ -953,17 +968,9 @@ class ModernOTPDialog(ModernDialog):
         """Enable/Disable verify button based on input length"""
         otp = self.otp_frame.get_otp()
         if len(otp) == 6:
-            self.ok_btn.config(
-                state="normal",
-                bg=self.theme_colors['button_bg'],
-                cursor="hand2"
-            )
+            self.ok_btn.set_state("normal")
         else:
-            self.ok_btn.config(
-                state="disabled",
-                bg="#95a5a6", 
-                cursor="arrow"
-            )
+            self.ok_btn.set_state("disabled")
 
     def _show_recovery_input(self, prefill=""):
         """Show a regular input for recovery codes"""
@@ -1002,11 +1009,11 @@ def ask_string(parent, title, prompt, password=False, allow_empty=True, ok_label
     return dialog.result
 
 
-def ask_yesno(parent, title, message, icon="⚠", icon_color="#f39c12", yes_label="Yes", no_label="No"):
+def ask_yesno(parent, title, message, icon="⚠", icon_color="#f39c12", yes_label="Yes", no_label="No", accent_type="primary"):
     """Modern replacement for messagebox.askyesno"""
     lines = message.count('\n') + 1
     height = max(380, 240 + (lines * 25))  
-    dlg = ModernConfirmDialog(parent, title, message, width=540, height=height, icon=icon, icon_color=icon_color, yes_label=yes_label, no_label=no_label)
+    dlg = ModernConfirmDialog(parent, title, message, width=480, height=height, icon=icon, icon_color=icon_color, yes_label=yes_label, no_label=no_label, accent_type=accent_type)
     parent.wait_window(dlg)
     return dlg.result
 
@@ -1026,7 +1033,7 @@ class ModernMessageDialog(ModernDialog):
             icon_text = "⚠"
             icon_color = "#f39c12"
         elif type == "success":
-            icon_text = "✅"
+            icon_text = "✓"
             icon_color = "#27ae60"
         elif type == "security":
             icon_text = "🛡️"
@@ -1055,21 +1062,15 @@ class ModernMessageDialog(ModernDialog):
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         btn_frame.pack(side="bottom", fill="x", pady=(24, 30)) 
         
-        ok_btn = tk.Button(
+        from gui.components.buttons import ModernButton
+        ok_btn = ModernButton(
             btn_frame,
             text=ok_label,
-            font=font.Font(family="Segoe UI", size=10, weight="bold"),
-            bg=self.theme_colors['button_bg'],
-            fg=self.theme_colors['button_fg'],
-            relief="flat",
-            bd=0,
-            activebackground=self.theme_colors['button_hover'],
-            activeforeground=self.theme_colors['button_fg'],
-            cursor="hand2",
             command=self.destroy,
-            padx=32,
-            pady=14,
-            width=12
+            bg_color=self.theme_colors['button_bg'],
+            hover_color=self.theme_colors['button_hover'],
+            width=140,
+            height=45
         )
         ok_btn.pack() 
         
@@ -1077,11 +1078,11 @@ class ModernMessageDialog(ModernDialog):
         self.bind("<Escape>", lambda e: self.destroy())
 
 
-def show_error(parent, title, message):
+def show_error(parent, title, message, ok_label="OK"):
     """Modern replacement for messagebox.showerror"""
     lines = message.count('\n') + 1
     height = max(360, 240 + (lines * 25)) 
-    dlg = ModernMessageDialog(parent, title, message, type="error", width=540, height=height)
+    dlg = ModernMessageDialog(parent, title, message, type="error", width=480, height=height, ok_label=ok_label)
     parent.wait_window(dlg)
 
 
@@ -1091,7 +1092,7 @@ class ModernGeneratedPasswordDialog(ModernDialog):
     def __init__(self, parent, password, icon="🔐", icon_color="#3498db"):
         self.result = False
         self.password = password
-        super().__init__(parent, "Generated Password", 500, 360)
+        super().__init__(parent, "Generated Password", width=500, height=420)
         
         content_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         content_frame.pack(fill="both", expand=True)
@@ -1162,39 +1163,27 @@ class ModernGeneratedPasswordDialog(ModernDialog):
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         btn_frame.pack(side="bottom", fill="x", pady=(0, 0))
         
-        yes_btn = tk.Button(
+        from gui.components.buttons import ModernButton
+        yes_btn = ModernButton(
             btn_frame,
             text="Copy & Auto-Clear",
-            font=font.Font(family="Segoe UI", size=11, weight="bold"),
-            bg=self.theme_colors['button_bg'],
-            fg=self.theme_colors['button_fg'],
-            relief="flat",
-            bd=0,
-            activebackground=self.theme_colors['button_hover'],
-            activeforeground=self.theme_colors['button_fg'],
-            cursor="hand2",
             command=self._yes,
-            padx=24,
-            pady=10
+            bg_color=self.theme_colors['button_bg'],
+            hover_color=self.theme_colors['button_hover'],
+            width=200,
+            height=45
         )
         yes_btn.pack(side="right", padx=(12, 0))
         
-        no_btn = tk.Button(
+        no_btn = ModernButton(
             btn_frame,
             text="Cancel",
-            font=font.Font(family="Segoe UI", size=11),
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg'],
-            relief="flat",
-            bd=1,
-            highlightbackground=self.theme_colors['border'],
-            highlightthickness=1,
-            activebackground=self.theme_colors['bg_secondary'],
-            activeforeground=self.theme_colors['fg'],
-            cursor="hand2",
             command=self._no,
-            padx=24,
-            pady=10
+            bg_color="#333333" if self.theme_colors.get('bg') == "#121212" else "#e2e6ea",
+            hover_color="#4d4d4d" if self.theme_colors.get('bg') == "#121212" else "#dae0e5",
+            fg_color="white" if self.theme_colors.get('bg') == "#121212" else "#2c3e50",
+            width=120,
+            height=45
         )
         no_btn.pack(side="right")
         
@@ -1232,7 +1221,7 @@ def show_info(parent, title, message, ok_label="OK", type="info"):
     """Modern replacement for messagebox.showinfo"""
     lines = message.count('\n') + 1
     height = max(360, 240 + (lines * 25)) 
-    dlg = ModernMessageDialog(parent, title, message, type=type, width=540, height=height, ok_label=ok_label)
+    dlg = ModernMessageDialog(parent, title, message, type=type, width=450, height=height, ok_label=ok_label)
     parent.wait_window(dlg)
 
 
@@ -1240,7 +1229,7 @@ def show_warning(parent, title, message, ok_label="OK"):
     """Modern replacement for messagebox.showwarning"""
     lines = message.count('\n') + 1
     height = max(360, 240 + (lines * 25)) 
-    dlg = ModernMessageDialog(parent, title, message, type="warning", width=540, height=height, ok_label=ok_label)
+    dlg = ModernMessageDialog(parent, title, message, type="warning", width=450, height=height, ok_label=ok_label)
     parent.wait_window(dlg)
 
 from gui.toast import show_toast

@@ -38,26 +38,33 @@ class StyledButton(tk.Button):
         if btn_type == "primary":
             return {
                 "bg": "#3498db", 
-                "fg": "#ffffff",
+                "fg": get_contrast_color("#3498db"),
                 "hover": "#5dade2" 
             }
         elif btn_type == "secondary":
+            is_dark = self.theme_colors.get('bg') == "#121212"
             return {
-                "bg": "#ecf0f1", 
-                "fg": "#2c3e50",
-                "hover": "#ffffff" 
+                "bg": "#333333" if is_dark else "#ecf0f1", 
+                "fg": "#e0e0e0" if is_dark else "#2c3e50",
+                "hover": "#4d4d4d" if is_dark else "#bdc3c7" 
             }
         elif btn_type == "danger":
              return {
                 "bg": "#e74c3c", 
-                "fg": "#ffffff",
+                "fg": get_contrast_color("#e74c3c"),
                 "hover": "#ec7063" 
             }
         elif btn_type == "success":
              return {
                 "bg": "#2ecc71", 
-                "fg": "#ffffff",
+                "fg": get_contrast_color("#2ecc71"),
                 "hover": "#58d68d" 
+            }
+        elif btn_type == "warning":
+             return {
+                "bg": "#e67e22", 
+                "fg": get_contrast_color("#e67e22"),
+                "hover": "#d35400" 
             }
         else: 
             return {
@@ -102,45 +109,74 @@ class GradientButton(tk.Canvas):
     def _on_press(self, e): pass
     def _on_release(self, e): pass
 
+def get_contrast_color(bg_color, root_win=None):
+    """
+    Returns 'white' or 'black' based on the luminance of the hex_color.
+    Used for ensuring text readability on varying button backgrounds.
+    """
+    if not bg_color or not isinstance(bg_color, str):
+        return "white"
+        
+    try:
+        if not bg_color.startswith("#"):
+            if root_win:
+                r, g, b = root_win.winfo_rgb(bg_color)
+                r, g, b = r // 256, g // 256, b // 256
+            else:
+                 if bg_color.lower() in ["white", "yellow", "cyan", "lightblue"]: return "black"
+                 return "white" 
+        else:
+            h = bg_color.lstrip("#")
+            if len(h) == 3:
+                h = "".join([c*2 for c in h])
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            
+        luminance = (0.299 * r + 0.587 * g + 0.114 * b)
+        return "black" if luminance > 160 else "white"
+    except:
+        return "white"
+
 
 class ModernButton(tk.Canvas):
     """
     Modern Pill-Shaped Button with animations.
     Uses PIL for perfect anti-aliased rounded corners.
     """
-    def __init__(self, parent, text, command=None, image=None, bg_color="#3498db", hover_color="#2980b9", fg_color="white", width=220, height=50, font_size=11, parent_bg=None, shape="pill"):
+    def __init__(self, parent, text, command=None, image=None, bg_color="#3498db", hover_color="#2980b9", fg_color="auto", width=220, height=50, font_size=11, parent_bg=None, shape="pill"):
         if parent_bg is None:
             try:
-                parent_bg = parent.cget('bg')
+                from gui.theme import get_theme_colors, get_theme
+                theme = get_theme()
+                colors = get_theme_colors(theme)
+                parent_bg = colors.get('bg_secondary', "#1e1e1e")
             except:
-                try:
-                    parent_bg = parent['background']
-                except:
-                    parent_bg = "#1e1e1e" 
+                parent_bg = "#1e1e1e" 
 
         self.width = scale(width)
         self.height = scale(height)
-        self.canvas_w = self.width + 2
-        self.canvas_h = self.height + 2
+        self.canvas_w = self.width
+        self.canvas_h = self.height
 
         super().__init__(parent, width=self.canvas_w, height=self.canvas_h, bg=parent_bg, 
                          highlightthickness=0, borderwidth=0, bd=0, cursor="hand2")
         self.command = command
         self.bg_color = bg_color
         self.hover_color = hover_color
-        self.fg_color = fg_color
         self.shape = shape
+        
+        if fg_color == "auto":
+             self.fg_color = get_contrast_color(bg_color, parent.winfo_toplevel())
+        else:
+             self.fg_color = fg_color
         
         self.text = text
         self.image = image
         self.font = ("Segoe UI", font_size, "bold")
         
         self.is_hovering = False
+        self.is_disabled = False
         
-        self._normal_bg = self._create_pil_bg(self.bg_color)
-        self._hover_bg = self._create_pil_bg(self.hover_color)
-        self._pressed_bg = self._create_pil_bg("#ffffff")
-        
+        self._generate_images()
         self.render()
         
         self.bind("<Enter>", self.on_enter)
@@ -149,6 +185,20 @@ class ModernButton(tk.Canvas):
         
         self.tag_bind("action", "<Enter>", self.on_enter)
         self.tag_bind("action", "<Leave>", self.on_leave)
+
+    def _generate_images(self):
+        self._normal_bg = self._create_pil_bg(self.bg_color)
+        self._hover_bg = self._create_pil_bg(self.hover_color)
+        
+        try:
+             self._pressed_bg = self._create_pil_bg(self._get_darker_color(self.bg_color, 0.7))
+        except:
+             self._pressed_bg = self._create_pil_bg("#1a1a1a")
+        
+        from PIL import Image, ImageEnhance
+        w, h = self.width, self.height
+        
+        self._disabled_bg = self._create_pil_bg("#2b2b2b" if self.bg_color != "#2b2b2b" else "#1a1a1a")
 
     def _create_pil_bg(self, hex_color):
         from PIL import Image, ImageDraw, ImageTk
@@ -173,21 +223,45 @@ class ModernButton(tk.Canvas):
         img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0)) 
         draw = ImageDraw.Draw(img)
         
+        inset = 4
         if self.shape in ["rect", "square"]:
-            draw.rectangle([0, 0, sw, sh], fill=(*btn_rgb, 255))
+            draw.rectangle([inset, inset, sw-inset-1, sh-inset-1], fill=(*btn_rgb, 255))
         else:
-            draw.rounded_rectangle([0, 0, sw, sh], radius=sh//2, fill=(*btn_rgb, 255))
+            draw.rounded_rectangle([inset, inset, sw-inset-1, sh-inset-1], radius=(sh-inset*2)//2, fill=(*btn_rgb, 255))
             
         img = img.resize((w, h), Image.LANCZOS)
         return ImageTk.PhotoImage(img)
+
+    def _get_darker_color(self, hex_color, factor=0.8):
+        """Helper to darken a hex color by a factor (0-1)"""
+        if not hex_color.startswith("#"):
+             try:
+                 rgb = self.winfo_rgb(hex_color)
+                 r, g, b = rgb[0]//256, rgb[1]//256, rgb[2]//256
+             except:
+                 return "#1a1a1a"
+        else:
+             hex_color = hex_color.lstrip("#")
+             if len(hex_color) == 3:
+                 hex_color = "".join([c*2 for c in hex_color])
+             r, g, b = tuple(int(hex_color[i:i+2], 16) for i in (0, 2, 4))
+        
+        r = int(r * factor)
+        g = int(g * factor)
+        b = int(b * factor)
+        
+        return f"#{max(0, r):02x}{max(0, g):02x}{max(0, b):02x}"
 
     def render(self):
         self.delete("all")
         w, h = self.canvas_w, self.canvas_h
         
-        self.bg_id = self.create_image(w/2, h/2, image=self._normal_bg, tags="action")
+        bg_image = self._disabled_bg if self.is_disabled else self._normal_bg
+        self.bg_id = self.create_image(0, 0, image=bg_image, anchor="nw", tags="action")
         
-        cx, cy = w/2, h/2
+        cx, cy = self.canvas_w/2, self.canvas_h/2
+        
+        text_color = "#888888" if self.is_disabled else self.fg_color
         
         if self.image:
              try:
@@ -210,20 +284,23 @@ class ModernButton(tk.Canvas):
              text_x = start_x + icon_w + gap
              
              self.icon_id = self.create_image(icon_x, cy, image=self.image, anchor="center", tags="action")
-             self.text_id = self.create_text(text_x, cy, text=self.text, fill=self.fg_color, font=self.font, anchor="w", tags="action")
+             self.text_id = self.create_text(text_x, cy, text=self.text, fill=text_color, font=self.font, anchor="w", tags="action")
         else:
-             self.text_id = self.create_text(cx, cy, text=self.text, fill=self.fg_color, font=self.font, tags="action")
+             self.text_id = self.create_text(cx, cy, text=self.text, fill=text_color, font=self.font, tags="action")
 
     def on_enter(self, e=None):
+        if self.is_disabled: return
         self.is_hovering = True
         self.itemconfig(self.bg_id, image=self._hover_bg)
 
     def on_leave(self, e=None):
+        if self.is_disabled: return
         self.is_hovering = False
         self.itemconfig(self.bg_id, image=self._normal_bg)
             
     def on_click(self, e=None):
-        # Ripple Effect Match
+        if self.is_disabled: return
+        
         self.itemconfig(self.bg_id, image=self._pressed_bg)
         if hasattr(self, 'text_id'):
             self.itemconfig(self.text_id, fill=self.bg_color)
@@ -240,6 +317,30 @@ class ModernButton(tk.Canvas):
                 self.command()
 
         self.after(100, restore)
+
+    def set_state(self, state):
+        """Change button state: 'normal' or 'disabled'"""
+        self.is_disabled = (state == "disabled")
+        self.config(cursor="arrow" if self.is_disabled else "hand2")
+        self.render()
+
+    def set_colors(self, bg_color, hover_color=None):
+        """Update button colors dynamically"""
+        self.bg_color = bg_color
+        if hover_color:
+            self.hover_color = hover_color
+        self._generate_images()
+        self.render()
+        
+    def config_fg(self, color):
+        """Update text/icon color dynamically"""
+        self.fg_color = color
+        self.render()
+        
+    def config_text(self, text):
+        """Update button text dynamically"""
+        self.text = text
+        self.render()
         
     def _draw(self):
         self.delete("all")

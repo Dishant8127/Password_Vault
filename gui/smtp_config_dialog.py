@@ -21,7 +21,7 @@ class NotificationConfigDialog(ModernDialog):
     """
     def __init__(self, parent, fernet):
         self.fernet = fernet
-        super().__init__(parent, "Notification Settings", width=550, height=500)
+        super().__init__(parent, "Notification Settings", width=550, height=480) # Increased height
         
         self.current_email = get_alert_email()
         self.is_authorized = False if self.current_email else True
@@ -46,12 +46,16 @@ class NotificationConfigDialog(ModernDialog):
             bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg']
         ).pack(anchor="w")
         
+        is_configured = bool(self.current_email)
+        status_text  = f"● {self.current_email}" if is_configured else "● Not Configured"
+        status_color = "#27ae60" if is_configured else "#e74c3c"
+        
         self.curr_val_lbl = tk.Label(
             status_frame, 
-            text=self.current_email if self.current_email else "Not Configured",
-            font=("Segoe UI", 10),
+            text=status_text,
+            font=("Segoe UI", 10, "bold"),
             bg=self.theme_colors['bg_secondary'], 
-            fg=self.theme_colors['fg_secondary']
+            fg=status_color
         )
         self.curr_val_lbl.pack(anchor="w", pady=(0, 8))
         
@@ -80,49 +84,77 @@ class NotificationConfigDialog(ModernDialog):
         ).pack(anchor="w", pady=(0, 4))
         
         self.new_email_var = tk.StringVar()
-        self.entry = ttk.Entry(self.new_frame, textvariable=self.new_email_var, font=("Segoe UI", 12))
-        self.entry.pack(fill="x", pady=(0, 8), ipady=6)
+        entry_frame = tk.Frame(
+            self.new_frame, bg=self.theme_colors['entry_bg'],
+            highlightthickness=1, highlightbackground=self.theme_colors['border'], bd=0
+        )
+        entry_frame.pack(fill="x", pady=(0, 8))
+        
+        self.entry = tk.Entry(
+            entry_frame, textvariable=self.new_email_var,
+            font=("Segoe UI", 11),
+            bg=self.theme_colors['entry_bg'], fg=self.theme_colors['fg'],
+            insertbackground=self.theme_colors['fg'],
+            relief="flat", highlightthickness=0
+        )
+        self.entry.pack(fill="x", expand=True, padx=10, ipady=8)
+        
+        # Placeholder
+        PLACEHOLDER = "e.g. user@gmail.com"
+        self.entry.insert(0, PLACEHOLDER)
+        self.entry.config(fg=self.theme_colors['fg_secondary'])
+        def _on_focus_in(e):
+            if self.new_email_var.get() == PLACEHOLDER:
+                self.entry.delete(0, "end")
+                self.entry.config(fg=self.theme_colors['fg'])
+            entry_frame.config(highlightbackground=self.theme_colors.get('button_bg', '#00BCD4'), highlightthickness=1) # Thin focus border
+        def _on_focus_out(e):
+            if not self.new_email_var.get():
+                self.entry.insert(0, PLACEHOLDER)
+                self.entry.config(fg=self.theme_colors['fg_secondary'])
+            entry_frame.config(highlightbackground=self.theme_colors['border'], highlightthickness=1)
+        self.entry.bind("<FocusIn>", _on_focus_in)
+        self.entry.bind("<FocusOut>", _on_focus_out)
         self.entry.bind("<Return>", lambda e: self._verify_and_save_new())
         
-        self.save_btn = tk.Button(
+        from gui.components.buttons import ModernButton
+        self.save_btn = ModernButton(
             self.new_frame,
             text="Verify & Save New Email",
-            font=("Segoe UI", 10, "bold"),
-            bg=self.theme_colors['button_bg'],
-            fg=self.theme_colors['button_fg'],
-            relief="flat",
             command=self._verify_and_save_new,
-            padx=20, pady=8,
-            state="normal"
+            bg_color=self.theme_colors['button_bg'],
+            hover_color=self.theme_colors['button_hover'],
+            fg_color="#ffffff",
+            width=280,
+            height=45
         )
-        self.save_btn.pack(fill="x")
+        self.save_btn.pack(pady=10)
         
         if not self.current_email:
             self.new_frame.pack(fill="x", pady=10)
 
         ttk.Separator(self.container, orient="horizontal").pack(fill="x", pady=20)
         
-        tk.Button(
+        from gui.components.buttons import ModernButton
+        smtp_btn = ModernButton(
             self.container,
             text="⚙️ Configure SMTP Sender (Gmail)",
-            font=("Segoe UI", 9),
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg'],
-            relief="flat",
-            bd=1,
-            highlightbackground=self.theme_colors['border'],
-            highlightthickness=1,
             command=self._open_smtp_config,
-            padx=12, pady=8
-        ).pack(fill="x")
+            bg_color="#333333" if self.theme_colors.get('bg') == "#121212" else "#e2e6ea",
+            hover_color="#4d4d4d" if self.theme_colors.get('bg') == "#121212" else "#dae0e5",
+            fg_color=self.theme_colors['fg'],
+            width=320,
+            height=45
+        )
+        smtp_btn.pack(pady=(10, 0))
         
         tk.Label(
             self.container,
             text="Used for sending security alerts and backups.",
-            font=("Segoe UI", 8),
+            font=("Segoe UI", 9, "italic"),
             bg=self.theme_colors['bg_secondary'],
             fg=self.theme_colors['fg_secondary']
-        ).pack(pady=(2, 0))
+        ).pack(pady=(6, 20)) # Added bottom padding to prevent clipping
 
     def _start_old_email_verification(self):
         """Step 1: Verify ownership of OLD email"""
@@ -199,7 +231,8 @@ class NotificationConfigDialog(ModernDialog):
             return
             
         code = str(secrets.randbelow(1000000)).zfill(6)
-        self.save_btn.config(text="⏳ Sending Verification...", state="disabled")
+        self.save_btn.config_text("⏳ Sending Verification...")
+        self.save_btn.set_state("disabled")
         
         def send():
             try:
@@ -208,7 +241,7 @@ class NotificationConfigDialog(ModernDialog):
             except Exception as e:
                 self.after(0, lambda: show_error(self, "Error", f"Failed to send verification to new email: {e}"))
             finally:
-                self.after(0, lambda: self.save_btn.config(text="Verify & Save New Email", state="normal"))
+                self.after(0, lambda: [self.save_btn.config_text("Verify & Save New Email"), self.save_btn.set_state("normal")])
                 
         threading.Thread(target=send, daemon=True).start()
         
@@ -268,7 +301,7 @@ class SmtpConfigDialog(ModernDialog):
     
     def __init__(self, parent, fernet):
         self.fernet = fernet
-        super().__init__(parent, "Configure Sender (SMTP)", width=600, height=580)
+        super().__init__(parent, "Configure Sender (SMTP)", width=600, height=520) # Increased height
         
         header_lbl = tk.Label(
             self.container,
@@ -279,15 +312,18 @@ class SmtpConfigDialog(ModernDialog):
         )
         header_lbl.pack(anchor="w", pady=(0, 4))
         
-        desc_lbl = tk.Label(
-            self.container,
-            text="This account will be used to SEND emails.\nRequires Gmail App Password.",
-            font=font.Font(family="Segoe UI", size=10),
-            bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['fg_secondary'],
-            justify="left"
-        )
-        desc_lbl.pack(anchor="w", pady=(0, 20))
+        is_dark = self.theme_colors.get('bg') == "#121212"
+        info_bg  = "#1a3a5a" if is_dark else "#e8f4fd"
+        info_fg  = "#5dade2" if is_dark else "#2471a3"
+        info_frame = tk.Frame(self.container, bg=info_bg, padx=10, pady=6)
+        info_frame.pack(fill="x", pady=(0, 16))
+        tk.Label(
+            info_frame,
+            text="ℹ  This account will be used to send security alert emails.\n    Requires a Gmail App Password — not your regular password.",
+            font=font.Font(family="Segoe UI", size=9),
+            bg=info_bg, fg=info_fg,
+            justify="left", anchor="w"
+        ).pack(fill="x")
         
         form_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         form_frame.pack(fill="x", pady=(0, 20))
@@ -299,8 +335,34 @@ class SmtpConfigDialog(ModernDialog):
         ).pack(anchor="w", pady=(0, 4))
         
         self.email_var = tk.StringVar()
-        self.email_entry = ttk.Entry(form_frame, textvariable=self.email_var, font=("Segoe UI", 10))
-        self.email_entry.pack(fill="x", pady=(0, 12))
+        email_frame = tk.Frame(
+            form_frame, bg=self.theme_colors['entry_bg'],
+            highlightthickness=1, highlightbackground=self.theme_colors['border'], bd=0
+        )
+        email_frame.pack(fill="x", pady=(0, 12))
+        self.email_entry = tk.Entry(
+            email_frame, textvariable=self.email_var,
+            font=("Segoe UI", 10),
+            bg=self.theme_colors['entry_bg'], fg=self.theme_colors['fg'],
+            insertbackground=self.theme_colors['fg'],
+            relief="flat", highlightthickness=0
+        )
+        self.email_entry.pack(fill="x", padx=8, ipady=7)
+        EMAIL_PH = "e.g. yourname@gmail.com"
+        self.email_entry.insert(0, EMAIL_PH)
+        self.email_entry.config(fg=self.theme_colors['fg_secondary'])
+        def _email_fi(e):
+            if self.email_var.get() == EMAIL_PH:
+                self.email_entry.delete(0, "end")
+                self.email_entry.config(fg=self.theme_colors['fg'])
+            email_frame.config(highlightbackground=self.theme_colors.get('button_bg', '#00BCD4'), highlightthickness=2)
+        def _email_fo(e):
+            if not self.email_var.get():
+                self.email_entry.insert(0, EMAIL_PH)
+                self.email_entry.config(fg=self.theme_colors['fg_secondary'])
+            email_frame.config(highlightbackground=self.theme_colors['border'], highlightthickness=1)
+        self.email_entry.bind("<FocusIn>", _email_fi)
+        self.email_entry.bind("<FocusOut>", _email_fo)
         
         tk.Label(
             form_frame, text="App Password (16 chars):", 
@@ -328,14 +390,16 @@ class SmtpConfigDialog(ModernDialog):
         tk.Label(
             form_frame,
             text="🔒 App passwords are stored encrypted and never emailed.",
-            font=("Segoe UI", 8),
+            font=("Segoe UI", 10),
             bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['fg_secondary'],
+            fg="#5dade2",
             anchor="w"
-        ).pack(fill="x", pady=(4, 0))
+        ).pack(fill="x", pady=(8, 0))
 
         curr_user, curr_pass = get_smtp_credentials(self.fernet)
-        if curr_user: self.email_var.set(curr_user)
+        if curr_user:
+            self.email_var.set(curr_user)
+            self.email_entry.config(fg=self.theme_colors['fg'])
         if curr_pass: self.pwd_var.set(curr_pass)
         
         self.status_lbl = tk.Label(
@@ -347,26 +411,41 @@ class SmtpConfigDialog(ModernDialog):
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
         btn_frame.pack(side="bottom", fill="x")
         
-        self.test_btn = tk.Button(
-            btn_frame, text="Test Connection (Verify Login)",
-            font=("Segoe UI", 10), bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg'],
-            relief="flat", bd=1, highlightthickness=1,
-            command=self._test_connection, padx=16, pady=8
+        from gui.components.buttons import ModernButton
+        self.test_btn = ModernButton(
+            btn_frame,
+            text="🔗 Test Connection",
+            command=self._test_connection,
+            bg_color="#333333" if self.theme_colors.get('bg') == "#121212" else "#e2e6ea",
+            hover_color="#4d4d4d" if self.theme_colors.get('bg') == "#121212" else "#dae0e5",
+            fg_color=self.theme_colors['fg'],
+            width=180,
+            height=45
         )
         self.test_btn.pack(side="left")
         
-        self.save_btn = tk.Button(
-            btn_frame, text="Save Sender",
-            font=("Segoe UI", 10, "bold"), bg=self.theme_colors['button_bg'], fg=self.theme_colors['button_fg'],
-            relief="flat", command=self._save, padx=20, pady=8
+        self.save_btn = ModernButton(
+            btn_frame,
+            text="💾 Save Sender",
+            command=self._save,
+            bg_color=self.theme_colors['button_bg'],
+            hover_color=self.theme_colors['button_hover'],
+            width=160,
+            height=45
         )
         self.save_btn.pack(side="right")
         
-        tk.Button(
-            btn_frame, text="Close", font=("Segoe UI", 10),
-            bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg'],
-            relief="flat", command=self.destroy, padx=12, pady=8
-        ).pack(side="right", padx=8)
+        cancel_btn = ModernButton(
+            btn_frame,
+            text="Close",
+            command=self.destroy,
+            bg_color="#333333" if self.theme_colors.get('bg') == "#121212" else "#e2e6ea",
+            hover_color="#4d4d4d" if self.theme_colors.get('bg') == "#121212" else "#dae0e5",
+            fg_color=self.theme_colors['fg'],
+            width=100,
+            height=45
+        )
+        cancel_btn.pack(side="right", padx=12)
 
     def _toggle_password(self):
         self.show_pwd = not self.show_pwd
@@ -386,7 +465,7 @@ class SmtpConfigDialog(ModernDialog):
             return
             
         self.status_lbl.config(text="⏳ Verifying Login...", fg=self.theme_colors['fg'])
-        self.test_btn.config(state="disabled")
+        self.test_btn.set_state("disabled")
         
         def run_test():
             try:
@@ -402,7 +481,7 @@ class SmtpConfigDialog(ModernDialog):
                 else:
                      self._update_status(f"❌ Failed: {err_msg[:30]}...", "#e74c3c")
             finally:
-                self.after(0, lambda: self.test_btn.config(state="normal"))
+                self.after(0, lambda: self.test_btn.set_state("normal"))
                 
         threading.Thread(target=run_test, daemon=True).start()
         

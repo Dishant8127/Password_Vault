@@ -6,10 +6,14 @@ from core.backup import (
     rotate_backups,
     export_encrypted_file,
     import_encrypted_file,
+    Requires2FAError,
+    Invalid2FAError
 )
 
 from gui.vault_actions import refresh_list
 from gui.toast import show_toast
+from gui.auth_controller import verify_user_identity
+from gui.modern_dialogs import ModernOTPDialog
 
 
 # -----------------------------------------------------
@@ -18,6 +22,7 @@ from gui.toast import show_toast
 def manual_backup(self):
     if self.fake_mode:
         return
+
     try:
         path = auto_export_backup(self.fernet)
         rotate_backups(BACKUP_DIR, BACKUP_KEEP)
@@ -86,13 +91,62 @@ def gui_import(self):
 
     try:
         count = import_encrypted_file(self.fernet, infile)
+        
         refresh_list(self)
+        try:
+            auto_export_backup(self.fernet)
+            rotate_backups(BACKUP_DIR, BACKUP_KEEP)
+        except:
+            pass
+            
         show_toast(
             self.root,
             f"✅ Imported {count} entries",
             "success",
             duration=3000
         )
+    except Requires2FAError:
+        otp_dlg = ModernOTPDialog(
+            self.root,
+            "Backup is 2FA Protected",
+            "This backup requires 2FA to be imported.\nEnter its 6-digit OTP or a Recovery Code:"
+        )
+        self.root.wait_window(otp_dlg)
+        otp = otp_dlg.result
+        
+        if not otp:
+            return
+            
+        try:
+            count = import_encrypted_file(self.fernet, infile, otp_code=otp)
+            refresh_list(self)
+            try:
+                auto_export_backup(self.fernet)
+                rotate_backups(BACKUP_DIR, BACKUP_KEEP)
+            except:
+                pass
+                
+            show_toast(
+                self.root,
+                f"✅ Imported {count} entries",
+                "success",
+                duration=3000
+            )
+        except Invalid2FAError:
+            show_toast(
+                self.root,
+                "❌ Invalid backup OTP code.",
+                "warning",
+                duration=4000
+            )
+        except Exception as e:
+            show_toast(
+                self.root,
+                f"❌ Import failed: {str(e)[:50]}",
+                "warning",
+                duration=4000
+            )
+            
     except Exception as e:
         show_toast(
             self.root,

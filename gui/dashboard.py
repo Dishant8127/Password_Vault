@@ -202,8 +202,11 @@ class DashboardScreen:
         self.icon_fav_small = load_icon("icon_favorite.png", size=(24, 24))
         self.icon_backup_small = load_icon("icon_backup.png", size=(24, 24))
         
-        toplevel = self.root.winfo_toplevel()
-        toplevel.title("Password_Vault - Dashboard")
+        self.icon_morning = load_icon("greeting_sunrise.png", size=(48, 48))
+        self.icon_afternoon = load_icon("greeting_sunny.png", size=(48, 48))
+        self.icon_evening = load_icon("greeting_moon.png", size=(48, 48))
+        
+
         
         self.root.configure(bg=self.theme_colors['bg_secondary'])
         
@@ -226,27 +229,36 @@ class DashboardScreen:
         greeting_text_frame = tk.Frame(header_frame, bg=self.theme_colors['bg_secondary'])
         greeting_text_frame.pack(side="left", fill="x", expand=True)
 
+        greeting_container = tk.Frame(greeting_text_frame, bg=self.theme_colors['bg_secondary'])
+        greeting_container.pack(anchor="w")
+
         username = get_username()
-        greeting_font = font.Font(family="Segoe UI", size=28, weight="bold")
-        if self.icon_hand:
-            greeting_label = tk.Label(
-                greeting_text_frame,
-                text=f"Welcome back, {username} ",
-                image=self.icon_hand,
-                compound="right",
-                font=greeting_font,
-                bg=self.theme_colors['bg_secondary'],
-                fg=self.theme_colors['fg']
-            )
+        hour = datetime.now().hour
+        if hour < 12:
+            greeting_text = f"Good Morning, {username}"
+            greeting_icon = self.icon_morning
+        elif hour < 17:
+            greeting_text = f"Good Afternoon, {username}"
+            greeting_icon = self.icon_afternoon
         else:
-            greeting_label = tk.Label(
-                greeting_text_frame,
-                text=f"Welcome back, {username} 👋",
-                font=greeting_font,
-                bg=self.theme_colors['bg_secondary'],
-                fg=self.theme_colors['fg']
-            )
-        greeting_label.pack(anchor="w")
+            greeting_text = f"Good Evening, {username}"
+            greeting_icon = self.icon_evening
+
+        greeting_font = font.Font(family="Segoe UI", size=26, weight="bold")
+        tk.Label(
+            greeting_container,
+            text=greeting_text,
+            font=greeting_font,
+            bg=self.theme_colors['bg_secondary'],
+            fg=self.theme_colors['fg']
+        ).pack(side="left")
+
+        tk.Label(
+            greeting_container,
+            image=greeting_icon if greeting_icon else None,
+            bg=self.theme_colors['bg_secondary']
+        ).pack(side="left", padx=(10, 0))
+
         
         subtitle_frame = tk.Frame(greeting_text_frame, bg=self.theme_colors['bg_secondary'])
         subtitle_frame.pack(anchor="w", pady=(4, 0))
@@ -261,30 +273,6 @@ class DashboardScreen:
         )
         subtitle_label.pack(side="left")
         
-        dot_label = tk.Label(
-            subtitle_frame,
-            text="•",
-            font=("Segoe UI", 12),
-            bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['fg_secondary']
-        )
-        dot_label.pack(side="left", padx=10)
-        
-        try:
-            from core.prefs import get_last_login
-            last_login_text = get_last_login()
-        except ImportError:
-             last_login_text = "Just now"
-             
-        last_login_label = tk.Label(
-            subtitle_frame,
-            text=f"Last login: {last_login_text}",
-            font=("Segoe UI", 10),
-            bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['fg_secondary']
-        )
-        last_login_label.pack(side="left")
-        
         
         divider1 = tk.Frame(inner_padding, bg=self.theme_colors['border'], height=1)
         divider1.pack(fill="x", pady=(20, 0))
@@ -292,6 +280,13 @@ class DashboardScreen:
         cards_frame = tk.Frame(inner_padding, bg=self.theme_colors['bg_secondary'])
         cards_frame.pack(fill="both", expand=True)
         
+        last_backup_str = self.stats["last_backup"]
+        if last_backup_str != "Never":
+            if "day" in last_backup_str and int(last_backup_str.split(" ")[0]) >= 7:
+                last_backup_str += " ⚠️"
+        else:
+            last_backup_str += " ⚠️"
+
         cards = [
             {
                 "icon": "🔐",
@@ -305,20 +300,22 @@ class DashboardScreen:
                 "image": self.icon_weak,
                 "title": "Weak Passwords",
                 "value": str(self.stats["weak_passwords"]),
-                "color": "#e74c3c"
+                "color": "#e74c3c",
+                "empty_msg": "Great! No weak passwords 🎉" if self.stats["weak_passwords"] == 0 else ""
             },
             {
                 "icon": "⭐",
                 "image": self.icon_fav,
                 "title": "Favorites",
                 "value": str(self.stats["favorites"]),
-                "color": "#f39c12"
+                "color": "#f39c12",
+                "empty_msg": "Add some favorites ⭐" if self.stats["favorites"] == 0 else ""
             },
             {
                 "icon": "⛅",
                 "image": self.icon_backup,
                 "title": "Last Backup",
-                "value": self.stats["last_backup"],
+                "value": last_backup_str,
                 "color": "#27ae60"
             }
         ]
@@ -335,7 +332,6 @@ class DashboardScreen:
         cards_frame.grid_columnconfigure(0, weight=1)
         cards_frame.grid_columnconfigure(1, weight=1)
         
-        # -----------------------------------------------
         old_count = self.stats.get("old_passwords", 0)
         from core.config import PASSWORD_AGE_LIMIT_DAYS
         
@@ -642,7 +638,7 @@ class DashboardScreen:
         )
         
         content = tk.Frame(card, bg=self.theme_colors['bg_card'], padx=scale(24), pady=scale(24), cursor="hand2")
-        content.pack(fill="both", expand=True)
+        content.pack(expand=True, anchor="center")
         
         if card_data.get("image"):
             icon_label = tk.Label(
@@ -660,25 +656,19 @@ class DashboardScreen:
                 bg=self.theme_colors['bg_card'],
                 cursor="hand2"
             )
-        icon_label.pack(anchor="w", pady=(0, scale(12)))
+        icon_label.pack(anchor="center", pady=(0, scale(8)))
         
-        value_font = font.Font(family="Segoe UI", size=36, weight="bold")
+        value_font = font.Font(family="Segoe UI", size=24, weight="bold")
         value_label = tk.Label(
             content,
             text="0",
             font=value_font,
             bg=self.theme_colors['bg_card'],
-            fg=card_data["color"],
+            fg=self.theme_colors['fg'],
             cursor="hand2"
         )
-        value_label.pack(anchor="w", pady=(0, scale(4)))
+        value_label.pack(anchor="center", pady=(0, scale(4)))
         
-        target_val = card_data["value"]
-        if target_val.isdigit():
-             self._animate_count(value_label, 0, int(target_val))
-        else:
-             value_label.config(text=target_val)
-
         title_font = font.Font(family="Segoe UI", size=11)
         title_label = tk.Label(
             content,
@@ -686,9 +676,19 @@ class DashboardScreen:
             font=title_font,
             bg=self.theme_colors['bg_card'],
             fg=self.theme_colors['fg_secondary'],
-            cursor="hand2"
+            cursor="hand2",
+            wraplength=scale(250)
         )
-        title_label.pack(anchor="w")
+        title_label.pack(anchor="center")
+
+        target_val = card_data["value"]
+        if card_data.get("empty_msg") and target_val == "0":
+            value_label.config(text="0", fg=self.theme_colors['fg'])
+            title_label.config(text=card_data["empty_msg"], fg="#27ae60" if "Weak" in card_data["title"] else self.theme_colors['fg_secondary'], font=font.Font(family="Segoe UI", size=11, weight="bold"))
+        elif target_val.isdigit():
+             self._animate_count(value_label, 0, int(target_val))
+        else:
+             value_label.config(text=target_val)
 
         ToolTip(card, f"View details for {card_data['title']}")
 
@@ -700,8 +700,13 @@ class DashboardScreen:
             )
             content.config(bg=self.theme_colors['bg_secondary'])
             icon_label.config(bg=self.theme_colors['bg_secondary'])
-            value_label.config(bg=self.theme_colors['bg_secondary'])
-            title_label.config(bg=self.theme_colors['bg_secondary'])
+            
+            if card_data.get("empty_msg") and target_val == "0":
+                value_label.config(bg=self.theme_colors['bg_secondary'])
+                title_label.config(bg=self.theme_colors['bg_secondary'])
+            else:
+                value_label.config(bg=self.theme_colors['bg_secondary'])
+                title_label.config(bg=self.theme_colors['bg_secondary'])
 
         def on_leave(e):
             card.config(

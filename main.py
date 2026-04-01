@@ -62,6 +62,12 @@ def main():
 
     root = tk.Tk()
     root.withdraw()
+    
+    from gui.theme import get_theme, get_theme_colors
+    base_theme = get_theme()
+    base_colors = get_theme_colors(base_theme)
+    root.configure(bg=base_colors['bg_secondary'])
+    
     set_app_icon(root)
 
     is_fresh_install = not os.path.exists(DB_FILE)
@@ -317,6 +323,8 @@ def main():
                 try:
                     if login_screen:
                         login_screen.pw_var.set("")
+                        if hasattr(login_screen, 'shake_error'):
+                            login_screen.shake_error()
                 except Exception:
                    pass
         except Exception as e:
@@ -345,6 +353,8 @@ def main():
             widget.destroy()
         login_screen = ModernLoginScreen(root, handle_login)
     login_screen = ModernLoginScreen(root, handle_login)
+    root.update()
+    apply_title_bar_theme(root, get_theme() == "dark")
     root.deiconify()
     
     try:
