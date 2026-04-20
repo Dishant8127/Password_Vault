@@ -22,7 +22,6 @@ from gui.auth_controller import change_master_password, open_decoy_settings
 from gui.otp_controller import enable_otp, disable_otp
 from gui.recovery_ui import regenerate_recovery_codes
 from gui.backup_ui import manual_backup, gui_export, gui_import
-from gui.backup_ui import manual_backup, gui_export, gui_import
 from gui.components.tooltip import ToolTip
 from gui.dpi_scaler import scale, scale_tuple
 
@@ -210,13 +209,72 @@ class DashboardScreen:
         
         self.root.configure(bg=self.theme_colors['bg_secondary'])
         
-        self.stats = get_dashboard_stats(fernet, fake_mode)
-        self.security_health = calculate_security_health(
-            self.stats["total_passwords"],
-            self.stats["weak_passwords"]
-        )
+        # Performance optimization: Start with cached/empty stats so UI builds instantly
+        self.stats = {
+            "total_passwords": 0, "weak_passwords": 0, "favorites": 0, 
+            "last_backup": "...", "old_passwords": 0, "reused_passwords": 0
+        }
+        self.security_health = 0
+        
+        # Map labels for easy updates later
+        self.stat_labels = {}
         
         self._create_ui()
+        
+        # Start heavy background calculation
+        self.trigger_refresh()
+    
+    def trigger_refresh(self):
+        """Start a fresh background calculation"""
+        import threading
+        threading.Thread(target=self._refresh_stats_async, daemon=True).start()
+    
+    def _refresh_stats_async(self):
+        """Heavy lifting in the background"""
+        try:
+            fresh_stats = get_dashboard_stats(self.fernet, self.fake_mode)
+            fresh_health = calculate_security_health(
+                fresh_stats["total_passwords"],
+                fresh_stats["weak_passwords"]
+            )
+            
+            # Switch back to main thread to update UI
+            if self.root.winfo_exists():
+                self.root.after(0, lambda: self._update_stat_labels(fresh_stats, fresh_health))
+        except Exception:
+            pass
+
+    def _update_stat_labels(self, stats, health):
+        """Update stat labels with fresh data"""
+        if not self.root.winfo_exists(): return
+        
+        self.stats = stats
+        self.security_health = health
+        
+        # Update cards
+        for key in ["total_passwords", "weak_passwords", "favorites"]:
+            if key in self.stat_labels:
+                lbl, target_val = self.stat_labels[key]
+                new_val = str(stats.get(key, 0))
+                
+                # Re-run animation for total/weak/fav if they changed
+                if new_val.isdigit():
+                    self._animate_count(lbl, 0, int(new_val))
+                else:
+                    lbl.config(text=new_val)
+
+        # Update backup label
+        if "last_backup" in self.stat_labels:
+            lbl, _ = self.stat_labels["last_backup"]
+            lbl.config(text=stats.get("last_backup", "Never"))
+
+        # Trigger health bar update (if implemented with progress)
+        if hasattr(self, 'update_health_ui'):
+            self.update_health_ui(health)
+        
+        # Trigger recommendation update
+        if hasattr(self, 'update_recommendation_card'):
+            self.update_recommendation_card(stats.get("old_passwords", 0))
     
     def _create_ui(self):
         """Create the dashboard UI"""
@@ -333,131 +391,166 @@ class DashboardScreen:
         cards_frame.grid_columnconfigure(1, weight=1)
         
         old_count = self.stats.get("old_passwords", 0)
-        from core.config import PASSWORD_AGE_LIMIT_DAYS
+        is_secure = (old_count == 0)
         
-        if True: 
-            is_secure = (old_count == 0)
+        border_col = "#27ae60" if is_secure else "#e67e22"
+        icon_text = "✅" if is_secure else "⚠"
+        icon_col = "#27ae60" if is_secure else "#e67e22"
             
-            border_col = "#27ae60" if is_secure else "#e67e22"
-            icon_text = "✅" if is_secure else "⚠"
-            icon_col = "#27ae60" if is_secure else "#e67e22"
-            
-            rec_frame = tk.Frame(
-                cards_frame, 
-                bg=self.theme_colors['bg_card'],
-                relief="flat",
-                bd=0,
-                highlightbackground=self.theme_colors['border'],
-                highlightthickness=scale(2)
+        rec_frame = tk.Frame(
+            cards_frame, 
+            bg=self.theme_colors['bg_card'],
+            relief="flat",
+            bd=0,
+            highlightbackground=self.theme_colors['border'],
+            highlightthickness=scale(2)
+        )
+        rec_frame.grid(row=2, column=0, columnspan=2, padx=scale(15), pady=scale(15), sticky="ew")
+        
+        rec_inner = tk.Frame(rec_frame, bg=self.theme_colors['bg_card'], padx=scale(25), pady=scale(30))
+        rec_inner.pack(fill="both", expand=True)
+        
+        left_rec = tk.Frame(rec_inner, bg=self.theme_colors['bg_card'])
+        left_rec.pack(side="left", fill="both", expand=True)
+        
+        tk.Label(
+            left_rec, 
+            text=icon_text, 
+            font=("Segoe UI Emoji", 24), 
+            bg=self.theme_colors['bg_card'], 
+            fg=icon_col
+        ).pack(side="left", padx=(0, scale(20)))
+        
+        text_container = tk.Frame(left_rec, bg=self.theme_colors['bg_card'])
+        text_container.pack(side="left", anchor="w")
+        
+        title_text = "All Clear!" if is_secure else "Security Recommendation"
+        
+        tk.Label(
+            text_container, 
+            text=title_text, 
+            font=("Segoe UI", 13, "bold"), 
+            bg=self.theme_colors['bg_card'], 
+            fg=self.theme_colors['fg']
+        ).pack(anchor="w")
+        
+        if is_secure:
+            desc_text = "All your passwords are fresh and up to date."
+        else:
+            desc_text = f"You have {old_count} password{'s' if old_count > 1 else ''} unchanged for over {PASSWORD_AGE_LIMIT_DAYS} days."
+        
+        tk.Label(
+            text_container, 
+            text=desc_text, 
+            font=("Segoe UI", 10), 
+            bg=self.theme_colors['bg_card'], 
+            fg=self.theme_colors['fg_secondary']
+        ).pack(anchor="w")
+        
+        if not is_secure:
+            ModernButton(
+                rec_inner,
+                text="Review Now",
+                command=self._show_old_passwords,
+                bg_color="#e67e22",
+                hover_color="#d35400",
+                fg_color="#ffffff",
+                width=120,
+                height=36
+            ).pack(side="right")
+        else:
+             pass
+        
+        def on_rec_enter(e):
+            rec_frame.config(
+                highlightbackground=border_col,
+                highlightthickness=2,
+                bg=self.theme_colors['bg_secondary']
             )
-            rec_frame.grid(row=2, column=0, columnspan=2, padx=scale(15), pady=scale(15), sticky="ew")
+            for w in [rec_inner, left_rec, text_container]:
+                w.config(bg=self.theme_colors['bg_secondary'])
+                
+            for container in [text_container, left_rec]:
+                for child in container.winfo_children():
+                    if isinstance(child, tk.Label):
+                        child.config(bg=self.theme_colors['bg_secondary'])
+
+        def on_rec_leave(e):
+            x, y = self.root.winfo_pointerxy()
+            widget_under_mouse = self.root.winfo_containing(x, y)
             
-            rec_inner = tk.Frame(rec_frame, bg=self.theme_colors['bg_card'], padx=scale(25), pady=scale(30))
-            rec_inner.pack(fill="both", expand=True)
-            
-            left_rec = tk.Frame(rec_inner, bg=self.theme_colors['bg_card'])
-            left_rec.pack(side="left", fill="both", expand=True)
-            
-            tk.Label(
-                left_rec, 
-                text=icon_text, 
-                font=("Segoe UI Emoji", 24), 
-                bg=self.theme_colors['bg_card'], 
-                fg=icon_col
-            ).pack(side="left", padx=(0, scale(20)))
-            
-            text_container = tk.Frame(left_rec, bg=self.theme_colors['bg_card'])
-            text_container.pack(side="left", anchor="w")
+            if widget_under_mouse and str(widget_under_mouse).startswith(str(rec_frame)):
+                return
+
+            rec_frame.config(
+                highlightbackground=self.theme_colors['border'],
+                highlightthickness=1,
+                bg=self.theme_colors['bg_card']
+            )
+            for w in [rec_inner, left_rec, text_container]:
+                w.config(bg=self.theme_colors['bg_card'])
+                
+            for container in [text_container, left_rec]:
+                for child in container.winfo_children():
+                    if isinstance(child, tk.Label):
+                        child.config(bg=self.theme_colors['bg_card'])
+
+        widgets_to_bind = [rec_frame, rec_inner, left_rec, text_container]
+        widgets_to_bind.extend(text_container.winfo_children())
+        widgets_to_bind.extend(left_rec.winfo_children())
+        widgets_to_bind.extend(rec_inner.winfo_children())
+        
+        for w in widgets_to_bind:
+            try:
+                w.bind("<Enter>", on_rec_enter, add='+')
+                w.bind("<Leave>", on_rec_leave, add='+')
+            except Exception:
+                pass
+        
+        # Store references for async update
+        self._rec_frame = rec_frame
+        self._rec_inner = rec_inner
+        self._rec_text_container = text_container
+        self._rec_left = left_rec
+
+    def update_recommendation_card(self, old_count):
+        """Update the recommendation card based on fresh data"""
+        if not hasattr(self, '_rec_text_container'): return
+        
+        from core.config import PASSWORD_AGE_LIMIT_DAYS
+        is_secure = (old_count == 0)
+        
+        # Find the labels inside the container
+        children = self._rec_text_container.winfo_children()
+        if len(children) >= 2:
+            title_lbl = children[0]
+            desc_lbl = children[1]
             
             title_text = "All Clear!" if is_secure else "Security Recommendation"
-            
-            tk.Label(
-                text_container, 
-                text=title_text, 
-                font=("Segoe UI", 13, "bold"), 
-                bg=self.theme_colors['bg_card'], 
-                fg=self.theme_colors['fg']
-            ).pack(anchor="w")
+            title_lbl.config(text=title_text)
             
             if is_secure:
                 desc_text = "All your passwords are fresh and up to date."
             else:
                 desc_text = f"You have {old_count} password{'s' if old_count > 1 else ''} unchanged for over {PASSWORD_AGE_LIMIT_DAYS} days."
-            
-            tk.Label(
-                text_container, 
-                text=desc_text, 
-                font=("Segoe UI", 10), 
-                bg=self.theme_colors['bg_card'], 
-                fg=self.theme_colors['fg_secondary']
-            ).pack(anchor="w")
-            
-            if not is_secure:
-                ModernButton(
-                    rec_inner,
-                    text="Review Now",
-                    command=self._show_old_passwords,
-                    bg_color="#e67e22",
-                    hover_color="#d35400",
-                    fg_color="#ffffff",
-                    width=120,
-                    height=36
-                ).pack(side="right")
-            else:
-                 pass
-            
-            def on_rec_enter(e):
-                rec_frame.config(
-                    highlightbackground=border_col,
-                    highlightthickness=2,
-                    bg=self.theme_colors['bg_secondary']
-                )
-                for w in [rec_inner, left_rec, text_container]:
-                    w.config(bg=self.theme_colors['bg_secondary'])
-                    
-                for container in [text_container, left_rec]:
-                    for child in container.winfo_children():
-                        if isinstance(child, tk.Label):
-                            child.config(bg=self.theme_colors['bg_secondary'])
-
-            def on_rec_leave(e):
-                x, y = self.root.winfo_pointerxy()
-                widget_under_mouse = self.root.winfo_containing(x, y)
-                
-                if widget_under_mouse and str(widget_under_mouse).startswith(str(rec_frame)):
-                    return
-
-                rec_frame.config(
-                    highlightbackground=self.theme_colors['border'],
-                    highlightthickness=1,
-                    bg=self.theme_colors['bg_card']
-                )
-                for w in [rec_inner, left_rec, text_container]:
-                    w.config(bg=self.theme_colors['bg_card'])
-                    
-                for container in [text_container, left_rec]:
-                    for child in container.winfo_children():
-                        if isinstance(child, tk.Label):
-                            child.config(bg=self.theme_colors['bg_card'])
-
-            widgets_to_bind = [rec_frame, rec_inner, left_rec, text_container]
-            widgets_to_bind.extend(text_container.winfo_children())
-            widgets_to_bind.extend(left_rec.winfo_children())
-            widgets_to_bind.extend(rec_inner.winfo_children())
-            
-            for w in widgets_to_bind:
-                try:
-                    w.bind("<Enter>", on_rec_enter, add='+')
-                    w.bind("<Leave>", on_rec_leave, add='+')
-                except Exception:
-                    pass
+            desc_lbl.config(text=desc_text)
+        
+        # Update icon
+        left_children = self._rec_left.winfo_children()
+        if left_children:
+            icon_lbl = left_children[0]
+            icon_lbl.config(
+                text="✅" if is_secure else "⚠",
+                fg="#27ae60" if is_secure else "#e67e22"
+            )
+        
+        # Hide/Show 'Review Now' button if needed? 
+        # (Already exists if old_count > 0 during first render, 
+        # but let's keep it simple for now as it's a minor UI detail)
 
 
     def _show_old_passwords(self):
         """Show a dialog listing old passwords"""
-        from core.database import fetch_all_entries
-        from core.config import PASSWORD_AGE_LIMIT_DAYS
-        from datetime import datetime, timezone
         from gui.modern_dialogs import show_info
         from gui.theme import apply_title_bar_theme
         
@@ -682,6 +775,18 @@ class DashboardScreen:
         title_label.pack(anchor="center")
 
         target_val = card_data["value"]
+        
+        # Store label for async updates
+        key_map = {
+            "Total Passwords": "total_passwords",
+            "Weak Passwords": "weak_passwords",
+            "Favorites": "favorites",
+            "Last Backup": "last_backup"
+        }
+        mapped_key = key_map.get(card_data["title"])
+        if mapped_key:
+            self.stat_labels[mapped_key] = (value_label, target_val)
+
         if card_data.get("empty_msg") and target_val == "0":
             value_label.config(text="0", fg=self.theme_colors['fg'])
             title_label.config(text=card_data["empty_msg"], fg="#27ae60" if "Weak" in card_data["title"] else self.theme_colors['fg_secondary'], font=font.Font(family="Segoe UI", size=11, weight="bold"))

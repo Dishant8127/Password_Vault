@@ -129,8 +129,11 @@ class VaultGUI:
         self.content_area.pack(side="right", fill="both", expand=True)
 
         self.cached_views = {}
+        self.current_view_name = None   # tracks which view is active
+        self._nav_in_progress = False   # debounce guard against rapid clicks
 
         self.is_locked = False 
+        self.data_stale = True  # Flag to track if we need a full refresh from DB
         self.root.bind_all("<Any-KeyPress>", lambda e: reset_idle_timer(self))
         self.root.bind_all("<Any-Button>", lambda e: reset_idle_timer(self))
         reset_idle_timer(self)
@@ -238,111 +241,140 @@ class VaultGUI:
         except Exception as e:
             show_toast(self.root, "❌ Authentication failed. Please try again.", "warning", duration=3000)
             return False
-    
+
+    def _switch_to_view(self, name, creator_func=None):
+        """
+        Exclusively show a single view in the content area with zero flicker.
+        Uses a freeze-swap-unfreeze pattern: the content area is blanked first,
+        then the new view is built/shown atomically.
+        """
+        if self._nav_in_progress:
+            return
+        self._nav_in_progress = True
+
+        try:
+            NON_CACHEABLE = {"settings"}
+            old_view_name = self.current_view_name
+            theme_colors = get_theme_colors(self.current_theme)
+
+            # 1. Hide ALL existing children immediately (no partial render)
+            for child in list(self.content_area.winfo_children()):
+                try: child.pack_forget()
+                except: pass
+
+            # 2. Destroy old non-cacheable views
+            if old_view_name in NON_CACHEABLE and old_view_name != name:
+                if old_view_name in self.cached_views:
+                    try: self.cached_views[old_view_name].destroy()
+                    except: pass
+                    del self.cached_views[old_view_name]
+
+            # 3. Build or reuse container
+            is_new = (name not in self.cached_views or not self.cached_views[name].winfo_exists())
+
+            if is_new or name in NON_CACHEABLE:
+                container = tk.Frame(self.content_area, bg=theme_colors['bg'])
+                if creator_func:
+                    creator_func(container)
+            else:
+                container = self.cached_views[name]
+
+            # 4. Show new container — single atomic pack, no update_idletasks during swap
+            container.pack(fill="both", expand=True)
+            container.lift()
+            self.cached_views[name] = container
+            self.current_view_name = name
+            return container
+
+        finally:
+            self._nav_in_progress = False
+
+
     # -----------------------------------------------------
     # DASHBOARD / VAULT VIEW SWITCHING
     # -----------------------------------------------------
     def show_dashboard(self):
         """Show dashboard screen"""
+        if self.current_view_name == "dashboard" or self._nav_in_progress:
+            return
         if not self._verify_otp_for_access():
             return
         
         self.sidebar.set_active("dashboard")
         self.root.title("Dashboard")
         
-        if not hasattr(self, 'cached_views'):
-            self.cached_views = {}
-            
-        for name, frame in list(self.cached_views.items()):
-            if name != "dashboard":
-                frame.pack_forget()
-                
-        if "dashboard" in self.cached_views:
-            self.cached_views["dashboard"].destroy()
-            del self.cached_views["dashboard"]
-            
-        container = tk.Frame(self.content_area, bg=get_theme_colors(self.current_theme)['bg'])
-        self.cached_views["dashboard"] = container
-        self.dashboard = DashboardScreen(
-            container,
-            self.fernet,
-            controller=self,
-            fake_mode=self.fake_mode,
-            on_enter_vault=self.show_vault_view,
-            on_security_health=self.show_settings,
-            on_theme_toggle=self.toggle_theme_mode
-        )
-            
-        self.cached_views["dashboard"].pack(fill="both", expand=True)
+        def create_dashboard(container):
+            self.dashboard = DashboardScreen(
+                container,
+                self.fernet,
+                controller=self,
+                fake_mode=self.fake_mode,
+                on_enter_vault=self.show_vault_view,
+                on_security_health=self.show_settings,
+                on_theme_toggle=self.toggle_theme_mode
+            )
+
+        self._switch_to_view("dashboard", create_dashboard)
+        
+        # If refreshing established dashboard after data change
+        if self.data_stale and hasattr(self, 'dashboard') and self.dashboard:
+             self.dashboard.trigger_refresh()
     
     def show_vault_view(self):
         """Show vault view (main password list)"""
+        if self.current_view_name == "vault" or self._nav_in_progress:
+            return
         if not self._verify_otp_for_access():
             return
-            
+
         self.sidebar.set_active("vault")
-        
+
         title = "Passwords"
         if self.fake_mode:
             title += " (Decoy)"
         self.root.title(title)
-        
-        for name, frame in getattr(self, 'cached_views', {}).items():
-            if name != "vault":
-                frame.pack_forget()
-                
-        if not hasattr(self, 'cached_views'):
-            self.cached_views = {}
-            
-        if "vault" not in self.cached_views:
-            container = tk.Frame(self.content_area, bg=get_theme_colors(self.current_theme)['bg'])
-            self.cached_views["vault"] = container
-            self.setup_vault_ui(container)
 
-        self.cached_views["vault"].pack(fill="both", expand=True)
+        self._switch_to_view("vault", self.setup_vault_ui)
+        
+        # Performance optimization: Only refresh if data is stale (added/edited/deleted)
+        # or if we are loading for the first time.
+        is_cached = "vault" in self.cached_views and self.cached_views["vault"].winfo_exists()
+        if self.data_stale or not is_cached:
+            # Defer refresh so the vault frame is fully rendered first
+            self.root.after(0, lambda: self._perform_navigation_refresh())
+
+    def _perform_navigation_refresh(self):
+        """Internal helper to refresh list and reset stale flag"""
         refresh_list(self)
+        self.data_stale = False
     
     
     def show_settings(self):
         """Show settings screen"""
+        if self.current_view_name == "settings" or self._nav_in_progress:
+            return
         if not self._verify_otp_for_access():
             return
             
         self.sidebar.set_active("settings")
         self.root.title("Settings")
         
-        for name, frame in getattr(self, 'cached_views', {}).items():
-            if name != "settings":
-                frame.pack_forget()
-                
-        if not hasattr(self, 'cached_views'):
-            self.cached_views = {}
-            
-        if "settings" not in self.cached_views:
-            container = tk.Frame(self.content_area, bg=get_theme_colors(self.current_theme)['bg'])
-            self.cached_views["settings"] = container
+        def create_settings(container):
             SettingsScreen(container, self.fernet, controller=self)
-            
-        self.cached_views["settings"].pack(fill="both", expand=True)
+
+        self._switch_to_view("settings", create_settings)
 
     def show_recycle_bin(self):
         """Show recycle bin screen"""
+        if self.current_view_name == "recycle_bin" or self._nav_in_progress:
+            return
         if not self._verify_otp_for_access():
             return
             
         self.sidebar.set_active("recycle_bin")
         self.root.title("Recycle Bin")
         
-        for name, frame in getattr(self, 'cached_views', {}).items():
-            if name != "recycle_bin":
-                frame.pack_forget()
-                
-        if not hasattr(self, 'cached_views'):
-            self.cached_views = {}
-            
-        if "recycle_bin" not in self.cached_views:
-            container = tk.Frame(self.content_area, bg=get_theme_colors(self.current_theme)['bg'])
-            self.cached_views["recycle_bin"] = container
+        def create_recycle_bin(container):
             self.recycle_bin_view = RecycleBinScreen(
                 container, 
                 self.fernet, 
@@ -350,11 +382,11 @@ class VaultGUI:
                 fake_mode=self.fake_mode,
                 controller=self
             )
-        else:
-            if hasattr(self, 'recycle_bin_view') and self.recycle_bin_view:
-                self.recycle_bin_view.refresh_list()
-            
-        self.cached_views["recycle_bin"].pack(fill="both", expand=True)
+
+        self._switch_to_view("recycle_bin", create_recycle_bin)
+        
+        if self.recycle_bin_view:
+            self.recycle_bin_view.refresh_list()
 
     def logout(self):
         """Handle logout request - effectively close app for now as it restarts lock flow"""
@@ -371,29 +403,33 @@ class VaultGUI:
         
         self._apply_theme_to_frame(frm, theme_colors)
 
-        title_frame = tk.Frame(frm, bg=theme_colors['bg'])
-        title_frame.pack(fill="x", pady=(0, 20))
+        # Header Container (Title)
+        header_container = tk.Frame(frm, bg=theme_colors['bg'])
+        header_container.pack(side="top", fill="x", pady=(0, 20))
+        
         tk.Label(
-            title_frame, 
+            header_container, 
             text="Passwords", 
             font=("Segoe UI", 24, "bold"), 
             bg=theme_colors['bg'], 
             fg=theme_colors['fg']
         ).pack(side="left")
 
-        ctrl = ttk.Frame(frm)
-        ctrl.pack(fill="x", pady=4)
+        # Control Buttons (Add, Edit, Delete, Generate)
+        ctrl_container = tk.Frame(frm, bg=theme_colors['bg'])
+        ctrl_container.pack(side="top", fill="x", pady=4)
 
-        ModernButton(ctrl, text="✚ Add Item", command=lambda: add_dialog(self), bg_color=theme_colors['button_bg'], hover_color=theme_colors['button_hover'], width=160, height=40, parent_bg=theme_colors['bg']).pack(side="left", padx=(0, 10))
+        ModernButton(ctrl_container, text="✚ Add Item", command=lambda: add_dialog(self), bg_color=theme_colors['button_bg'], hover_color=theme_colors['button_hover'], width=160, height=40, parent_bg=theme_colors['bg']).pack(side="left", padx=(0, 10))
         
-        ModernButton(ctrl, text="✎ Edit", command=lambda: edit_selected(self), bg_color="#333333" if self.current_theme == "dark" else "#e2e6ea", hover_color="#4d4d4d" if self.current_theme == "dark" else "#dae0e5", fg_color=theme_colors['fg'], width=120, height=40, parent_bg=theme_colors['bg']).pack(side="left", padx=(0, 10))
+        ModernButton(ctrl_container, text="✎ Edit", command=lambda: edit_selected(self), bg_color="#333333" if self.current_theme == "dark" else "#e2e6ea", hover_color="#4d4d4d" if self.current_theme == "dark" else "#dae0e5", fg_color=theme_colors['fg'], width=120, height=40, parent_bg=theme_colors['bg']).pack(side="left", padx=(0, 10))
         
-        ModernButton(ctrl, text="🗑 Delete", command=lambda: delete_selected(self), bg_color="#e74c3c", hover_color="#c0392b", width=120, height=40, parent_bg=theme_colors['bg']).pack(side="left", padx=(0, 10))
+        ModernButton(ctrl_container, text="🗑 Delete", command=lambda: delete_selected(self), bg_color="#e74c3c", hover_color="#c0392b", width=120, height=40, parent_bg=theme_colors['bg']).pack(side="left", padx=(0, 10))
         
-        ModernButton(ctrl, text="⚡ Generate Password", command=lambda: show_generated(self), bg_color="#333333" if self.current_theme == "dark" else "#e2e6ea", hover_color="#4d4d4d" if self.current_theme == "dark" else "#dae0e5", fg_color=theme_colors['fg'], width=200, height=40, parent_bg=theme_colors['bg']).pack(side="right", padx=0)
+        ModernButton(ctrl_container, text="⚡ Generate", command=lambda: show_generated(self), bg_color="#333333" if self.current_theme == "dark" else "#e2e6ea", hover_color="#4d4d4d" if self.current_theme == "dark" else "#dae0e5", fg_color=theme_colors['fg'], width=140, height=40, parent_bg=theme_colors['bg']).pack(side="right", padx=0)
 
-        filter_search_fr = ttk.Frame(frm)
-        filter_search_fr.pack(fill="x", pady=15)
+        # Filter and Search Bar
+        filter_search_fr = tk.Frame(frm, bg=theme_colors['bg'])
+        filter_search_fr.pack(side="top", fill="x", pady=15)
         
         self.favorites_only_var = tk.BooleanVar(value=False)
         
@@ -511,19 +547,23 @@ class VaultGUI:
         self.vault_list = VaultList(
             frm, 
             theme_colors,
+            fernet=self.fernet,
+            fake_mode=self.fake_mode,
             on_select=on_row_select,
             on_double_click=on_row_double_click,
             on_right_click=on_row_right_click
         )
-        self.vault_list.pack(fill="both", expand=True, pady=10)
+        self.vault_list.pack(side="top", fill="both", expand=True, pady=(10, 15))
         
-        result_frame = ttk.Frame(frm)
-        result_frame.pack(fill="x", pady=(0, 4))
-        theme_colors = get_theme_colors(self.current_theme)
-        self.result_count_label = ttk.Label(
+        result_frame = tk.Frame(frm, bg=theme_colors['bg'])
+        result_frame.pack(side="top", fill="x", pady=(4, 0))
+        
+        self.result_count_label = tk.Label(
             result_frame,
             text="",
-            font=("Segoe UI", 9)
+            font=("Segoe UI", 9),
+            bg=theme_colors['bg'],
+            fg=theme_colors['fg_secondary']
         )
         self.result_count_label.pack(side="left")
         
@@ -730,14 +770,13 @@ class VaultGUI:
         new_theme = "dark" if self.current_theme == "light" else "light"
         self.current_theme = new_theme
         theme_colors = get_theme_colors(new_theme)
-
         save_theme_preference(new_theme)
         current_view = getattr(self.sidebar, 'active_id', 'dashboard')
 
-        if hasattr(self, 'cached_views'):
-            for frame in self.cached_views.values():
-                frame.destroy()
-            self.cached_views = {}
+        self.cached_views = {}
+        self.current_view_name = None   # reset to force reload with new theme
+        self._nav_in_progress = False
+        VaultGUI._theme_style_applied = None   # invalidate style cache for new theme
 
         sidebar_bg = theme_colors.get('sidebar_bg', '#13233A')
         self.root.configure(bg=theme_colors['bg'])
@@ -782,85 +821,63 @@ class VaultGUI:
             icon=theme_colors['icon']
         )
     
+    _theme_style_applied = None   # class-level cache: theme name that was last styled
+
     def _apply_theme_to_frame(self, frame, theme_colors):
-        """Apply theme colors to frame and children"""
+        """Apply theme colors to ttk widgets — cached per theme to avoid blocking view switches."""
+        current = self.current_theme
+        if VaultGUI._theme_style_applied == current:
+            return  # already applied for this theme
+        VaultGUI._theme_style_applied = current
         try:
             style = ttk.Style()
             style.theme_use('clam')
-            
-            style.configure(
-                'TFrame',
-                background=theme_colors['bg'],
-                borderwidth=0
-            )
-            style.configure(
-                'TLabel',
-                background=theme_colors['bg'],
-                foreground=theme_colors['fg']
-            )
-            style.configure(
-                'TEntry',
+
+            style.configure('TFrame', background=theme_colors['bg'], borderwidth=0)
+            style.configure('TLabel', background=theme_colors['bg'], foreground=theme_colors['fg'])
+            style.configure('TEntry',
                 fieldbackground=theme_colors['entry_bg'],
                 foreground=theme_colors['entry_fg'],
                 insertcolor=theme_colors['entry_fg'],
-                borderwidth=1,
-                relief='flat'
+                borderwidth=1, relief='flat'
             )
-            style.configure(
-                'TButton',
+            style.configure('TButton',
                 background=theme_colors['button_bg'],
                 foreground=theme_colors['button_fg'],
-                borderwidth=0,
-                focuscolor='none',
-                relief='flat',
-                padding=(16, 8),
-                font=('Segoe UI', 10, 'bold')
+                borderwidth=0, focuscolor='none', relief='flat',
+                padding=(16, 8), font=('Segoe UI', 10, 'bold')
             )
-            style.map(
-                'TButton',
+            style.map('TButton',
                 background=[('active', theme_colors['button_hover'])],
                 relief=[('pressed', 'flat')]
             )
-            style.configure(
-                'Treeview',
+            style.configure('Treeview',
                 background=theme_colors['tree_bg'],
                 foreground=theme_colors['tree_fg'],
                 fieldbackground=theme_colors['tree_bg'],
-                borderwidth=0,
-                font=('Segoe UI Emoji', 9),
-                rowheight=24
+                borderwidth=0, font=('Segoe UI Emoji', 9), rowheight=24
             )
-            style.map(
-                'Treeview',
+            style.map('Treeview',
                 background=[('selected', theme_colors['tree_select'])],
                 foreground=[('selected', theme_colors['fg'])]
             )
-            
+
             is_dark = theme_colors.get('bg') == "#121212"
-            scroll_bg = "#555555" if is_dark else "#cccccc"
-            scroll_trough = "#2a2a2a" if is_dark else "#f5f7fa"
-            scroll_active = "#777777" if is_dark else "#aaaaaa"
-            
-            style.configure(
-                "Vertical.TScrollbar",
-                gripcount=0,
-                background=scroll_bg,
-                darkcolor=scroll_trough,
-                lightcolor=scroll_trough,
-                troughcolor=scroll_trough,
-                bordercolor=scroll_trough,
-                arrowcolor=theme_colors['fg'],
-                width=10,
-                relief="flat"
+            sb_bg     = "#555555" if is_dark else "#cccccc"
+            sb_trough = "#2a2a2a" if is_dark else "#f5f7fa"
+            sb_active = "#777777" if is_dark else "#aaaaaa"
+            style.configure("Vertical.TScrollbar",
+                gripcount=0, background=sb_bg,
+                darkcolor=sb_trough, lightcolor=sb_trough,
+                troughcolor=sb_trough, bordercolor=sb_trough,
+                arrowcolor=theme_colors['fg'], width=10, relief="flat"
             )
-            style.map(
-                "Vertical.TScrollbar",
-                background=[('active', scroll_active), ('!disabled', scroll_bg)],
+            style.map("Vertical.TScrollbar",
+                background=[('active', sb_active), ('!disabled', sb_bg)],
                 arrowcolor=[('active', theme_colors['fg'])]
             )
-            
-            style.configure(
-                'TCombobox',
+
+            style.configure('TCombobox',
                 background=theme_colors['bg_secondary'],
                 foreground=theme_colors['entry_fg'],
                 fieldbackground=theme_colors['entry_bg'],
@@ -869,21 +886,17 @@ class VaultGUI:
                 selectforeground=theme_colors['entry_fg'],
                 borderwidth=0
             )
-            style.map(
-                'TCombobox', 
+            style.map('TCombobox',
                 fieldbackground=[('readonly', theme_colors['entry_bg']), ('disabled', theme_colors['bg'])],
                 selectbackground=[('readonly', theme_colors['entry_bg']), ('!readonly', theme_colors['entry_bg'])],
                 selectforeground=[('readonly', theme_colors['entry_fg']), ('!readonly', theme_colors['entry_fg'])],
                 foreground=[('disabled', theme_colors['fg_secondary'])]
             )
-            
-            self.root.option_add('*TCombobox*Listbox.background', theme_colors['entry_bg'])
-            self.root.option_add('*TCombobox*Listbox.foreground', theme_colors['entry_fg'])
-            self.root.option_add('*TCombobox*Listbox.selectBackground', theme_colors['button_bg'])
-            self.root.option_add('*TCombobox*Listbox.foreground', theme_colors['entry_fg'])
+
+            self.root.option_add('*TCombobox*Listbox.background',       theme_colors['entry_bg'])
+            self.root.option_add('*TCombobox*Listbox.foreground',       theme_colors['entry_fg'])
             self.root.option_add('*TCombobox*Listbox.selectBackground', theme_colors['button_bg'])
             self.root.option_add('*TCombobox*Listbox.selectForeground', theme_colors['button_fg'])
-            
         except Exception:
             pass
 

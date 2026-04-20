@@ -89,6 +89,9 @@ def lock_vault(self, reason="startup"):
     try:
         if reason == "idle":
             self.is_locked = True
+            # Reset nav state so post-unlock navigation is not blocked
+            self.current_view_name = None
+            self._nav_in_progress = False
             
             def _show_idle_lock_dialog_internal():
                 from gui.modern_dialogs import ask_string

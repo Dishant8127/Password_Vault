@@ -27,6 +27,8 @@ from core.database import (
     load_salt,
     fetch_all_entries,
     migrate_decoy_passwords_schema,
+    migrate_vault_columns,
+    backfill_vault_columns,
 )
 from core.crypto import derive_key, build_fernet, decrypt_entry
 from core.backup import restore_from_vault, find_latest_backup, Requires2FAError, Invalid2FAError
@@ -55,10 +57,7 @@ from gui.modern_dialogs import show_warning
 import types
 
 def main():
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        pass
+
 
     root = tk.Tk()
     root.withdraw()
@@ -73,6 +72,7 @@ def main():
     is_fresh_install = not os.path.exists(DB_FILE)
     init_db()
     migrate_decoy_passwords_schema()
+    migrate_vault_columns()
     
     if is_fresh_install:
         backup_path = find_latest_backup()
@@ -189,6 +189,8 @@ def main():
              for widget in root.winfo_children():
                  widget.destroy()
                  
+             backfill_vault_columns(fake_fernet, fake=True)
+
              VaultGUI(
                  root, 
                  fake_fernet, 
@@ -267,10 +269,7 @@ def main():
                 password = temp_ctrl.master_password
                 fernet = temp_ctrl.fernet
 
-            try:
-                backfill_decoy_password_hashes(fernet)
-            except Exception:
-                pass
+            backfill_vault_columns(fernet, fake=False)
             
             for widget in root.winfo_children():
                 widget.destroy()

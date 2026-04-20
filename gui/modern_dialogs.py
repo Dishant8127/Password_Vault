@@ -78,49 +78,11 @@ class ModernDialog(tk.Toplevel):
         apply_title_bar_theme(self, self.current_theme == "dark")
         self.deiconify()  
         
-        self.attributes("-alpha", 0.0)
-        self._animate_open(self.width, self.height)
+        self.attributes("-alpha", 1.0)
         
         self.lift()
         self.focus_force()
 
-    def _animate_open(self, target_width, target_height):
-        """Animate dialog opening (Scale 0.97 -> 1.0, Opacity 0 -> 1)"""
-        try:
-            self.attributes("-alpha", 0.0)
-            start_scale = 0.97
-            duration = 150 
-            steps = 10
-            interval = duration // steps
-            
-            center_x, center_y = self.center_coords
-            
-            def _anim_step(step):
-                if step > steps:
-                    self.geometry(f"{target_width}x{target_height}+{self.winfo_x()}+{self.winfo_y()}")
-                    self.attributes("-alpha", 1.0)
-                    apply_title_bar_theme(self, self.current_theme == "dark")
-                    return
-                
-                progress = step / steps
-                progress = 1 - (1 - progress) * (1 - progress)
-                
-                current_scale = start_scale + (1.0 - start_scale) * progress
-                w = int(target_width * current_scale)
-                h = int(target_height * current_scale)
-                
-                x = center_x - (w // 2)
-                y = center_y - (h // 2)
-                
-                self.geometry(f"{w}x{h}+{x}+{y}")
-                self.attributes("-alpha", progress)
-                
-                self.after(interval, lambda: _anim_step(step + 1))
-            
-            _anim_step(0)
-        except Exception:
-            self.geometry(f"{target_width}x{target_height}")
-            self.attributes("-alpha", 1.0)
     
     def _center_window(self, width, height):
         """Center window relative to parent if visible, else screen"""

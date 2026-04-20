@@ -55,154 +55,57 @@ def clear_search(self):
 
 
 def refresh_list(self):
+    """
+    High-performance entry point for updating the vault list.
+    Delegates all filtering, searching, and paging to the VaultList component.
+    """
     if hasattr(self, "_is_refreshing") and self._is_refreshing:
         return
-
     self._is_refreshing = True
     
     try:
-        was_locked_id = getattr(self, "lock_after_id", None)
-        if was_locked_id:
-            try:
-                 self.root.after_cancel(was_locked_id)
-                 self.lock_after_id = None
-            except Exception:
-                 pass
-
-
-
-        rows = fetch_all_entries(fake=self.fake_mode)
+        # 1. Gather all current filter states from the UI
         raw_search = self.search_var.get().lower() if hasattr(self, 'search_var') else ""
         search_term = raw_search if raw_search != "search by service or email..." else ""
         
         category_filter = getattr(self, 'category_filter_var', None)
         selected_category = category_filter.get() if category_filter else "All"
+        
         favorites_only = getattr(self, 'favorites_only_var', None)
         show_favorites_only = favorites_only.get() if favorites_only else False
         
-        entries_data = []
-
-        if not hasattr(self, 'entry_cache'):
-            self.entry_cache = {}
-
-        for id_, _, blob in rows:
-            try:
-                cached = self.entry_cache.get(id_)
-                if cached and cached['blob'] == blob:
-                    payload = cached['payload']
+        old_passwords_only = getattr(self, 'old_passwords_only_var', None)
+        show_old_only = old_passwords_only.get() if old_passwords_only else False
+        
+        filter_type = "all"
+        if show_favorites_only: filter_type = "favorites"
+        elif show_old_only: filter_type = "old"
+        
+        # 2. Trigger the High-Performance SQL Paged Refresh
+        if hasattr(self, 'vault_list'):
+            self.vault_list.refresh_data(
+                search_query=search_term,
+                category=selected_category,
+                filter_type=filter_type
+            )
+            
+            # 3. Update Result Count labels using the live total_count from SQL
+            if hasattr(self, 'result_count_label'):
+                total = self.vault_list.total_count
+                if total == 0:
+                    self.result_count_label.config(text="No results found")
+                elif search_term or selected_category != "All":
+                    self.result_count_label.config(text=f"Showing {total} result{'s' if total != 1 else ''}")
                 else:
-                    payload = (
-                        safe_decrypt_fake(self.fernet, blob)
-                        if self.fake_mode and safe_decrypt_fake
-                        else decrypt_entry(self.fernet, blob)
-                    )
-                    self.entry_cache[id_] = {'blob': blob, 'payload': payload}
-            except Exception:
-                continue
-            
-            if show_favorites_only:
-                if not payload.get("favorite", False):
-                    continue
-            
-            old_passwords_only = getattr(self, 'old_passwords_only_var', None)
-            show_old_only = old_passwords_only.get() if old_passwords_only else False
-            
-            if show_old_only:
-                updated_str = payload.get("updated_at") or payload.get("created_at")
-                from core.utils import is_password_old
-                if not is_password_old(updated_str):
-                    continue
-            
-            if selected_category != "All":
-                entry_category = payload.get("category") or "Personal"
-                if entry_category != selected_category:
-                    continue
-            
-            if search_term:
-                service = payload.get("service", "").lower()
-                login = payload.get("login", "").lower()
-                notes = payload.get("notes", "").lower()
-                tags = payload.get("tags", [])
-                
-                if isinstance(tags, list):
-                    tags_str = " ".join([tag.lower() for tag in tags if tag])
-                else:
-                    tags_str = str(tags).lower() if tags else ""
-                
-                matches = (
-                    search_term in service or
-                    search_term in login or
-                    search_term in notes or
-                    search_term in tags_str
-                )
-                
-                if not matches:
-                    continue
-            
-            is_favorite = payload.get("favorite", False)
-            entries_data.append({
-                "id": id_,
-                "blob": blob,
-                "payload": payload,
-                "is_favorite": is_favorite
-            })
+                    self.result_count_label.config(text=f"Total: {total} password{'s' if total != 1 else ''}")
         
-        entries_data.sort(key=lambda x: (not x["is_favorite"], x["payload"].get("service", "").lower()))
-        
-        render_data = []
-        match_count = 0
-        
-        for entry_data in entries_data:
-            payload = entry_data["payload"]
-            id_ = entry_data["id"]
-            is_favorite = entry_data["is_favorite"]
-            
-            service = payload.get("service", "")
-            login = mask_login(payload.get("login", ""))
-            password = payload.get("password", "")
-            strength_score = password_strength_score(password)
-            strength_emoji, strength_str = get_strength_display(strength_score)
-            
-            updated_time = payload.get("updated_at") or payload.get("created_at", "")
-            updated = time_ago(updated_time)
-
-            strength_color = "#e74c3c"
-            if strength_score >= 80:
-                strength_color = "#27ae60"
-            elif strength_score >= 50:
-                strength_color = "#f39c12"
-
-            render_data.append({
-                "id": id_,
-                "favorite": is_favorite,
-                "service": service,
-                "login": login,
-                "password": password,
-                "updated": updated,
-                "raw_updated": updated_time,
-                "strength_text": f"{strength_emoji} {strength_str} ({strength_score}%)",
-                "strength_color": strength_color
-            })
-            match_count += 1
-        
-        if hasattr(self, 'vault_list') and getattr(self.vault_list, 'winfo_exists', lambda: False)():
-             self.vault_list.render(render_data)
-        
-        if hasattr(self, 'result_count_label') and getattr(self.result_count_label, 'winfo_exists', lambda: False)():
-            if match_count == 0:
-                self.result_count_label.config(text="No results found")
-            elif search_term or selected_category != "All":
-                self.result_count_label.config(text=f"Showing {match_count} result{'s' if match_count != 1 else ''}")
-            else:
-                self.result_count_label.config(text=f"Total: {match_count} password{'s' if match_count != 1 else ''}")
+        # Clear the stale flag — the UI is now in sync with the database
+        self.data_stale = False
     
     finally:
         self._is_refreshing = False
-        
-        try:
-            reset_idle_timer(self)
-        except Exception:
-            pass
+        try: reset_idle_timer(self)
+        except: pass
 
 
 # -----------------------------------------------------
@@ -328,6 +231,7 @@ def add_dialog(self):
             
             new_id = add_entry_db(self.fernet, dlg.result, fake=self.fake_mode)
             
+            self.data_stale = True
             refresh_list(self)
             
             try:
@@ -430,6 +334,7 @@ def edit_selected(self):
             fake=self.fake_mode,
         )
         
+        self.data_stale = True
         refresh_list(self)
         
         try:
@@ -492,7 +397,20 @@ def delete_selected(self):
 
     delete_entry_db(entry_id, fake=self.fake_mode)
     
-    refresh_list(self)
+    # Surgical Deletion (Zero Flicker)
+    if hasattr(self, 'vault_list'):
+        self.vault_list.remove_entry(entry_id)
+        
+        # Update UI Count Labels if they exist
+        if hasattr(self, 'count_lbl'):
+            try:
+                current_count = len(self.vault_list.all_entries)
+                self.count_lbl.config(text=f"Showing {current_count} passwords")
+            except:
+                pass
+    else:
+        self.data_stale = True
+        refresh_list(self)
     
     if hasattr(self, 'entry_cache') and entry_id in self.entry_cache:
         del self.entry_cache[entry_id]
@@ -502,7 +420,7 @@ def delete_selected(self):
 
     show_toast(
         self.root,
-        "🗑️ Entry deleted",
+        "🗑️ Entry moved to Recycle Bin",
         "success",
         duration=2000
     )
@@ -568,35 +486,50 @@ def view_selected(self):
         self.details_window.destroy()
 
     from gui.theme import get_theme, apply_title_bar_theme, get_theme_colors
+    from gui.dpi_scaler import scale
     current_theme = get_theme()
     colors = get_theme_colors(current_theme)
 
     win = tk.Toplevel(self.root)
     self.details_window = win
+    win.withdraw()                          # hide until positioned
+    win.attributes('-alpha', 0.0)
     win.title("Entry Details")
-    win.minsize(600, 400)
     win.configure(bg=colors['bg_secondary'])
-    
     win.transient(self.root)
-    win.grab_set()
-    win.focus_force()
-    
+    win.resizable(True, True)
+
+    # ── Centre relative to main window ─────────────────────────────────
+    W = scale(640)
+    H = scale(560)
+    sw = win.winfo_screenwidth()
+    sh = win.winfo_screenheight()
+    if H > sh * 0.92: H = int(sh * 0.92)
+    if W > sw * 0.92: W = int(sw * 0.92)
+
+    px = self.root.winfo_rootx()
+    py = self.root.winfo_rooty()
+    pw = self.root.winfo_width()
+    ph = self.root.winfo_height()
+    x = max(0, min(px + (pw - W) // 2, sw - W))
+    y = max(0, min(py + (ph - H) // 2, sh - H))
+
+    win.geometry(f"{W}x{H}+{x}+{y}")
+    win.minsize(scale(560), scale(440))
+
     def on_edit(e=None):
         win.destroy()
         edit_selected(self)
-    
+
     def on_delete(e=None):
         win.destroy()
         delete_selected(self)
-        
+
     win.bind("<Return>", lambda e: win.destroy())
     win.bind("<Escape>", lambda e: win.destroy())
     win.bind("e", on_edit)
     win.bind("E", on_edit)
     win.bind("<Delete>", on_delete)
-
-    win.update()
-    apply_title_bar_theme(win, current_theme == "dark")
 
     container = tk.Frame(win, bg=colors['bg_secondary'], padx=24, pady=20)
     container.pack(fill="both", expand=True)
@@ -782,7 +715,7 @@ def view_selected(self):
     btn_frame.pack(fill="x", pady=(20, 0))
 
     from gui.components.buttons import ModernButton
-    
+
     close_btn = ModernButton(
         btn_frame,
         text="Close",
@@ -816,6 +749,16 @@ def view_selected(self):
         height=45
     )
     delete_btn.pack(side="left")
+
+    # ── Reveal with smooth fade-in after all widgets are built ──────────
+    win.update_idletasks()
+    apply_title_bar_theme(win, current_theme == "dark")
+    win.deiconify()
+    win.grab_set()
+    win.focus_force()
+
+    win.geometry(f"{W}x{H}+{x}+{y}")
+    win.attributes('-alpha', 1.0)
 
 
 def copy_password_selected(self):

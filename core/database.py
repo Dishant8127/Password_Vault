@@ -52,6 +52,56 @@ def migrate_old_db_if_any():
         except Exception:
             pass
 
+def migrate_vault_columns():
+    """Adds missing columns for performance optimization if they don't exist"""
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        
+        for table in ["entries", "fake_entries"]:
+            # Check for existing columns
+            c.execute(f"PRAGMA table_info({table})")
+            columns = [col[1] for col in c.fetchall()]
+            
+            if "category" not in columns:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN category TEXT DEFAULT 'All'")
+            if "is_favorite" not in columns:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN is_favorite INTEGER DEFAULT 0")
+                
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+def backfill_vault_columns(fernet, fake: bool = False):
+    """Backfills category and is_favorite from decrypted blobs (one-time migration or verification)"""
+    try:
+        from core.crypto import decrypt_entry
+        table = "fake_entries" if fake else "entries"
+        
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        
+        # Only fetch rows where backfill might be needed
+        c.execute(f"SELECT id, data FROM {table}")
+        rows = c.fetchall()
+        
+        for id_, blob in rows:
+            try:
+                payload = decrypt_entry(fernet, blob)
+                category = payload.get("category", "All")
+                is_favorite = 1 if payload.get("favorite", False) else 0
+                
+                c.execute(f"UPDATE {table} SET category = ?, is_favorite = ? WHERE id = ?", (category, is_favorite, id_))
+            except Exception:
+                continue
+                
+        conn.commit()
+        conn.close()
+        return True
+    except Exception:
+        return False
+
 
 # =========================================================
 # 🗄️ INITIALIZE DATABASE
@@ -83,7 +133,9 @@ def init_db():
             service TEXT,
             data BLOB,
             updated_at TEXT,
-            is_deleted INTEGER DEFAULT 0
+            is_deleted INTEGER DEFAULT 0,
+            category TEXT DEFAULT 'All',
+            is_favorite INTEGER DEFAULT 0
         )
     """)
 
@@ -93,7 +145,9 @@ def init_db():
             service TEXT,
             data BLOB,
             updated_at TEXT,
-            is_deleted INTEGER DEFAULT 0
+            is_deleted INTEGER DEFAULT 0,
+            category TEXT DEFAULT 'All',
+            is_favorite INTEGER DEFAULT 0
         )
     """)
 
@@ -227,12 +281,93 @@ def fetch_all_entries(fake: bool = False):
     return rows
 
 def fetch_deleted_entries(fake: bool = False):
-    """Fetch entries currently in the Recycle Bin"""
+    """Fetch minimal metadata for entries currently in the Recycle Bin"""
     table = "fake_entries" if fake else "entries"
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    c.execute(f"SELECT id, service, data FROM {table} WHERE is_deleted = 1 ORDER BY id DESC")
+    # Fetch only ID and Service Name (instant even for thousands of rows)
+    c.execute(f"SELECT id, service FROM {table} WHERE is_deleted = 1 ORDER BY id DESC")
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def fetch_vault_entries_paged(fake: bool = False, limit=20, offset=0, search_query=None, category="All", filter_type="all"):
+    """
+    High-performance paged fetch for the main vault list.
+    Handles searching, category filtering, and favorite filtering in SQL.
+    """
+    table = "fake_entries" if fake else "entries"
+    
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    
+    query = f"SELECT id, service FROM {table} WHERE is_deleted = 0"
+    params = []
+    
+    # 1. Search Filter (SQL LIKE is much faster than Python filter)
+    if search_query and search_query.strip():
+        query += " AND service LIKE ?"
+        params.append(f"%{search_query.strip()}%")
+        
+    # 2. Category Filter
+    if category and category != "All":
+        query += " AND category = ?"
+        params.append(category)
+        
+    # 3. Special Filters (Favorites, Old)
+    if filter_type == "favorites":
+        query += " AND is_favorite = 1"
+    elif filter_type == "old":
+        # Sort by updated_at ascending for old passwords
+        query += " ORDER BY updated_at ASC"
+    else:
+        # Default: newest first
+        query += " ORDER BY id DESC"
+        
+    # 4. Pagination
+    query += " LIMIT ? OFFSET ?"
+    params.extend([limit, offset])
+    
+    c.execute(query, params)
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def count_vault_entries(fake: bool = False, search_query=None, category="All", filter_type="all"):
+    """Get total count for current filters (needed for scroll bar logic)"""
+    table = "fake_entries" if fake else "entries"
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    
+    query = f"SELECT COUNT(*) FROM {table} WHERE is_deleted = 0"
+    params = []
+    
+    if search_query and search_query.strip():
+        query += " AND service LIKE ?"
+        params.append(f"%{search_query.strip()}%")
+    if category and category != "All":
+        query += " AND category = ?"
+        params.append(category)
+    if filter_type == "favorites":
+        query += " AND is_favorite = 1"
+        
+    c.execute(query, params)
+    count = c.fetchone()[0]
+    conn.close()
+    return count
+
+def fetch_entry_details(entry_ids: list[int], fake: bool = False):
+    """Fetch full details (data blob and timestamp) for specific entries (on-demand)"""
+    if not entry_ids: return []
+    table = "fake_entries" if fake else "entries"
+
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    
+    # Use IN clause for batch fetch
+    placeholders = ",".join("?" for _ in entry_ids)
+    c.execute(f"SELECT id, updated_at, data FROM {table} WHERE id IN ({placeholders})", entry_ids)
     rows = c.fetchall()
     conn.close()
     return rows
@@ -248,12 +383,14 @@ def add_entry_db(fernet, payload, fake: bool = False):
 
     service_name = payload.get("service", "")
     updated_at = payload.get("updated_at", "")
+    category = payload.get("category", "All")
+    is_favorite = 1 if payload.get("favorite", False) else 0
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
-        f"INSERT INTO {table} (service, data, updated_at) VALUES (?, ?, ?)",
-        (service_name, blob, updated_at)
+        f"INSERT INTO {table} (service, data, updated_at, category, is_favorite) VALUES (?, ?, ?, ?, ?)",
+        (service_name, blob, updated_at, category, is_favorite)
     )
     new_id = c.lastrowid
     conn.commit()
@@ -267,12 +404,14 @@ def update_entry_db(entry_id, fernet, payload, fake: bool = False):
     
     service_name = payload.get("service", "")
     updated_at = payload.get("updated_at", "")
+    category = payload.get("category", "All")
+    is_favorite = 1 if payload.get("favorite", False) else 0
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
-        f"UPDATE {table} SET service = ?, data = ?, updated_at = ? WHERE id = ?",
-        (service_name, blob, updated_at, entry_id)
+        f"UPDATE {table} SET service = ?, data = ?, updated_at = ?, category = ?, is_favorite = ? WHERE id = ?",
+        (service_name, blob, updated_at, category, is_favorite, entry_id)
     )
     conn.commit()
     conn.close()

@@ -92,6 +92,7 @@ def gui_import(self):
     try:
         count = import_encrypted_file(self.fernet, infile)
         
+        self.data_stale = True
         refresh_list(self)
         try:
             auto_export_backup(self.fernet)
@@ -119,6 +120,7 @@ def gui_import(self):
             
         try:
             count = import_encrypted_file(self.fernet, infile, otp_code=otp)
+            self.data_stale = True
             refresh_list(self)
             try:
                 auto_export_backup(self.fernet)

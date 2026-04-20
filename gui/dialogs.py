@@ -73,50 +73,76 @@ class AddEditDialog(simpledialog.Dialog):
         self.fernet = fernet
         self.result = None
         self._showing = False
-        
+
         from gui.theme import get_theme, get_theme_colors, apply_title_bar_theme
+        from gui.dpi_scaler import scale
         self.current_theme = get_theme()
         self.theme_colors = get_theme_colors(self.current_theme)
-        
+
+        # ── Build the window hidden so there's zero flicker ─────────────
         tk.Toplevel.__init__(self, parent)
-        self.attributes('-alpha' , 0.0)
+        self.withdraw()
+        self.attributes('-alpha', 0.0)
         self.transient(parent)
         self.title("Add Entry" if payload is None else "Edit Entry")
         self.parent = parent
-        
-        self._apply_theme()
-        
+        self.resizable(True, True)
+
+        from core.utils import set_app_icon
+        set_app_icon(self)
+
+        # ── Set fixed size upfront (avoids winfo_reqwidth jitter) ────────
+        W = scale(600)
+        H = scale(720)
+        sh = self.winfo_screenheight()
+        sw = self.winfo_screenwidth()
+        if H > sh * 0.92:
+            H = int(sh * 0.92)
+        if W > sw * 0.92:
+            W = int(sw * 0.92)
+
+        # Centre relative to parent window if visible, else screen centre
+        if parent and parent.winfo_viewable():
+            px, py = parent.winfo_rootx(), parent.winfo_rooty()
+            pw, ph = parent.winfo_width(), parent.winfo_height()
+            x = px + (pw - W) // 2
+            y = py + (ph - H) // 2
+        else:
+            x = (sw - W) // 2
+            y = (sh - H) // 2
+
+        # Clamp to screen bounds
+        x = max(0, min(x, sw - W))
+        y = max(0, min(y, sh - H))
+
+        self.geometry(f"{W}x{H}+{x}+{y}")
+        self.minsize(W, H)
+        self.configure(bg=self.theme_colors['bg_secondary'])
+
+        # ── Build body & buttons ─────────────────────────────────────────
         body = tk.Frame(self, bg=self.theme_colors['bg_secondary'])
         self.initial_focus = self.body(body)
         body.pack(padx=5, pady=5, fill="both", expand=True)
-        
         self.buttonbox()
-        
+
         self.grab_set()
         if not self.initial_focus:
             self.initial_focus = self
         self.protocol("WM_DELETE_WINDOW", self.cancel)
-        
-        self.update_idletasks()
-        w = self.winfo_reqwidth()
-        h = self.winfo_reqheight()
-        x = (self.winfo_screenwidth() // 2) - (w // 2)
-        y = (self.winfo_screenheight() // 2) - (h // 2)
-        self.geometry(f"{w}x{h}+{x}+{y}")
-        
         self.initial_focus.focus_set()
+
+        # ── Deferred theme (avoids blocking the open animation) ──────────
+        self.after(1, lambda: self._apply_theme())
+
+        # ── Smooth fade-in (same pattern as ModernDialog) ────────────────
         self.deiconify()
-        
-        self.update() 
+        self.update()
         apply_title_bar_theme(self, self.current_theme == "dark")
-        
-        def safe_reveal():
-            apply_title_bar_theme(self, self.current_theme == "dark")
-            self.attributes('-alpha', 1.0)
-            
-        self.after(50, safe_reveal)
-        
+
+        self.attributes('-alpha', 1.0)
+
         self.wait_window(self)
+
 
     def buttonbox(self):
         box = tk.Frame(self, bg=self.theme_colors['bg_secondary'])
