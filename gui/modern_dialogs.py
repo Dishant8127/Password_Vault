@@ -205,7 +205,7 @@ class ModernConfirmDialog(ModernDialog):
             text=no_label,
             command=self._no,
             bg_color="#333333" if self.theme_colors.get('bg') == "#121212" else "#e2e6ea",
-            hover_color="#4d4d4d" if self.theme_colors.get('bg') == "#121212" else "#dae0e5",
+            hover_color="#555555" if self.theme_colors.get('bg') == "#121212" else "#dae0e5",
             fg_color="white" if self.theme_colors.get('bg') == "#121212" else "#2c3e50",
             width=120,
             height=45
@@ -464,7 +464,7 @@ class ModernInputDialog(ModernDialog):
             text="Cancel",
             command=self._cancel,
             bg_color="#333333" if self.theme_colors.get('bg') == "#121212" else "#e2e6ea",
-            hover_color="#4d4d4d" if self.theme_colors.get('bg') == "#121212" else "#dae0e5",
+            hover_color=cancel_hover if self.theme_colors.get('bg') == "#121212" else "#dae0e5",
             fg_color="white" if self.theme_colors.get('bg') == "#121212" else "#2c3e50",
             width=120,
             height=45
@@ -1016,21 +1016,21 @@ class ModernMessageDialog(ModernDialog):
             font=font.Font(family="Segoe UI", size=11),
             bg=self.theme_colors['bg_secondary'],
             fg=self.theme_colors['fg'],
-            wraplength=width-48,
+            wraplength=width-60, # Increased for better wrapping
             justify="center"
         )
-        msg_lbl.pack(fill="both", expand=True)
+        msg_lbl.pack(fill="both", expand=True, pady=(0, 10))
         
         btn_frame = tk.Frame(self.container, bg=self.theme_colors['bg_secondary'])
-        btn_frame.pack(side="bottom", fill="x", pady=(24, 30)) 
+        btn_frame.pack(side="bottom", fill="x", pady=(10, 15)) # Shifted up to avoid isolation
         
         from gui.components.buttons import ModernButton
         ok_btn = ModernButton(
             btn_frame,
             text=ok_label,
             command=self.destroy,
-            bg_color=self.theme_colors['button_bg'],
-            hover_color=self.theme_colors['button_hover'],
+            bg_color="#00A0B4" if type == "success" else self.theme_colors['button_bg'],
+            hover_color="#008C9E" if type == "success" else self.theme_colors['button_hover'],
             width=140,
             height=45
         )

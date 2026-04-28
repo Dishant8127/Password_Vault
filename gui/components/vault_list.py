@@ -177,6 +177,14 @@ class VaultRow(tk.Frame):
     def update_details(self, details):
         if not details: return
         self.entry_data.update(details)
+        
+        # If the Decrypted service name is better than the metadata one, update it
+        new_service = details.get('service')
+        if new_service and (self.service_lbl.cget("text") in ["...", "Unknown", ""]):
+            self.service_lbl.config(text=new_service)
+            self.avatar.service_name = new_service
+            self.avatar.render()
+
         if not self.is_revealed:
             self.login_lbl.config(text=details.get('login', ''), fg=self.theme_colors['fg_secondary'])
         self.badge_lbl.config(text=details.get('strength_text', ''), bg=details.get('strength_color', '#95a5a6'))
@@ -221,7 +229,7 @@ class VaultRow(tk.Frame):
 
 class VaultList(tk.Frame):
     def __init__(self, parent, theme_colors, fernet=None, fake_mode=False, on_select=None, on_double_click=None, on_right_click=None):
-        super().__init__(parent, bg=theme_colors['bg'], highlightthickness=1, highlightbackground=theme_colors['bg_card'])
+        super().__init__(parent, bg=theme_colors['bg'])
         self.theme_colors = theme_colors
         self.fernet = fernet
         self.fake_mode = fake_mode
@@ -243,7 +251,7 @@ class VaultList(tk.Frame):
         self._details_cache = {} 
         self._lazy_timer = None
         
-        self.container = tk.Frame(self, bg=theme_colors['bg_card'])
+        self.container = tk.Frame(self, bg=theme_colors['bg'])
         self.container.pack(side="left", fill="both", expand=True)
         
         self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self._on_scrollbar)
@@ -252,9 +260,8 @@ class VaultList(tk.Frame):
         self.row_pool = []
         self.container.bind("<Configure>", self._on_resize)
         
-        # Bottom Padding for the last item (Breathing Room)
-        self.bottom_spacer = tk.Frame(self.container, height=scale(40), bg=theme_colors['bg_card'])
-        self.bottom_spacer.pack(side="top", fill="x")
+        self.bottom_spacer = tk.Frame(self.container, height=scale(80), bg=theme_colors['bg'])
+        # Don't pack yet, will be packed dynamically at the bottom
         
         # Mousewheel
         self.container.bind("<Enter>", lambda e: self.bind_all("<MouseWheel>", self._on_mousewheel))
@@ -314,11 +321,12 @@ class VaultList(tk.Frame):
                 row.pack_forget()
         
         if show_padding:
-            self.bottom_spacer.pack(side="top", fill="x")
+            # Re-pack at the very end of the top-packed items
+            self.bottom_spacer.pack(side="top", fill="x", before=None)
         else:
             self.bottom_spacer.pack_forget()
             
-        self._lazy_timer = self.after(120, self._lazy_fetch_visible)
+        self._lazy_timer = self.after_idle(self._lazy_fetch_visible)
 
     def _lazy_fetch_visible(self):
         visible_ids = []
@@ -340,6 +348,7 @@ class VaultList(tk.Frame):
                 info = {
                     "login": mask_login(payload.get("login", "")),
                     "password": payload.get("password", ""),
+                    "service": payload.get("service", ""),
                     "strength_text": f"{emoji} {text} ({score}%)",
                     "strength_color": "#27ae60" if score >= 80 else "#f39c12" if score >= 50 else "#e74c3c",
                     "updated": time_ago(updated_time),

@@ -553,7 +553,7 @@ class VaultGUI:
             on_double_click=on_row_double_click,
             on_right_click=on_row_right_click
         )
-        self.vault_list.pack(side="top", fill="both", expand=True, pady=(10, 15))
+        self.vault_list.pack(side="top", fill="both", expand=True, pady=(0, 25))
         
         result_frame = tk.Frame(frm, bg=theme_colors['bg'])
         result_frame.pack(side="top", fill="x", pady=(4, 0))

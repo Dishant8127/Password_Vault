@@ -124,7 +124,7 @@ def main():
                              
                          try:
                              restore_from_vault(pwd, backup_path, clear_existing=True)
-                             show_info(root, "Success", f"Vault restored successfully! ✅\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
+                             show_info(root, "Success", f"Vault restored successfully!\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
                              break
                              
                          except Requires2FAError:
@@ -140,7 +140,7 @@ def main():
                                  
                              try:
                                  restore_from_vault(pwd, backup_path, clear_existing=True, otp_code=otp_code)
-                                 show_info(root, "Success", f"Vault restored successfully! ✅\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
+                                 show_info(root, "Success", f"Vault restored successfully!\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
                                  break
                              except Invalid2FAError:
                                  show_error(root, "Failed", "❌ Invalid 2FA Code.")

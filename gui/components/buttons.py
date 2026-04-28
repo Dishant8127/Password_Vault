@@ -142,7 +142,7 @@ class ModernButton(tk.Canvas):
     Modern Pill-Shaped Button with animations.
     Uses PIL for perfect anti-aliased rounded corners.
     """
-    def __init__(self, parent, text, command=None, image=None, bg_color="#3498db", hover_color="#2980b9", fg_color="auto", width=220, height=50, font_size=11, parent_bg=None, shape="pill"):
+    def __init__(self, parent, text, command=None, image=None, bg_color="#3498db", hover_color="#2980b9", fg_color="auto", width=220, height=50, font_size=11, parent_bg=None, shape="rounded", radius=8):
         if parent_bg is None:
             try:
                 from gui.theme import get_theme_colors, get_theme
@@ -163,6 +163,7 @@ class ModernButton(tk.Canvas):
         self.bg_color = bg_color
         self.hover_color = hover_color
         self.shape = shape
+        self.radius = radius
         
         if fg_color == "auto":
              self.fg_color = get_contrast_color(bg_color, parent.winfo_toplevel())
@@ -226,8 +227,12 @@ class ModernButton(tk.Canvas):
         inset = 4
         if self.shape in ["rect", "square"]:
             draw.rectangle([inset, inset, sw-inset-1, sh-inset-1], fill=(*btn_rgb, 255))
-        else:
+        elif self.shape == "pill":
             draw.rounded_rectangle([inset, inset, sw-inset-1, sh-inset-1], radius=(sh-inset*2)//2, fill=(*btn_rgb, 255))
+        else:
+            # Rounded with specific radius (scaled)
+            scaled_radius = self.radius * SCALE
+            draw.rounded_rectangle([inset, inset, sw-inset-1, sh-inset-1], radius=scaled_radius, fill=(*btn_rgb, 255))
             
         img = img.resize((w, h), Image.LANCZOS)
         return ImageTk.PhotoImage(img)
