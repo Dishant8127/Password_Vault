@@ -1,13 +1,14 @@
-import tkinter as tk
-from tkinter import ttk, font
 import os
-from PIL import Image, ImageTk
+from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+                             QFrame, QScrollArea, QComboBox, QPushButton)
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QFont, QColor, QCursor
 
 from gui.theme import get_theme, get_theme_colors
 from gui.components.buttons import ModernButton
 from gui.components.toggle import ToggleSwitch
 from gui.auth_controller import change_master_password, open_decoy_settings
-from gui.modern_dialogs import show_error, show_info
+from gui.modern_dialogs import show_error, ask_yesno
 from gui.toast import show_toast
 
 from core.database import (
@@ -19,542 +20,739 @@ from gui.recovery_ui import regenerate_recovery_codes
 from gui.backup_ui import manual_backup, gui_export, gui_import
 from core.config import CLIPBOARD_CLEAR_SEC, BACKUP_DIR
 
-class SettingsScreen:
-    """
-    Settings Page with Card Layout.
-    Consistent with Security Health page design.
-    """
-    def __init__(self, root, fernet, controller=None):
-        self.root = root
-        self.fernet = fernet
-        self.controller = controller
-        self.fake_mode = getattr(controller, 'fake_mode', False)
-        self.master_password = getattr(controller, 'master_password', None)
-        self.used_recovery_login = getattr(controller, 'used_recovery_login', False)
-        
-        self.current_theme = get_theme()
-        self.theme_colors = get_theme_colors(self.current_theme)
-        
-        
-        self.root.configure(bg=self.theme_colors['bg_secondary'])
-        
-        self._setup_layout()
-        
-    def _setup_layout(self):
-        wrapper = tk.Frame(self.root, bg=self.theme_colors['bg_secondary'])
-        wrapper.pack(fill="both", expand=True, padx=40, pady=(20, 0))
 
-        self.canvas = tk.Canvas(
-            wrapper, 
-            bg=self.theme_colors['bg_secondary'], 
-            highlightthickness=0
-        )
-        
-        style = ttk.Style()
-        if self.current_theme == "dark":
-            try:
-                if "clam" in style.theme_names():
-                    style.theme_use("clam")
-            except:
-                pass
-            style.configure("Vertical.TScrollbar", background="#555555", troughcolor="#2a2a2a", bordercolor="#2a2a2a", arrowcolor="#e0e0e0", width=6, relief="flat")
-            style.configure("TCombobox", fieldbackground="#2d2d2d", background="#2d2d2d", foreground="white", bordercolor="#333333", arrowcolor="white")
+def _section_header(text, theme_colors):
+    """Bold section title with gradient underline."""
+    container = QWidget()
+    container.setStyleSheet("background: transparent;")
+    layout = QVBoxLayout(container)
+    layout.setContentsMargins(0, 8, 0, 4)
+    layout.setSpacing(4)
 
-        self.scrollbar = ttk.Scrollbar(
-            wrapper, 
-            orient="vertical", 
-            command=self.canvas.yview
-        )
-        
-        self.scrollable_frame = tk.Frame(self.canvas, bg=self.theme_colors['bg_secondary'])
-        
-        self.canvas.configure(yscrollcommand=self.scrollbar.set)
-        
-        self.frame_id = self.canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
-        
-        def _on_frame_configure(event):
-            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-            
-        def _on_canvas_configure(event):
-            self.canvas.itemconfig(self.frame_id, width=event.width)
+    lbl = QLabel(text.upper())
+    lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+    lbl.setStyleSheet(
+        f"color: {theme_colors['fg_secondary']}; letter-spacing: 2px; "
+        "background: transparent; border: none;"
+    )
+    layout.addWidget(lbl)
 
-        self.scrollable_frame.bind("<Configure>", _on_frame_configure)
-        self.canvas.bind("<Configure>", _on_canvas_configure)
-
-        def _on_mousewheel(event):
-            self.canvas.yview_scroll(int(-1*(event.delta/120)), "units")
-        
-        self.canvas.bind("<Enter>", lambda e: self.canvas.bind_all("<MouseWheel>", _on_mousewheel))
-        self.canvas.bind("<Leave>", lambda e: self.canvas.unbind_all("<MouseWheel>"))
-
-        self.canvas.pack(side="left", fill="both", expand=True)
-        self.scrollbar.pack(side="right", fill="y", pady=(0, 20))
-
-        main_frame = self.scrollable_frame
-        
-        header_frame = tk.Frame(main_frame, bg=self.theme_colors['bg_secondary'])
-        header_frame.pack(fill="x", pady=(0, 20)) 
-        
-        title_font = font.Font(family="Segoe UI", size=28, weight="bold")
-        title_frame = tk.Frame(header_frame, bg=self.theme_colors['bg_secondary'])
-        title_frame.pack(anchor="w")
-        
-        tk.Label(
-            title_frame,
-            text="⚙️",
-            font=title_font,
-            bg=self.theme_colors['bg_secondary'],
-            fg="#3498db"
-        ).pack(side="left", padx=(0, 10))
-        
-        tk.Label(
-            title_frame,
-            text="Settings",
-            font=title_font,
-            bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['fg']
-        ).pack(side="left")
-        tk.Label(
-            header_frame,
-            text="Manage application preferences and security",
-            font=("Segoe UI", 12),
-            bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['fg_secondary']
-        ).pack(anchor="w", pady=(4, 0))
-        
-        is_dark = self.current_theme == 'dark'
-        self._create_card(
-            main_frame,
-            title="Appearance",
-            icon="🎨",
-            description="Customize the application look and feel.",
-            actions=[
-                {
-                    "type": "toggle",
-                    "text_off": "☀️ Light",
-                    "text_on": "🌙 Dark",
-                    "state": is_dark,
-                    "cmd": self.controller.toggle_theme_mode if self.controller else None
-                }
-            ]
-        )
-        
-        self._create_card(
-            main_frame,
-            title="Master Password",
-            icon="🔐",
-            description="Change your primary access key.",
-            actions=[
-                {
-                    "text": "Change Password",
-                    "cmd": lambda: change_master_password(self.controller),
-                    "type": "primary"
-                }
-            ]
-        )
-        
-        if not getattr(self.controller, 'fake_mode', False):
-            self._create_card(
-                main_frame,
-                title="Decoy Vault",
-                icon="🎭",
-                description="Configure specific passwords to show in Decoy Mode.",
-                actions=[
-                    {
-                        "text": "Configure Decoy",
-                        "cmd": lambda: open_decoy_settings(self.controller),
-                        "type": "primary"
-                    }
-                ]
-            )
-        
-        is_cloud = "OneDrive" in BACKUP_DIR
-        self._create_card(
-            main_frame,
-            title="Cloud Backup",
-            icon="☁️",
-            description="Manage your vault backups and data portability.",
-            status="Enabled" if is_cloud else "Local Only",
-            status_type="success" if is_cloud else "warning",
-            actions=[
-                {"text": "Backup Now", "cmd": lambda: manual_backup(self.controller), "type": "primary"},
-                {"text": "Export", "cmd": lambda: gui_export(self.controller), "type": "secondary"},
-                {"text": "Import", "cmd": lambda: gui_import(self.controller), "type": "secondary"}
-            ]
-        )
-            
-        self._create_card(
-            main_frame,
-            title="Account Session",
-            icon="🚪",
-            description="End your current session securely.",
-            actions=[
-                {
-                    "text": "Logout",
-                    "cmd": self.controller.logout if self.controller else None,
-                    "type": "danger",
-                    "bg_override": "#e74c3c",
-                    "hover_override": "#c0392b"
-                }
-            ],
-            danger=True
-        )
-
-        self._create_card(
-            main_frame,
-            title="Clipboard Clear",
-            icon="📋",
-            description=f"Passwords are automatically cleared after {CLIPBOARD_CLEAR_SEC} seconds for your security.",
-            status="ON",
-            status_type="success"
-        )
-        if not getattr(self.controller, 'fake_mode', False):
-            self._create_card(
-                main_frame,
-                title="Email Notifications",
-                icon="🔔",
-                description="Manage security alerts sent directly to your inbox.",
-                is_notification_card=True
-            )
-
-        if not getattr(self.controller, 'fake_mode', False):
-            self._create_card(
-                main_frame,
-                title="Two-Factor Authentication",
-                icon="🔑",
-                description="Additional security layer for vault access.",
-                is_otp_card=True
-            )
-            
-        if not getattr(self.controller, 'fake_mode', False):
-            self._create_card(
-                main_frame,
-                title="Auto Lock",
-                icon="🔐",
-                description="Vault automatically locks after inactivity.",
-                is_autolock_card=True
-            )
-
-    def _create_card(self, parent, title, icon, description, actions=None, danger=False, status=None, status_type=None, is_notification_card=False, is_otp_card=False, is_autolock_card=False):
-        """Create a setting card"""
-        if len(description) > 85:
-            description = description[:82] + "..."
-        bg_normal = self.theme_colors['bg_card']
-        
-        if self.current_theme == 'dark':
-             bg_hover = "#2a2a2a"
-             border_normal = "#333333"
-             border_hover = "#555555"
-        else:
-             bg_hover = "#f8f9fa"
-             border_normal = "#e0e0e0"
-             border_hover = "#b0b0b0"
-
-        card = tk.Frame(
-            parent,
-            bg=bg_normal,
-            relief="flat",
-            bd=1,
-            highlightthickness=1,
-            highlightbackground=border_normal
-        )
-        card.pack(fill="x", pady=(0, 12))
-        
-        content = tk.Frame(card, bg=bg_normal, padx=24, pady=12)
-        content.pack(fill="both", expand=True)
-
-        def update_bg(widget, color):
-            try:
-                if isinstance(widget, (tk.Label, tk.Frame, tk.Canvas)):
-                     widget.config(bg=color)
-                for child in widget.winfo_children():
-                    if not isinstance(child, (ttk.Separator, ttk.Progressbar)):
-                         update_bg(child, color)
-            except:
-                pass
-
-        def on_enter(e):
-             card.config(highlightbackground=border_hover, bg=bg_hover)
-             update_bg(content, bg_hover)
-             
-        def on_leave(e):
-             card.config(highlightbackground=border_normal, bg=bg_normal)
-             update_bg(content, bg_normal)
-             
-        card.bind("<Enter>", on_enter)
-        card.bind("<Leave>", on_leave)
-        content.bind("<Enter>", on_enter)
-        content.bind("<Leave>", on_leave)
-        
-        main_layout = tk.Frame(content, bg=bg_normal)
-        main_layout.pack(fill="both", expand=True)
-
-        info_zone = tk.Frame(main_layout, bg=bg_normal)
-        info_zone.pack(side="left", fill="both", expand=True)
-
-        action_zone = tk.Frame(main_layout, bg=bg_normal)
-        action_zone.pack(side="right", fill="y", padx=(20, 0))
-        info_inner = tk.Frame(info_zone, bg=bg_normal)
-        info_inner.pack(side="top", anchor="w", pady=(15, 0))
-
-        header_row = tk.Frame(info_inner, bg=bg_normal)
-        header_row.pack(fill="x", pady=(0, 5))
-        icon_colors = {
-            "🎨": "#FF6B6B", "🔐": "#F39C12", "🎭": "#9B59B6",
-            "☁️": "#3498DB", "🚪": "#E74C3C", "📋": "#27AE60",
-            "🔔": "#FF9500", "🔑": "#F1C40F", "⚙️": "#95A5A6"
+    line = QFrame()
+    line.setFixedHeight(2)
+    line.setStyleSheet("""
+        QFrame {
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                stop:0 #00b4d8, stop:0.5 #7b4fff, stop:1 transparent);
+            border: none;
         }
-        icon_color = icon_colors.get(icon, "#3498DB")
-
-        tk.Label(
-            header_row,
-            text=icon,
-            font=("Segoe UI Emoji", 20),
-            bg=bg_normal,
-            fg=icon_color
-        ).pack(side="left", padx=(0, 15))
+    """)
+    layout.addWidget(line)
+    return container
 
 
+def _ghost_outline_btn(parent, text, command, color="#00b4d8", width=160, height=34):
+    btn = QPushButton(text, parent)
+    btn.setFixedSize(width, height)
+    btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+    btn.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+    btn.setStyleSheet(f"""
+        QPushButton {{
+            background: transparent;
+            color: {color};
+            border: 1.5px solid {color};
+            border-radius: 8px;
+        }}
+        QPushButton:hover {{
+            background: rgba(0,180,216,0.10);
+        }}
+    """)
+    btn.clicked.connect(command)
+    return btn
 
-        tk.Label(
-            header_row,
-            text=title,
-            font=("Segoe UI", 14, "bold"),
-            bg=bg_normal,
-            fg=self.theme_colors['fg']
-        ).pack(side="left")
-        
-        tk.Label(
-            info_inner,
-            text=description,
-            font=("Segoe UI", 10),
-            bg=bg_normal,
-            fg=self.theme_colors['fg_secondary'],
-            justify="left",
-            wraplength=400
-        ).pack(anchor="w", pady=(0, 5))
+
+class SettingsCard(QFrame):
+    """Single settings row card."""
+    def __init__(self, parent=None, title="", icon="", description="",
+                 actions=None, status=None, status_type=None,
+                 is_notification_card=False, is_otp_card=False,
+                 is_autolock_card=False, theme_colors=None,
+                 controller=None, root_window=None, fernet=None):
+        super().__init__(parent)
+        self.theme_colors = theme_colors
+        self.controller = controller
+        self.is_notification_card = is_notification_card
+        self.is_otp_card = is_otp_card
+        self.is_autolock_card = is_autolock_card
+        self.root_window = root_window
+        self.fernet = fernet
+        self.is_dark = theme_colors.get('bg') == "#121212"
+
+        self.setStyleSheet(f"""
+            QFrame {{
+                background-color: {self.theme_colors['bg_card']};
+                border: 1.5px solid {'#2a2a3a' if self.is_dark else '#e8e8f0'};
+                border-radius: 12px;
+            }}
+        """)
+
+        main_layout = QHBoxLayout(self)
+        main_layout.setContentsMargins(20, 14, 20, 14)
+        main_layout.setSpacing(16)
+
+        # Info side
+        info_layout = QVBoxLayout()
+        info_layout.setSpacing(3)
+
+        title_lbl = QLabel(f"{icon} {title}")
+        title_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        title_lbl.setStyleSheet(
+            f"color: {self.theme_colors['fg']}; border: none; background: transparent;"
+        )
+        info_layout.addWidget(title_lbl)
+
+        desc_lbl = QLabel(description)
+        desc_lbl.setFont(QFont("Segoe UI", 9))
+        desc_lbl.setStyleSheet(
+            f"color: {self.theme_colors['fg_secondary']}; border: none; background: transparent;"
+        )
+        desc_lbl.setWordWrap(True)
+        info_layout.addWidget(desc_lbl)
 
         if status:
-            color = "#27ae60" if status_type == "success" else self.theme_colors['fg_secondary']
-            tk.Label(
-                info_inner,
-                text=f"✓ {status}",
-                font=("Segoe UI", 10, "bold"),
-                bg=bg_normal,
-                fg=color
-            ).pack(anchor="w")
-
-        action_inner = tk.Frame(action_zone, bg=bg_normal)
-        action_inner.pack(side="top", anchor="e", pady=(15, 0))
-
-        if is_notification_card:
-            is_email_active = get_notification_setting("email_notifications_enabled", True)
-            
-            def _on_notif_toggle(new_state):
-                set_notification_setting("email_notifications_enabled", new_state)
-                if new_state:
-                    self.config_btn.pack(side="top", pady=(10, 0))
-                else:
-                    self.config_btn.pack_forget()
-                show_toast(self.root, f"Email alerts {'Enabled' if new_state else 'Disabled'}", "success" if new_state else "error")
-
-            ToggleSwitch(
-                action_inner,
-                initial_state=is_email_active,
-                command=_on_notif_toggle,
-                bg=bg_normal,
-                width=58, height=32,
-                show_icon=False
-            ).pack(side="top", anchor="e")
-
-            self.config_btn = ModernButton(
-                action_inner,
-                text="Configure SMTP",
-                command=self._show_email_config_dialog,
-                bg_color="#333333" if self.current_theme == "dark" else "#ecf0f1",
-                hover_color="#555555" if self.current_theme == "dark" else "#bdc3c7",
-                fg_color="white" if self.current_theme == "dark" else "#2c3e50",
-                width=180, height=35,
-                parent_bg=bg_normal
+            color = "#22c55e" if status_type == "success" else "#f59e0b"
+            status_lbl = QLabel(f"✓ {status}")
+            status_lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            status_lbl.setStyleSheet(
+                f"color: {color}; border: none; background: transparent;"
             )
-            
-            if is_email_active:
-                self.config_btn.pack(side="top", pady=(10, 0))
+            info_layout.addWidget(status_lbl)
 
-        if is_otp_card:
-            from core.database import load_security_value
-            is_otp_enabled = load_security_value("otp_secret") is not None
-            
-            self.otp_btn = ModernButton(
-                action_inner,
-                text="Disable 2FA" if is_otp_enabled else "Enable 2FA",
-                command=self._handle_2fa_toggle,
-                bg_color="#e74c3c" if is_otp_enabled else self.theme_colors.get('button_bg', "#3498db"),
-                hover_color="#c0392b" if is_otp_enabled else self.theme_colors.get('button_hover', "#5dade2"),
-                width=180, height=35,
-                parent_bg=bg_normal
-            )
-            self.otp_btn.pack(side="top")
+        main_layout.addLayout(info_layout, 2)
 
-            if is_otp_enabled:
-                ModernButton(
-                    action_inner,
-                    text="Regenerate Codes",
-                    command=lambda: regenerate_recovery_codes(self.controller),
-                    bg_color=self.theme_colors['bg_secondary'],
-                    hover_color=self.theme_colors['border'],
-                    fg_color=self.theme_colors['fg'],
-                    width=180, height=35,
-                    parent_bg=bg_normal
-                ).pack(side="top", pady=(10, 0))
-
-        if is_autolock_card:
-            current_min = get_idle_lock_minutes()
-            is_on = current_min > 0
-            
-            def _on_lock_toggle():
-                new_state = hasattr(toggle_btn, 'text') and "Enable" in toggle_btn.text
-                if new_state:
-                    self._on_idle_time_change("1 min")
-                else:
-                    self._on_idle_time_change("0 min")
-                
-                txt = "Disable Auto Lock" if new_state else "Enable Auto Lock"
-                bgc = "#e74c3c" if new_state else self.theme_colors.get('button_bg', "#27ae60")
-                hvc = "#c0392b" if new_state else self.theme_colors.get('button_hover', "#2ecc71")
-                
-                toggle_btn.text = txt
-                toggle_btn.bg_color = bgc
-                toggle_btn.hover_color = hvc
-                if hasattr(toggle_btn, '_normal_bg'):
-                    toggle_btn._normal_bg = toggle_btn._create_pil_bg(bgc)
-                    toggle_btn._hover_bg = toggle_btn._create_pil_bg(hvc)
-                    toggle_btn.render()
-                else:
-                    try:
-                        toggle_btn.config(bg=bgc)
-                    except:
-                        pass
-                
-                if new_state:
-                    timeout_row.pack(side="top", pady=(10, 0))
-                else:
-                    timeout_row.pack_forget()
-
-            toggle_btn = ModernButton(
-                action_inner,
-                text="Disable Auto Lock" if is_on else "Enable Auto Lock",
-                command=_on_lock_toggle,
-                bg_color="#e74c3c" if is_on else self.theme_colors.get('button_bg', "#27ae60"),
-                hover_color="#c0392b" if is_on else self.theme_colors.get('button_hover', "#2ecc71"),
-                width=180, height=35,
-                parent_bg=bg_normal
-            )
-            toggle_btn.pack(side="top", anchor="e")
-            
-            timeout_row = tk.Frame(action_inner, bg=bg_normal)
-            if is_on:
-                timeout_row.pack(side="top", pady=(10, 0))
-                
-            values = ["1 min", "2 min", "5 min", "10 min", "15 min", "30 min"]
-            current_str = f"{current_min} min" if current_min > 0 else "1 min"
-            
-            combo = ttk.Combobox(
-                timeout_row,
-                values=values,
-                state="readonly",
-                width=8,
-                font=("Segoe UI", 9)
-            )
-            combo.set(current_str)
-            combo.pack(side="right")
-            
-            tk.Label(
-                timeout_row,
-                text="Timeout:",
-                font=("Segoe UI", 9),
-                bg=bg_normal,
-                fg=self.theme_colors['fg_secondary']
-            ).pack(side="right", padx=(0, 8))
-            
-            combo.bind("<<ComboboxSelected>>", lambda e: self._on_idle_time_change(combo.get()))
+        # Action side
+        self.action_layout = QVBoxLayout()
+        self.action_layout.setSpacing(8)
+        self.action_layout.setAlignment(
+            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight
+        )
 
         if actions:
             for action in actions:
                 a_type = action.get("type", "primary")
                 if a_type == "toggle":
-                    ToggleSwitch(
-                        action_inner, 
+                    toggle = ToggleSwitch(
                         initial_state=action.get("state", False),
-                        command=lambda s: action["cmd"]() if action.get("cmd") else None,
-                        bg=bg_normal,
-                        width=58, height=32
-                    ).pack(side="top", anchor="e")
-                else:
-                    btn_colors = self._get_btn_colors(a_type)
-                    if action.get("bg_override"): btn_colors['bg'] = action["bg_override"]
-                    if action.get("hover_override"): btn_colors['hover'] = action["hover_override"]
-                        
-                    ModernButton(
-                        action_inner,
-                        text=action["text"],
-                        command=action["cmd"],
-                        bg_color=btn_colors['bg'],
-                        hover_color=btn_colors['hover'],
-                        fg_color=action.get("fg_override", btn_colors['fg']),
-                        width=180, height=35,
-                        parent_bg=bg_normal
-                    ).pack(side="top", pady=(5 if action != actions[0] else 0))
-                    
-    def _get_btn_colors(self, btn_type):
-        if btn_type == "primary": 
-            return {
-                "bg": self.theme_colors.get('button_bg', "#00BCD4"), 
-                "hover": self.theme_colors.get('button_hover', "#00ACC1"), 
-                "fg": "auto"
-            }
-        elif btn_type == "secondary": 
-            return {
-                "bg": "#3a3a3a" if self.current_theme == "dark" else "#ecf0f1",
-                "hover": "#555555" if self.current_theme == "dark" else "#bdc3c7",
-                "fg": "white" if self.current_theme == "dark" else "#2c3e50"
-            }
-        elif btn_type == "danger": 
-            return {
-                "bg": "#e74c3c", 
-                "hover": "#ec7063", 
-                "fg": "auto"
-            }
-        return {"bg": self.theme_colors.get('button_bg', "#00BCD4"), "hover": self.theme_colors.get('button_hover', "#00ACC1"), "fg": "auto"}
+                        command=action.get("cmd"),
+                        bg_on="#00E5FF",
+                        bg_off="#78909c",
+                        show_icon=action.get("show_icon", False)
+                    )
+                    self.action_layout.addWidget(
+                        toggle, alignment=Qt.AlignmentFlag.AlignRight
+                    )
+                elif a_type == "primary":
+                    btn = ModernButton(
+                        self, text=action["text"], command=action["cmd"],
+                        bg_color="#00BCD4", hover_color="#00ACC1", fg_color="#ffffff",
+                        width=160, height=34, font_size=9
+                    )
+                    btn.setAutoDefault(False)
+                    self.action_layout.addWidget(
+                        btn, alignment=Qt.AlignmentFlag.AlignRight
+                    )
+                elif a_type == "secondary":
+                    # Outlined teal
+                    btn = _ghost_outline_btn(
+                        self, action["text"], action["cmd"],
+                        color="#00BCD4", width=160, height=34
+                    )
+                    self.action_layout.addWidget(
+                        btn, alignment=Qt.AlignmentFlag.AlignRight
+                    )
+                elif a_type == "danger":
+                    # Outlined red
+                    btn = _ghost_outline_btn(
+                        self, action["text"], action["cmd"],
+                        color="#ef4444", width=160, height=34
+                    )
+                    self.action_layout.addWidget(
+                        btn, alignment=Qt.AlignmentFlag.AlignRight
+                    )
 
-    def _show_email_config_dialog(self):
+        if is_notification_card:
+            self._setup_notification_actions()
+        if is_otp_card:
+            self._setup_otp_actions()
+        if is_autolock_card:
+            self._setup_autolock_actions()
+
+        main_layout.addLayout(self.action_layout, 1)
+
+    def _btn_colors(self, btn_type):
+        if btn_type == "primary":
+            return {"bg": self.theme_colors.get('button_bg', "#00BCD4"),
+                    "hover": self.theme_colors.get('button_hover', "#00ACC1"),
+                    "fg": "#ffffff"}
+        elif btn_type == "secondary":
+            bg = "#3a3a3a" if self.is_dark else "#f3f4f6"
+            return {"bg": bg, "hover": "#555" if self.is_dark else "#e5e7eb",
+                    "fg": "#ffffff" if self.is_dark else "#374151"}
+        elif btn_type == "danger":
+            return {"bg": "#ef4444", "hover": "#dc2626", "fg": "#ffffff"}
+        return {"bg": self.theme_colors.get('button_bg', "#00BCD4"),
+                "hover": self.theme_colors.get('button_hover', "#00ACC1"),
+                "fg": "#ffffff"}
+
+    def refresh(self):
+        if self.is_notification_card:
+            self._update_notification_state()
+        if self.is_otp_card:
+            self._update_otp_state()
+        if self.is_autolock_card:
+            self._update_autolock_state()
+
+    # ── Notification ──────────────────────────────────────────────
+    def _setup_notification_actions(self):
+        is_active = get_notification_setting("email_notifications_enabled", True)
+
+        def _on_toggle(state):
+            set_notification_setting("email_notifications_enabled", state)
+            self.config_btn.setVisible(state)
+            show_toast(self.root_window,
+                       f"Email alerts {'Enabled' if state else 'Disabled'}",
+                       "success" if state else "error")
+
+        self.notif_toggle = ToggleSwitch(
+            initial_state=is_active, command=_on_toggle,
+            bg_on="#00E5FF", bg_off="#78909c", show_icon=False
+        )
+        self.action_layout.addWidget(
+            self.notif_toggle, alignment=Qt.AlignmentFlag.AlignRight
+        )
+
+        self.config_btn = ModernButton(
+            self, text="🔔 Configure SMTP", command=self._show_smtp,
+            bg_color="#00BCD4", hover_color="#00ACC1", fg_color="#ffffff",
+            width=180, height=34, font_size=9
+        )
+        self.action_layout.addWidget(
+            self.config_btn, alignment=Qt.AlignmentFlag.AlignRight
+        )
+        self.config_btn.setVisible(is_active)
+
+    def _update_notification_state(self):
+        is_active = get_notification_setting("email_notifications_enabled", True)
+        self.notif_toggle.blockSignals(True)
+        self.notif_toggle.setChecked(is_active)
+        self.notif_toggle.blockSignals(False)
+        self.config_btn.setVisible(is_active)
+
+    def _show_smtp(self):
         try:
             from gui.smtp_config_dialog import NotificationConfigDialog
-            dlg = NotificationConfigDialog(self.root, self.fernet)
-            self.root.wait_window(dlg)
-            current_email = get_alert_email()
-            if hasattr(self, 'email_status_label'):
-                if current_email:
-                    self.email_status_label.config(text=f"To: {current_email}", fg=self.theme_colors['fg_secondary'])
-                else:
-                    self.email_status_label.config(text="To: Not Configured", fg="#e74c3c")
+            NotificationConfigDialog(self.root_window, self.fernet).exec()
         except Exception as e:
-            show_error(self.root, "Error", f"Could not open configuration: {e}")
+            show_error(self.root_window, "Error", str(e))
+
+    # ── OTP ───────────────────────────────────────────────────────
+    def _setup_otp_actions(self):
+        enabled = self.controller.otp_enabled if self.controller else False
+        
+        # We need a placeholder for the button since it changes between filled and outlined
+        self.otp_container = QWidget()
+        self.otp_container.setStyleSheet("background: transparent; border: none;")
+        self.otp_vbox = QVBoxLayout(self.otp_container)
+        self.otp_vbox.setContentsMargins(0, 0, 0, 0)
+        self.otp_vbox.setSpacing(8)
+        self.otp_vbox.setAlignment(Qt.AlignmentFlag.AlignRight)
+        
+        self._rebuild_otp_button(enabled)
+        
+        self.action_layout.addWidget(
+            self.otp_container, alignment=Qt.AlignmentFlag.AlignRight
+        )
+
+        self.regen_btn = _ghost_outline_btn(
+            self, "Regenerate Codes",
+            lambda: regenerate_recovery_codes(self.controller),
+            color="#00BCD4", width=160, height=34
+        )
+        self.action_layout.addWidget(
+            self.regen_btn, alignment=Qt.AlignmentFlag.AlignRight
+        )
+        self.regen_btn.setVisible(enabled)
+
+    def _rebuild_otp_button(self, enabled):
+        # Clear previous
+        for i in reversed(range(self.otp_vbox.count())): 
+            self.otp_vbox.itemAt(i).widget().setParent(None)
+
+        if enabled:
+            # Disable is "Danger" -> Outlined Red
+            self.otp_btn = _ghost_outline_btn(
+                self, "Disable 2FA", self._handle_2fa_toggle,
+                color="#ef4444", width=160, height=34
+            )
+        else:
+            # Enable is "Primary" -> Filled Teal
+            self.otp_btn = ModernButton(
+                self, text="Enable 2FA", command=self._handle_2fa_toggle,
+                bg_color="#00BCD4", hover_color="#00ACC1", fg_color="#ffffff",
+                width=160, height=34, font_size=9
+            )
+        
+        self.otp_vbox.addWidget(self.otp_btn, alignment=Qt.AlignmentFlag.AlignRight)
+
+    def _update_otp_state(self):
+        enabled = self.controller.otp_enabled if self.controller else False
+        self._rebuild_otp_button(enabled)
+        self.regen_btn.setVisible(enabled)
 
     def _handle_2fa_toggle(self):
-        from core.database import load_security_value
-        before = load_security_value("otp_secret") is not None
-        if before: disable_otp(self)
-        else: enable_otp(self)
-        after = load_security_value("otp_secret") is not None
-        if before != after and self.controller:
-            self.controller.show_settings()
+        before = self.controller.otp_enabled if self.controller else False
+        if before:
+            disable_otp(self.root_window, fernet=self.fernet, controller=self.controller)
+        else:
+            enable_otp(self.root_window, self.fernet, self.controller)
+        if self.controller and (self.controller.otp_enabled != before):
+            self.refresh()
 
-    def _on_idle_time_change(self, value_str):
+    # ── Auto Lock ─────────────────────────────────────────────────
+    def _setup_autolock_actions(self):
+        cur = (self.controller.idle_ms // 60000) if (
+            self.controller and hasattr(self.controller, 'idle_ms')
+        ) else get_idle_lock_minutes()
+        is_on = cur > 0
+
+        self.lock_container = QWidget()
+        self.lock_container.setStyleSheet("background: transparent; border: none;")
+        self.lock_vbox = QVBoxLayout(self.lock_container)
+        self.lock_vbox.setContentsMargins(0, 0, 0, 0)
+        self.lock_vbox.setSpacing(8)
+        self.lock_vbox.setAlignment(Qt.AlignmentFlag.AlignRight)
+
+        self._rebuild_lock_controls(is_on, cur)
+
+        self.action_layout.addWidget(self.lock_container, alignment=Qt.AlignmentFlag.AlignRight)
+
+    def _rebuild_lock_controls(self, is_on, cur):
+        # Clear previous
+        for i in reversed(range(self.lock_vbox.count())): 
+            self.lock_vbox.itemAt(i).widget().setParent(None)
+
+        h = QHBoxLayout()
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(8)
+        h.setAlignment(Qt.AlignmentFlag.AlignRight)
+
+        self.combo_widget = QWidget()
+        self.combo_widget.setStyleSheet("background: transparent; border: none;")
+        cl = QHBoxLayout(self.combo_widget)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(6)
+
+        lbl = QLabel("Timeout:")
+        lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        lbl.setStyleSheet(f"color: {self.theme_colors['fg']}; border: none; background: transparent;")
+        cl.addWidget(lbl)
+
+        self.combo = QComboBox()
+        self.combo.addItems(["1 min", "2 min", "5 min", "10 min", "15 min", "30 min"])
+        self.combo.setCurrentText(f"{cur} min" if cur > 0 else "1 min")
+        self.combo.currentTextChanged.connect(self._on_idle_change)
+        self.combo.setStyleSheet(f"""
+            QComboBox {{
+                background-color: {self.theme_colors['bg_card']};
+                color: {self.theme_colors['fg']};
+                border: 1px solid {self.theme_colors['border']};
+                border-radius: 6px;
+                padding: 3px 8px;
+                min-width: 80px;
+            }}
+            QComboBox::drop-down {{ border: none; }}
+            QComboBox QAbstractItemView {{
+                background-color: {self.theme_colors['bg_card']};
+                color: {self.theme_colors['fg']};
+                selection-background-color: {self.theme_colors['button_bg']};
+                selection-color: #ffffff;
+                outline: none;
+            }}
+        """)
+        cl.addWidget(self.combo)
+
+        def _on_lock_toggle():
+            new_on = "Enable" in self.toggle_btn.text()
+            self._on_idle_change("1 min" if new_on else "0 min")
+            self.refresh()
+
+        if is_on:
+            self.toggle_btn = _ghost_outline_btn(
+                self, "Disable Auto Lock", _on_lock_toggle,
+                color="#ef4444", width=160, height=34
+            )
+        else:
+            self.toggle_btn = ModernButton(
+                self, text="Enable Auto Lock", command=_on_lock_toggle,
+                bg_color="#00BCD4", hover_color="#00ACC1", fg_color="#ffffff",
+                width=160, height=34, font_size=9
+            )
+
+        h.addWidget(self.combo_widget)
+        h.addWidget(self.toggle_btn)
+        
+        container_row = QWidget()
+        container_row.setLayout(h)
+        self.lock_vbox.addWidget(container_row)
+        self.combo_widget.setVisible(is_on)
+
+    def _update_autolock_state(self):
+        cur = (self.controller.idle_ms // 60000) if (
+            self.controller and hasattr(self.controller, 'idle_ms')
+        ) else get_idle_lock_minutes()
+        is_on = cur > 0
+        self._rebuild_lock_controls(is_on, cur)
+
+    def _on_idle_change(self, val):
         try:
-            minutes = int(value_str.split()[0])
+            minutes = int(val.split()[0])
             set_idle_lock_minutes(minutes)
-            if self.controller: self.controller.update_idle_timeout(minutes)
-            show_toast(self.root, f"✅ Auto-lock set to {minutes} minutes", "success")
+            if self.controller:
+                self.controller.update_idle_timeout(minutes)
+            show_toast(self.root_window, f"Auto-lock set to {minutes} min", "success")
         except Exception as e:
-            print(f"Error setting idle time: {e}")
+            print(f"Error setting idle: {e}")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+class DangerCard(QFrame):
+    """Red-bordered danger zone card for Logout."""
+    def __init__(self, parent=None, title="", icon="", description="",
+                 btn_text="", btn_cmd=None, theme_colors=None):
+        super().__init__(parent)
+        self.setStyleSheet("""
+            QFrame {
+                background-color: rgba(239, 68, 68, 0.06);
+                border: 1.5px solid rgba(239, 68, 68, 0.4);
+                border-radius: 12px;
+            }
+        """)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(20, 14, 20, 14)
+
+        info = QVBoxLayout()
+        info.setSpacing(3)
+        t = QLabel(f"{icon}  {title}")
+        t.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        t.setStyleSheet("color: #ef4444; border: none; background: transparent;")
+        info.addWidget(t)
+        d = QLabel(description)
+        d.setFont(QFont("Segoe UI", 9))
+        d.setStyleSheet(
+            f"color: {theme_colors['fg_secondary']}; border: none; background: transparent;"
+        )
+        info.addWidget(d)
+        layout.addLayout(info, 2)
+
+        btn = _ghost_outline_btn(parent, btn_text, btn_cmd, color="#ef4444")
+        layout.addWidget(btn, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+class SettingsScreen(QWidget):
+    def __init__(self, root_window, fernet, controller=None):
+        super().__init__(root_window)
+        self.root_window = root_window
+        self.fernet = fernet
+        self.controller = controller
+        self.fake_mode = getattr(controller, 'fake_mode', False)
+        self.current_theme = get_theme()
+        self.theme_colors = get_theme_colors(self.current_theme)
+        self.is_dark = self.current_theme == "dark"
+
+        self._create_ui()
+        self.refresh()
+
+    def _create_ui(self):
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(28, 28, 28, 0)
+        main_layout.setSpacing(0)
+
+        # ── Page title ────────────────────────────────────────────
+        header = QHBoxLayout()
+        title = QLabel("⚙  Settings")
+        title.setFont(QFont("Segoe UI", 24, QFont.Weight.Bold))
+        title.setStyleSheet(
+            f"color: {self.theme_colors['fg']}; border: none; background: transparent;"
+        )
+        header.addWidget(title)
+        header.addStretch()
+        main_layout.addLayout(header)
+        main_layout.addSpacing(4)
+
+        sub = QLabel("Manage preferences, security and data")
+        sub.setFont(QFont("Segoe UI", 11))
+        fg2 = "#a78bfa" if self.is_dark else "#6366f1"
+        sub.setStyleSheet(f"color: {fg2}; background: transparent;")
+        main_layout.addWidget(sub)
+        main_layout.addSpacing(16)
+
+        # ── Gradient divider ──────────────────────────────────────
+        div = QFrame()
+        div.setFixedHeight(2)
+        div.setStyleSheet("""
+            QFrame {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #00b4d8, stop:0.5 #7b4fff, stop:1 transparent);
+                border: none;
+            }
+        """)
+        main_layout.addWidget(div)
+        main_layout.addSpacing(10)
+
+        # ── Scrollable content ────────────────────────────────────
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setStyleSheet(f"""
+            QScrollArea {{ background: transparent; border: none; }}
+            QScrollBar:vertical {{
+                background: {'#1a1a2a' if self.is_dark else '#f3f4f6'};
+                width: 8px; margin: 0;
+            }}
+            QScrollBar::handle:vertical {{
+                background: {'#3a3a5a' if self.is_dark else '#c7d2fe'};
+                min-height: 20px; border-radius: 4px;
+            }}
+            QScrollBar::handle:vertical:hover {{
+                background: #00b4d8;
+            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                height: 0;
+            }}
+        """)
+
+        scroll_content = QWidget()
+        scroll_content.setStyleSheet("background: transparent;")
+        self.scroll_layout = QVBoxLayout(scroll_content)
+        self.scroll_layout.setContentsMargins(0, 4, 12, 40)
+        self.scroll_layout.setSpacing(8)
+
+        self.scroll.setWidget(scroll_content)
+        main_layout.addWidget(self.scroll, 1)
+
+        self.card_container = self.scroll_layout
+
+    def refresh(self):
+        if not hasattr(self, 'scroll') or not self.scroll.widget():
+            return
+        if not hasattr(self, 'cards'):
+            self._build_cards()
+        for card in self.cards:
+            if hasattr(card, 'refresh'):
+                card.refresh()
+
+    def _build_cards(self):
+        if hasattr(self, 'cards'):
+            return
+        sl = self.card_container
+        self.cards = []
+
+        def add(card):
+            sl.addWidget(card)
+            self.cards.append(card)
+
+        def card(**kw):
+            return SettingsCard(
+                theme_colors=self.theme_colors,
+                controller=self.controller,
+                root_window=self.root_window,
+                fernet=self.fernet,
+                **kw
+            )
+
+        is_dark = self.is_dark
+
+        # ── 🎨 Appearance ─────────────────────────────────────────
+        sl.addWidget(_section_header("🎨  Appearance", self.theme_colors))
+        add(card(
+            title="Theme",
+            icon="",
+            description="Switch between Light and Dark interface theme.",
+            actions=[{
+                "type": "toggle",
+                "state": is_dark,
+                "cmd": self.controller.toggle_theme_mode if self.controller else None,
+                "show_icon": True
+            }]
+        ))
+
+        # ── 🔐 Security ───────────────────────────────────────────
+        sl.addWidget(_section_header("🔐  Security", self.theme_colors))
+        add(card(
+            title="Master Password",
+            icon="🔑",
+            description="Change your primary vault access key.",
+            actions=[{
+                "text": "Change Password",
+                "cmd": lambda: change_master_password(
+                    self.root_window, self.fernet, self.controller
+                ),
+                "type": "primary"
+            }]
+        ))
+
+        if not self.fake_mode:
+            add(card(
+                title="Two-Factor Authentication",
+                icon="🔐",
+                description="Add an extra security layer using a TOTP authenticator app.",
+                is_otp_card=True
+            ))
+            add(card(
+                title="Auto Lock",
+                icon="🔒",
+                description="Automatically lock the vault after a period of inactivity.",
+                is_autolock_card=True
+            ))
+
+        if not self.fake_mode:
+            add(card(
+                title="Decoy Vault",
+                icon="🎭",
+                description="Show fake passwords under duress to protect your real data.",
+                actions=[{
+                    "text": "Configure Decoy",
+                    "cmd": lambda: open_decoy_settings(
+                        self.root_window, self.fernet, self.controller
+                    ),
+                    "type": "primary"
+                }]
+            ))
+
+        # ── ☁️ Backup & Data ──────────────────────────────────────
+        sl.addWidget(_section_header("☁️  Backup & Data", self.theme_colors))
+        is_cloud = "OneDrive" in BACKUP_DIR
+        add(card(
+            title="Vault Backup",
+            icon="☁️",
+            description="Create a local or cloud backup of your encrypted vault.",
+            status="Cloud Enabled" if is_cloud else "Local Only",
+            status_type="success" if is_cloud else "warning",
+            actions=[{
+                "text": "Backup Now",
+                "cmd": lambda: manual_backup(self.root_window, self.fernet),
+                "type": "primary"
+            }]
+        ))
+        add(card(
+            title="Export Vault",
+            icon="📤",
+            description="Export your vault data to a portable encrypted file.",
+            actions=[{
+                "text": "Export",
+                "cmd": lambda: gui_export(self.root_window, self.fernet),
+                "type": "secondary"
+            }]
+        ))
+        add(card(
+            title="Import Vault",
+            icon="📥",
+            description="Restore vault data from a previously exported file.",
+            actions=[{
+                "text": "Import",
+                "cmd": lambda: gui_import(self.root_window, self.fernet),
+                "type": "secondary"
+            }]
+        ))
+
+        # ── 🔔 Notifications ──────────────────────────────────────
+        if not self.fake_mode:
+            sl.addWidget(_section_header("🔔  Notifications", self.theme_colors))
+            add(card(
+                title="Email Notifications",
+                icon="🔔",
+                description="Receive security alerts and login notifications via email.",
+                is_notification_card=True
+            ))
+        # ── 🌐 Browser Integration ────────────────────────────────
+        if not self.fake_mode:
+            sl.addWidget(_section_header("🌐  Browser Integration", self.theme_colors))
+            add(card(
+                title="Connect Browser Extension",
+                icon="🔌",
+                description="Auto-fill passwords securely on your favorite websites.",
+                actions=[{
+                    "text": "Connect",
+                    "cmd": self._open_extension_folder,
+                    "type": "primary"
+                }]
+            ))
+
+        # ── ⚙️ System ─────────────────────────────────────────────
+        sl.addWidget(_section_header("⚙️  System", self.theme_colors))
+        add(card(
+            title="Clipboard Auto-Clear",
+            icon="📋",
+            description=f"Copied passwords are cleared from clipboard after {CLIPBOARD_CLEAR_SEC} seconds.",
+            status="Enabled",
+            status_type="success"
+        ))
+
+        # ── 🚨 Danger Zone ────────────────────────────────────────
+        sl.addWidget(_section_header("🚨  Danger Zone", self.theme_colors))
+
+        def _logout_confirm():
+            if ask_yesno(self.root_window, "Log Out",
+                         "Are you sure you want to end your session?",
+                         yes_label="Log Out", no_label="Cancel",
+                         accent_type="warning"):
+                if self.controller:
+                    self.controller.logout()
+
+        danger = DangerCard(
+            parent=self,
+            title="Log Out",
+            icon="🚪",
+            description="End your current session and return to the login screen.",
+            btn_text="Log Out",
+            btn_cmd=_logout_confirm,
+            theme_colors=self.theme_colors
+        )
+        sl.addWidget(danger)
+        self.cards.append(danger)
+
+        sl.addSpacing(40)
+
+    def get_scroll_position(self):
+        return self.scroll.verticalScrollBar().value() if hasattr(self, 'scroll') else 0
+
+    def set_scroll_position(self, value):
+        if hasattr(self, 'scroll'):
+            self.scroll.verticalScrollBar().setValue(value)
+
+    def _open_extension_folder(self):
+        import os
+        import subprocess
+        from gui.modern_dialogs import show_info
+        
+        # Determine the extension folder path
+        ext_path = os.path.abspath(os.path.join(os.getcwd(), 'extension'))
+        if not os.path.exists(ext_path):
+            show_toast(self.root_window, "❌ Extension folder not found.", "error")
+            return
+            
+        # Open the folder in Windows Explorer
+        if os.name == 'nt':
+            os.startfile(ext_path)
+        elif sys.platform == 'darwin':
+            subprocess.run(['open', ext_path])
+        else:
+            subprocess.run(['xdg-open', ext_path])
+            
+        # Show instructions
+        instructions = (
+            "1. Open Google Chrome and go to: chrome://extensions/\n"
+            "2. Turn ON 'Developer mode' (top right).\n"
+            "3. Drag and drop the opened 'extension' folder into the Chrome window."
+        )
+        show_info(self.root_window, "Install Extension", instructions)

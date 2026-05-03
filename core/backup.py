@@ -17,6 +17,7 @@ from cryptography.fernet import Fernet
 
 from core.database import (
     fetch_all_entries,
+    fetch_entries_for_backup,
     load_salt,
     secure_file_permissions,
     get_full_security_export,
@@ -42,14 +43,16 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
     """
     os.makedirs(out_dir, exist_ok=True)
 
-    rows = fetch_all_entries(fake=False)
+    rows = fetch_entries_for_backup(fake=False)
     export_list = []
 
-    for id_, service, blob in rows:
+    for id_, service, blob, is_deleted, updated_at in rows:
         export_list.append({
             "id": id_,
             "service": service,
-            "data_b64": base64.b64encode(blob).decode("ascii")
+            "data_b64": base64.b64encode(blob).decode("ascii"),
+            "is_deleted": is_deleted,
+            "updated_at": updated_at
         })
 
     security_blob = get_full_security_export()
@@ -137,14 +140,16 @@ def export_encrypted_file(fernet, out_file):
     """
     Export encrypted backup to user-selected file.
     """
-    rows = fetch_all_entries(fake=False)
+    rows = fetch_entries_for_backup(fake=False)
     export_list = []
 
-    for id_, service, blob in rows:
+    for id_, service, blob, is_deleted, updated_at in rows:
         export_list.append({
             "id": id_,
             "service": service,
-            "data_b64": base64.b64encode(blob).decode("ascii")
+            "data_b64": base64.b64encode(blob).decode("ascii"),
+            "is_deleted": is_deleted,
+            "updated_at": updated_at
         })
 
     security_blob = get_full_security_export()
@@ -247,10 +252,26 @@ def import_encrypted_file(fernet, in_file, otp_code=None):
     for item in entries:
         name = item.get("service")
         blob = base64.b64decode(item.get("data_b64"))
+        
+        # To populate performance columns, we decrypt once during import
+        updated_at = ""
+        category = "All"
+        is_favorite = 0
+        try:
+            p = decrypt_entry(fernet, blob)
+            # Use current time as fallback if missing to avoid 'Never' status
+            updated_at = p.get("updated_at") or datetime.utcnow().isoformat() + "Z"
+            category = p.get("category", "All")
+            is_favorite = 1 if p.get("favorite", False) else 0
+        except:
+            updated_at = datetime.utcnow().isoformat() + "Z"
+
         c.execute(
-            "INSERT INTO entries (service, data) VALUES (?, ?)",
-            (name, blob)
+            "INSERT INTO entries (service, data, updated_at, category, is_favorite) VALUES (?, ?, ?, ?, ?)",
+            (name, blob, updated_at, category, is_favorite)
         )
+
+
 
     conn.commit()
     conn.close()
@@ -363,10 +384,29 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
     for item in entries:
         name = item.get("service")
         blob = base64.b64decode(item.get("data_b64"))
+        is_deleted = item.get("is_deleted", 0)
+        # Use updated_at from item (DB column) if available, otherwise from payload
+        item_updated_at = item.get("updated_at")
+        
+        # Populating optimized columns
+        updated_at = ""
+        category = "All"
+        is_favorite = 0
+        try:
+            p = decrypt_entry(fernet, blob)
+            # Use item_updated_at if it exists (captured deletion time), otherwise payload/now
+            updated_at = item_updated_at or p.get("updated_at") or datetime.utcnow().isoformat() + "Z"
+            category = p.get("category", "All")
+            is_favorite = 1 if p.get("favorite", False) else 0
+        except:
+            updated_at = item_updated_at or datetime.utcnow().isoformat() + "Z"
+
         c.execute(
-            "INSERT INTO entries (service, data) VALUES (?, ?)",
-            (name, blob)
+            "INSERT INTO entries (service, data, updated_at, category, is_favorite, is_deleted) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, blob, updated_at, category, is_favorite, is_deleted)
         )
+
+
 
     conn.commit()
     conn.close()
@@ -395,23 +435,29 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
 def find_latest_backup(dirpath=BACKUP_DIR):
     """
     Priority:
-    1) Password_vault.vault
-    2) newest backup_*.vault
+    1) Password_vault.vault (Latest rolling backup)
+    2) newest backup_*.vault (Timestamped backups)
     """
     try:
+        if not os.path.exists(dirpath):
+            return None
+
+        # 1. Main rolling backup
         latest = os.path.join(dirpath, "Password_vault.vault")
         if os.path.exists(latest):
             return latest
 
+        # 2. Look for timestamped backups
         files = [
-            f for f in os.listdir(dirpath)
+            os.path.join(dirpath, f) for f in os.listdir(dirpath)
             if f.endswith(".vault")
         ]
 
         if not files:
             return None
 
-        files.sort(reverse=True)
-        return os.path.join(dirpath, files[0])
+        # Sort by modification time (newest first)
+        files.sort(key=os.path.getmtime, reverse=True)
+        return files[0]
     except Exception:
         return None

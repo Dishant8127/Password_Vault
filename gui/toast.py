@@ -1,49 +1,32 @@
 # gui/toast.py
-"""
-Modern Toast Notification System
-- Bottom-right positioning
-- Auto-hide after timeout
-- Different types: success, info, warning
-- Smooth animations
-"""
-
-import tkinter as tk
-from tkinter import font
-import threading
 import os
-import os
+from PyQt6.QtWidgets import QWidget, QLabel, QHBoxLayout, QApplication
+from PyQt6.QtCore import Qt, QTimer, QPropertyAnimation
+from PyQt6.QtGui import QFont, QPixmap
 
 ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets")
 
+# Maximum number of toasts to display at one time
+_MAX_TOASTS = 3
 
-class ToastNotification:
-    """
-    Modern toast notification that appears in bottom-right corner
-    """
-    
-    _active_toasts = []  
-    _toast_lock = threading.Lock()
-    _image_cache = {}    
-    
+class ToastNotification(QWidget):
+    _active_toasts = []
+    _image_cache = {}
+
     def __init__(self, parent, message, toast_type="info", duration=3000, icon=None, image=None):
-        """
-        Create a toast notification
-        
-        Args:
-            parent: Parent window
-            message: Message to display
-            toast_type: "success", "info", or "warning"
-            duration: Duration in milliseconds before auto-hide
-        """
-        self.parent = parent
+        super().__init__(parent)
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
         self.message = message
         self.toast_type = toast_type
         self.duration = duration
-        self.duration = duration
-        self.icon = icon  
-        self.image = image 
-        
-        if not self.image and not self.icon:
+        self.icon_emoji = icon
+        self.image = image
+        self._closing = False
+
+        if not self.image and not self.icon_emoji:
             msg_lower = self.message.lower()
             if "backup" in msg_lower or "onedrive" in msg_lower:
                 self.image = "icon_backup.png"
@@ -60,242 +43,135 @@ class ToastNotification:
             elif self.toast_type == "info":
                 self.image = "icon.png"
 
-        self.toast_window = None
-        self._animation_id = None
+        self._create_ui()
         
-        self._create_toast()
-    
-    def _create_toast(self):
-        """Create and show toast window"""
-        with ToastNotification._toast_lock:
-            self.toast_window = tk.Toplevel(self.parent)
-            self.toast_window.withdraw() 
-            self.toast_window.overrideredirect(True)  
-            self.toast_window.attributes("-topmost", True)
-            self.toast_window.attributes("-alpha", 0.0)  
-            
-            bg_color = self._get_bg_color()
-            self.toast_window.configure(bg=bg_color)
-            
-            content_frame = tk.Frame(
-                self.toast_window,
-                bg=bg_color,
-                relief="flat",
-                bd=1,
-                highlightbackground="#d0d0d0",
-                highlightthickness=1
-            )
-            content_frame.pack(fill="both", expand=True, padx=2, pady=2)
-            
-            main_frame = tk.Frame(content_frame, bg=bg_color)
-            main_frame.pack(fill="both", expand=True, padx=16, pady=12)
-            
-            if self.image:
-                img_obj = None
-                if isinstance(self.image, str):
-                    if self.image in ToastNotification._image_cache:
-                        img_obj = ToastNotification._image_cache[self.image]
-                    else:
-                        full_path = os.path.join(ASSET_DIR, self.image)
-                        if os.path.exists(full_path):
-                            try:
-                                from PIL import Image, ImageTk
-                                pil_img = Image.open(full_path)
-                                pil_img = pil_img.resize((32, 32), Image.Resampling.LANCZOS)
-                                img_obj = ImageTk.PhotoImage(pil_img)
-                                
-                                ToastNotification._image_cache[self.image] = img_obj
-                            except:
-                                pass
-                else:
-                    img_obj = self.image
+        # Enforce max toast limit — dismiss oldest if over limit
+        while len(ToastNotification._active_toasts) >= _MAX_TOASTS:
+            oldest = ToastNotification._active_toasts[0]
+            oldest._force_close()
+        
+        ToastNotification._active_toasts.append(self)
+        self._position_toast()
+        self.show()
+        self._animate_in()
+        QTimer.singleShot(self.duration, self._animate_out)
 
-                if img_obj:
-                    icon_label = tk.Label(
-                        main_frame,
-                        image=img_obj,
-                        bg=bg_color
-                    )
-                    icon_label.image = img_obj 
-                else:
-                    icon_label = tk.Label(
-                        main_frame,
-                        text=self._get_icon(),
-                        font=font.Font(family="Segoe UI", size=18),
-                        bg=bg_color,
-                        fg=self._get_icon_color()
-                    )
-            else:
-                icon_text = self._get_icon()
-                icon_label = tk.Label(
-                    main_frame,
-                    text=icon_text,
-                    font=font.Font(family="Segoe UI", size=18),
-                    bg=bg_color,
-                    fg=self._get_icon_color()
-                )
-            icon_label.pack(side="left", padx=(0, 12))
-            
-            message_label = tk.Label(
-                main_frame,
-                text=self.message,
-                font=font.Font(family="Segoe UI", size=11, weight="normal"),
-                bg=bg_color,
-                fg="#2c3e50",
-                wraplength=300,
-                justify="left"
-            )
-            message_label.pack(side="left", fill="both", expand=True)
-            
-            self.toast_window.deiconify()
-            self._position_toast()
-            
-            ToastNotification._active_toasts.append(self)
-            
-            self._animate_in()
-            
-            if self.toast_type == "success":
-                self._animate_icon()
-            
-            self.toast_window.after(self.duration, self._animate_out)
-    
-    def _animate_icon(self):
-        """Animate icon pop/bounce"""
-        if not hasattr(self, 'icon_label'): return
-        
-        try:
-            start_size = 1
-            target_size = 18
-            
-            def _pop(step):
-                if step > 8:
-                    return
-                
-                if step <= 6:
-                    size = int(start_size + (22 - start_size) * (step / 6))
-                else:
-                    size = int(22 - (22 - 18) * ((step - 6) / 2))
-                
-                try:
-                    self.icon_label.configure(font=font.Font(family="Segoe UI", size=size))
-                    self.toast_window.after(30, lambda: _pop(step + 1))
-                except:
-                    pass
-            
-            _pop(0)
-        except:
-            pass
+    def _create_ui(self):
+        bg_color = self._get_bg_color()
+        self.setStyleSheet(f"""
+            QWidget#ToastContainer {{
+                background-color: {bg_color};
+                border: 1px solid #d0d0d0;
+                border-radius: 8px;
+            }}
+        """)
+
+        container = QWidget(self)
+        container.setObjectName("ToastContainer")
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(16, 12, 16, 12)
+
+        main_layout = QHBoxLayout(self)
+        main_layout.setContentsMargins(4, 4, 4, 4)
+        main_layout.addWidget(container)
+
+        self.icon_label = QLabel()
+        if self.image:
+            if isinstance(self.image, str):
+                full_path = os.path.join(ASSET_DIR, self.image)
+                if os.path.exists(full_path):
+                    if self.image not in ToastNotification._image_cache:
+                        ToastNotification._image_cache[self.image] = QPixmap(full_path).scaled(
+                            32, 32, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                        )
+                    self.icon_label.setPixmap(ToastNotification._image_cache[self.image])
+        else:
+            self.icon_label.setText(self._get_icon())
+            self.icon_label.setFont(QFont("Segoe UI", 18))
+            self.icon_label.setStyleSheet(f"color: {self._get_icon_color()};")
+
+        layout.addWidget(self.icon_label)
+
+        msg_label = QLabel(self.message)
+        msg_label.setFont(QFont("Segoe UI", 11))
+        msg_label.setStyleSheet("color: #2c3e50; background: transparent;")
+        msg_label.setWordWrap(True)
+        layout.addWidget(msg_label, 1)
+
+        self.setFixedSize(400, 100)
 
     def _get_bg_color(self):
-        """Get background color based on type"""
-        colors = {
-            "success": "#d4edda",
-            "info": "#d1ecf1",
-            "warning": "#fff3cd",
-            "error": "#fadbd8"
-        }
+        colors = {"success": "#d4edda", "info": "#d1ecf1", "warning": "#fff3cd", "error": "#fadbd8"}
         return colors.get(self.toast_type, "#f8f9fa")
 
     def _get_icon(self):
-        """Get icon emoji based on type"""
-        if hasattr(self, 'icon') and self.icon:
-            return self.icon
-            
-        icons = {
-            "success": "✅",
-            "cloud": "⛅",
-            "warning": "⚠",
-            "error": "❌"
-        }
-        return icons.get(self.toast_type, "ℹ")
-    
+        if self.icon_emoji:
+            return self.icon_emoji
+        return {"success": "✅", "cloud": "⛅", "warning": "⚠", "error": "❌"}.get(self.toast_type, "ℹ")
+
     def _get_icon_color(self):
-        """Get icon color based on type"""
-        colors = {
-            "success": "#27ae60",
-            "info": "#3498db",
-            "warning": "#f39c12",
-            "error": "#c0392b"
-        }
-        return colors.get(self.toast_type, "#7f8c8d")
-    
+        return {"success": "#27ae60", "info": "#3498db", "warning": "#f39c12", "error": "#c0392b"}.get(self.toast_type, "#7f8c8d")
+
     def _position_toast(self):
-        """Position toast in bottom-right corner"""
-        self.toast_window.update_idletasks()
-        
-        screen_width = self.parent.winfo_screenwidth()
-        screen_height = self.parent.winfo_screenheight()
-        
-        margin = 20
-        toast_width = 400  
-        toast_height = 100 
-        
-        stack_offset = len(ToastNotification._active_toasts) * (toast_height + 10)
-        
-        x = screen_width - toast_width - margin
-        y = screen_height - toast_height - margin - stack_offset
-        
-        self.toast_window.geometry(f"{toast_width}x{toast_height}+{x}+{y}")
+        try:
+            screen = QApplication.primaryScreen().geometry()
+            margin = 20
+            # Determine current index in active list (no lock needed, all on main thread)
+            idx = ToastNotification._active_toasts.index(self) if self in ToastNotification._active_toasts else len(ToastNotification._active_toasts)
+            stack_offset = idx * (self.height() + 10)
+            x = screen.width() - self.width() - margin
+            y = screen.height() - self.height() - margin - stack_offset
+            self.move(x, y)
+        except Exception:
+            pass
 
     def _animate_in(self):
-        """Animate toast sliding in and fading"""
-        def fade_step(alpha):
-            if alpha < 1.0:
-                try:
-                    self.toast_window.attributes("-alpha", alpha)
-                    self._animation_id = self.toast_window.after(10, lambda: fade_step(min(alpha + 0.1, 1.0)))
-                except:
-                    pass
-            else:
-                self.toast_window.attributes("-alpha", 1.0)
-        
-        fade_step(0.0)
-    
+        self.setWindowOpacity(0.0)
+        self.anim = QPropertyAnimation(self, b"windowOpacity")
+        self.anim.setDuration(200)
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        self.anim.start()
+
     def _animate_out(self):
-        """Animate toast fading out and remove"""
-        def fade_step(alpha):
-            if alpha > 0.0:
-                try:
-                    self.toast_window.attributes("-alpha", alpha)
-                    self._animation_id = self.toast_window.after(10, lambda: fade_step(max(alpha - 0.1, 0.0)))
-                except:
-                    self._remove_toast()
-            else:
-                self._remove_toast()
-        
-        fade_step(1.0)
-    
-    def _remove_toast(self):
-        """Remove toast from screen and active list"""
+        if self._closing:
+            return
+        self._closing = True
+        self.anim = QPropertyAnimation(self, b"windowOpacity")
+        self.anim.setDuration(300)
+        self.anim.setStartValue(1.0)
+        self.anim.setEndValue(0.0)
+        self.anim.finished.connect(self._remove_toast)
+        self.anim.start()
+
+    def _force_close(self):
+        """Immediately remove without animation."""
+        if self in ToastNotification._active_toasts:
+            ToastNotification._active_toasts.remove(self)
         try:
-            with ToastNotification._toast_lock:
-                if self in ToastNotification._active_toasts:
-                    ToastNotification._active_toasts.remove(self)
-                
-                for i, toast in enumerate(ToastNotification._active_toasts):
-                    if toast.toast_window and toast.toast_window.winfo_exists():
-                        toast._position_toast()
-                
-                if self.toast_window and self.toast_window.winfo_exists():
-                    self.toast_window.destroy()
-        except:
+            self.hide()
+            self.deleteLater()
+        except Exception:
+            pass
+
+    def _remove_toast(self):
+        """Remove this toast and reposition remaining — all on the main thread, no locks."""
+        if self in ToastNotification._active_toasts:
+            ToastNotification._active_toasts.remove(self)
+        # Reposition remaining toasts
+        for toast in list(ToastNotification._active_toasts):
+            try:
+                toast._position_toast()
+            except Exception:
+                pass
+        try:
+            self.deleteLater()
+        except Exception:
             pass
 
 
 def show_toast(parent, message, toast_type="info", duration=3000, icon=None, image=None):
-    """
-    Convenience function to show a toast notification
-    
-    Args:
-        parent: Parent window
-        message: Message to display
-        toast_type: "success", "info", or "warning"
-        duration: Duration in milliseconds (default 3000ms)
-        icon: Optional custom icon emoji
-        image: Optional custom image filename (in assets) or PhotoImage
-    """
     try:
         ToastNotification(parent, message, toast_type, duration, icon, image)
     except Exception:
-        from tkinter import messagebox
-        messagebox.showinfo("Info", message)
+        pass

@@ -280,6 +280,17 @@ def fetch_all_entries(fake: bool = False):
     conn.close()
     return rows
 
+def fetch_entries_for_backup(fake: bool = False):
+    """Fetch ALL entries including deleted ones for backup purposes"""
+    table = "fake_entries" if fake else "entries"
+
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(f"SELECT id, service, data, is_deleted, updated_at FROM {table} ORDER BY id ASC")
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
 def fetch_deleted_entries(fake: bool = False):
     """Fetch minimal metadata for entries currently in the Recycle Bin"""
     table = "fake_entries" if fake else "entries"
@@ -418,14 +429,17 @@ def update_entry_db(entry_id, fernet, payload, fake: bool = False):
 
 
 def delete_entry_db(entry_id, fake: bool = False):
-    """Soft-delete an entry by moving it to the Recycle Bin"""
+    """Soft-delete an entry by moving it to the Recycle Bin.
+    Sets updated_at to now so the 30-day auto-purge countdown starts from deletion time."""
+    from datetime import datetime, timezone
     table = "fake_entries" if fake else "entries"
+    deleted_at = datetime.now(timezone.utc).isoformat()
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
-        f"UPDATE {table} SET is_deleted = 1 WHERE id = ?",
-        (entry_id,)
+        f"UPDATE {table} SET is_deleted = 1, updated_at = ? WHERE id = ?",
+        (deleted_at, entry_id,)
     )
     conn.commit()
     conn.close()
@@ -455,6 +469,35 @@ def hard_delete_entry_db(entry_id, fake: bool = False):
     )
     conn.commit()
     conn.close()
+
+
+def auto_purge_expired_deleted(days: int = 30) -> int:
+    """
+    Permanently delete entries that have been in the Recycle Bin
+    for more than `days` days. Runs automatically on app startup.
+    Returns the number of entries purged.
+    """
+    from datetime import datetime, timezone, timedelta
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    cutoff_str = cutoff.isoformat()
+
+    total_purged = 0
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+
+    for table in ["entries", "fake_entries"]:
+        try:
+            c.execute(
+                f"DELETE FROM {table} WHERE is_deleted = 1 AND updated_at IS NOT NULL AND updated_at <= ?",
+                (cutoff_str,)
+            )
+            total_purged += c.rowcount
+        except Exception:
+            pass
+
+    conn.commit()
+    conn.close()
+    return total_purged
 
 
 # =========================================================

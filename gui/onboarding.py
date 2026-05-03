@@ -1,28 +1,23 @@
-"""
-Onboarding Screen for First-Time Users
-- Step-by-step guide for new users
-- Set master password
-- Add first account
-- Explain backup
-"""
+import os
+from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
+                             QFrame, QPushButton, QProgressBar, QSpacerItem, QSizePolicy)
+from PyQt6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
+from PyQt6.QtGui import QFont, QColor, QCursor
 
-import tkinter as tk
-from tkinter import ttk, font
 from gui.modern_dialogs import show_info
-
 from gui.theme import get_theme, get_theme_colors
 from gui.dialogs import AddEditDialog
 from core.utils import password_strength_score
 from core.config import BACKUP_DIR
 
-
-class OnboardingScreen:
+class OnboardingScreen(QWidget):
     """
     Onboarding wizard for first-time users
     """
     
-    def __init__(self, root, fernet, on_complete=None):
-        self.root = root
+    def __init__(self, root_window, fernet, on_complete=None):
+        super().__init__(root_window)
+        self.root_window = root_window
         self.fernet = fernet
         self.on_complete = on_complete
         self.current_step = 1
@@ -31,418 +26,305 @@ class OnboardingScreen:
         self.current_theme = get_theme()
         self.theme_colors = get_theme_colors(self.current_theme)
         
-        self.root.title("Password_Vault - Welcome")
-        self.root.state("zoomed")
-        self.root.configure(bg=self.theme_colors['bg_secondary'])
+        self.root_window.setWindowTitle("Password_Vault - Welcome")
+            
+        if hasattr(self.root_window, 'setCentralWidget'):
+            self.root_window.setCentralWidget(self)
+        
+        from gui.theme import apply_title_bar_theme
+        apply_title_bar_theme(self.root_window, self.current_theme == "dark")
         
         self._create_ui()
-    
+
     def _create_ui(self):
-        main_frame = tk.Frame(self.root, bg=self.theme_colors['bg_secondary'])
-        main_frame.pack(fill="both", expand=True, padx=40, pady=40)
+        self.main_layout = QVBoxLayout(self)
+        self.main_layout.setContentsMargins(40, 40, 40, 40)
+        self.main_layout.setSpacing(30)
         
-        header_frame = tk.Frame(main_frame, bg=self.theme_colors['bg_secondary'])
-        header_frame.pack(fill="x", pady=(0, 30))
+        # Header
+        header_layout = QVBoxLayout()
+        header_layout.setSpacing(4)
         
-        title_font = font.Font(family="Segoe UI", size=32, weight="bold")
+        title_layout = QHBoxLayout()
+        title_layout.setSpacing(10)
         
-        header_row = tk.Frame(header_frame, bg=self.theme_colors['bg_secondary'])
-        header_row.pack(anchor="w")
+        header_icon = QLabel("🔐")
+        header_icon.setFont(QFont("Segoe UI", 32, QFont.Weight.Bold))
+        header_icon.setStyleSheet("color: #f39c12; border: none; background: transparent;")
+        title_layout.addWidget(header_icon)
         
-        header_icon = tk.Label(
-            header_row,
-            text="🔐",
-            font=title_font,
-            bg=self.theme_colors['bg_secondary'],
-            fg="#f39c12"
-        )
-        header_icon.pack(side="left", padx=(0, 10))
+        title_lbl = QLabel("Welcome to Password Vault")
+        title_lbl.setFont(QFont("Segoe UI", 32, QFont.Weight.Bold))
+        title_lbl.setStyleSheet(f"color: {self.theme_colors['fg']}; border: none; background: transparent; letter-spacing: 1px;")
+        title_layout.addWidget(title_lbl)
+        title_layout.addStretch()
         
-        title_label = tk.Label(
-            header_row,
-            text="Welcome to Password_Vault",
-            font=title_font,
-            bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['fg']
-        )
-        title_label.pack(side="left")
+        header_layout.addLayout(title_layout)
         
-        import os
-        try:
-            user_name = os.getlogin().title()
-        except:
-            user_name = os.environ.get('USERNAME', 'User').title()
+        subtitle_lbl = QLabel("Let's secure your vault and your future.")
+        subtitle_lbl.setFont(QFont("Segoe UI", 12))
+        subtitle_lbl.setStyleSheet(f"color: {self.theme_colors['fg_secondary']}; border: none; background: transparent;")
+        header_layout.addWidget(subtitle_lbl)
         
-        subtitle_font = font.Font(family="Segoe UI", size=12)
-        subtitle_label = tk.Label(
-            header_frame,
-            text=f"Let's secure your vault, {user_name}.",
-            font=subtitle_font,
-            bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['fg_secondary']
-        )
-        subtitle_label.pack(anchor="w", pady=(4, 0))
+        self.main_layout.addLayout(header_layout)
         
-        progress_frame = tk.Frame(main_frame, bg=self.theme_colors['bg_secondary'])
-        progress_frame.pack(fill="x", pady=(0, 30))
+        # Progress
+        progress_layout = QVBoxLayout()
+        progress_layout.setSpacing(8)
         
-        progress_text = f"Step {self.current_step} of {self.total_steps}"
-        progress_font = font.Font(family="Segoe UI", size=11, weight="bold")
-        progress_label = tk.Label(
-            progress_frame,
-            text=progress_text,
-            font=progress_font,
-            bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['button_bg']
-        )
-        progress_label.pack(anchor="w")
+        self.progress_lbl = QLabel(f"Step {self.current_step} of {self.total_steps}")
+        self.progress_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        self.progress_lbl.setStyleSheet(f"color: {self.theme_colors['button_bg']}; border: none; background: transparent;")
+        progress_layout.addWidget(self.progress_lbl)
         
-        progress_bar_frame = tk.Frame(progress_frame, bg=self.theme_colors['bg_secondary'], height=8)
-        progress_bar_frame.pack(fill="x", pady=(8, 0))
-        progress_bar_frame.pack_propagate(False)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setMinimum(0)
+        self.progress_bar.setMaximum(self.total_steps)
+        self.progress_bar.setValue(self.current_step)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setFixedHeight(10)
+        self.progress_bar.setStyleSheet(f"""
+            QProgressBar {{
+                background-color: {self.theme_colors['bg_secondary']};
+                border: none;
+                border-radius: 5px;
+            }}
+            QProgressBar::chunk {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #00E5FF, stop:1 #00BCD4);
+                border-radius: 5px;
+            }}
+        """)
+        progress_layout.addWidget(self.progress_bar)
         
-        progress_bg = tk.Frame(
-            progress_bar_frame,
-            bg="#e8e8e8",
-            height=8,
-            relief="flat"
-        )
-        progress_bg.place(x=0, y=0, relwidth=1.0, height=8)
+        self.main_layout.addLayout(progress_layout)
         
-        progress_fill = tk.Frame(
-            progress_bar_frame,
-            bg=self.theme_colors['button_bg'],
-            height=8,
-            relief="flat"
-        )
-        progress_fill.place(x=0, y=0, relwidth=(self.current_step / self.total_steps), height=8)
+        self.content_card = QFrame()
+        self.content_card.setFixedWidth(640)
+        self.content_card.setStyleSheet(f"""
+            QFrame {{
+                background-color: {self.theme_colors['bg_card']};
+                border: 1px solid {self.theme_colors['border']};
+                border-radius: 16px;
+            }}
+        """)
+        self.card_layout = QVBoxLayout(self.content_card)
+        self.card_layout.setContentsMargins(50, 50, 50, 50)
+        self.card_layout.setSpacing(20)
         
-        glow_bar = tk.Frame(
-            progress_fill,
-            bg="#ffffff",
-            width=2
-        )
-        glow_bar.pack(side="right", fill="y")
+        # Center the card
+        center_layout = QHBoxLayout()
+        center_layout.addStretch()
+        center_layout.addWidget(self.content_card)
+        center_layout.addStretch()
         
-        self.content_card = tk.Frame(
-            main_frame,
-            bg=self.theme_colors['bg_card'],
-            relief="flat",
-            bd=1,
-            highlightbackground=self.theme_colors['border'],
-            highlightthickness=1
-        )
-        self.content_card.pack(fill="both", expand=True, pady=(0, 20))
-        
-        self.watermark = tk.Label(
-            self.content_card,
-            text="",
-            font=font.Font(family="Segoe UI", size=120),
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['bg_secondary'] 
-        )
-        self.watermark.place(relx=1.0, rely=1.0, anchor="se", x=20, y=20)
-        
-        self.progress_label = progress_label
-        self.progress_fill = progress_fill
-        self.content_card_inner = None
+        self.main_layout.addLayout(center_layout, 1)
         
         self._show_step(1)
-    
+
+    def _clear_layout(self, layout):
+        while layout.count():
+            child = layout.takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
+            elif child.layout():
+                self._clear_layout(child.layout())
+
     def _show_step(self, step):
-        """Show a specific onboarding step"""
         self.current_step = step
+        self.progress_lbl.setText(f"Step {step} of {self.total_steps}")
         
-        self.progress_label.config(text=f"Step {step} of {self.total_steps}")
+        # Smooth progress
+        self.prog_anim = QPropertyAnimation(self.progress_bar, b"value")
+        self.prog_anim.setDuration(400)
+        self.prog_anim.setEndValue(step)
+        self.prog_anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self.prog_anim.start()
         
-        self._animate_progress(step)
-
-    def _pulse_icon(self, label):
-        """Gentle pulse animation for icon"""
-        original_size = 48
-        target_size = 56 
-        steps = 10
-        duration = 300 
-        interval = duration // steps
+        self._clear_layout(self.card_layout)
         
-        def _anim(step, growing=True):
-            if step > steps:
-                if growing:
-                    self.root.after(50, lambda: _anim(0, False))
-                return
-                
-            progress = step / steps
-            if growing:
-                current_size = int(original_size + (target_size - original_size) * progress)
-            else:
-                current_size = int(target_size - (target_size - original_size) * progress)
-            
-            try:
-                label.config(font=font.Font(family="Segoe UI", size=current_size))
-                self.root.after(interval, lambda: _anim(step + 1, growing))
-            except:
-                pass 
-        
-        self.root.after(200, lambda: _anim(0, True))
-
-    def _animate_progress(self, target_step):
-        """Smoothly animate the progress bar"""
-        start_ratio = (getattr(self, '_current_anim_step', 0) if hasattr(self, '_current_anim_step') else (self.current_step - 1)) / self.total_steps
-        if start_ratio < 0: start_ratio = 0
-        
-        target_ratio = target_step / self.total_steps
-        
-        frames = 30
-        duration = 400 
-        interval = duration // frames
-        
-        step_val = (target_ratio - start_ratio) / frames
-        
-        def _update(current_frame, current_ratio):
-            if current_frame >= frames:
-                self.progress_fill.place(x=0, y=0, relwidth=target_ratio, height=8)
-                self._current_anim_step = target_step
-                return
-            
-            new_ratio = current_ratio + step_val
-            self.progress_fill.place(x=0, y=0, relwidth=new_ratio, height=8)
-            
-            self.root.after(interval, lambda: _update(current_frame + 1, new_ratio))
-        
-        _update(0, start_ratio)
-        
-        if self.content_card_inner:
-            self.content_card_inner.destroy()
-        
-        self.content_card_inner = tk.Frame(self.content_card, bg=self.theme_colors['bg_card'], padx=48, pady=40)
-        self.content_card_inner.pack(fill="both", expand=True)
-        
-        if target_step == 1:
-            self.watermark.config(text="🔐")
+        if step == 1:
             self._show_step1()
-        elif target_step == 2:
-            self.watermark.config(text="🛡️")
+        elif step == 2:
             self._show_step2()
-        elif target_step == 3:
-            self.watermark.config(text="✅")
+        elif step == 3:
             self._show_step3()
-    
+
     def _show_step1(self):
-        """Step 1: Master Password"""
-        icon_font = font.Font(family="Segoe UI", size=48)
-        icon_label = tk.Label(
-            self.content_card_inner,
-            text="🔐",
-            font=icon_font,
-            bg=self.theme_colors['bg_card'],
-            fg="#f39c12" 
-        )
-        icon_label.pack(pady=(0, 20))
+        icon_lbl = QLabel("🔐")
+        icon_lbl.setFont(QFont("Segoe UI", 64))
+        icon_lbl.setStyleSheet("color: #00BCD4; border: none; background: transparent;")
+        icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addWidget(icon_lbl)
         
-        title_font = font.Font(family="Segoe UI", size=20, weight="bold")
-        title_label = tk.Label(
-            self.content_card_inner,
-            text="Step 1: Your Master Password",
-            font=title_font,
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg']
-        )
-        title_label.pack(pady=(0, 12))
+        title_lbl = QLabel("Step 1: Master Password")
+        title_lbl.setFont(QFont("Segoe UI", 22, QFont.Weight.Bold))
+        title_lbl.setStyleSheet(f"color: {self.theme_colors['fg']}; border: none; background: transparent;")
+        title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addWidget(title_lbl)
         
-        desc_font = font.Font(family="Segoe UI", size=11)
         desc_text = (
-            "Your master password encrypts all your stored passwords.\n\n"
-            "• Make it strong (12+ characters)\n"
-            "• Use a mix of letters, numbers, and symbols\n"
-            "• Don't share it with anyone\n\n"
-            "🔒 Your master password is never stored or sent.\n\n"
-            "You've already set your master password during login.\n"
-            "Make sure it's strong and memorable!"
+            "<div style='line-height: 1.6;'>"
+            "<span style='color: #00BCD4;'>✓</span> Make it strong (12+ characters)<br>"
+            "<span style='color: #00BCD4;'>✓</span> Use a mix of letters, numbers, and symbols<br>"
+            "<span style='color: #00BCD4;'>✓</span> Don't share it with anyone<br><br>"
+            "🔒 Your master password is never stored or sent.<br>"
+            "🛡️ It is the key to all your encrypted data."
+            "</div>"
         )
-        desc_label = tk.Label(
-            self.content_card_inner,
-            text=desc_text,
-            font=desc_font,
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg_secondary'],
-            justify="left"
-        )
-        desc_label.pack(pady=(0, 30))
+        desc_lbl = QLabel(desc_text)
+        desc_lbl.setFont(QFont("Segoe UI", 11))
+        desc_lbl.setStyleSheet(f"color: {self.theme_colors['fg_secondary']}; border: none; background: transparent;")
+        desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addWidget(desc_lbl)
+        self.card_layout.addSpacing(10)
         
-        next_btn = tk.Button(
-            self.content_card_inner,
-            text="Continue →",
-            font=font.Font(family="Segoe UI", size=11, weight="bold"),
-            bg=self.theme_colors['button_bg'],
-            fg=self.theme_colors['button_fg'],
-            relief="flat",
-            bd=0,
-            activebackground=self.theme_colors['button_hover'],
-            activeforeground=self.theme_colors['button_fg'],
-            cursor="hand2",
-            command=lambda: self._show_step(2),
-            padx=32,
-            pady=12
-        )
-        next_btn.pack()
-        next_btn.bind("<Enter>", lambda e: next_btn.config(bg=self.theme_colors['button_hover']))
-        next_btn.bind("<Leave>", lambda e: next_btn.config(bg=self.theme_colors['button_bg']))
-    
+        next_btn = QPushButton("Continue →")
+        next_btn.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        next_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {self.theme_colors['button_bg']};
+                color: {self.theme_colors['button_fg']};
+                border: none;
+                border-radius: 4px;
+                padding: 12px 32px;
+            }}
+            QPushButton:hover {{
+                background-color: {self.theme_colors['button_hover']};
+            }}
+        """)
+        next_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        next_btn.clicked.connect(lambda: self._show_step(2))
+        self.card_layout.addWidget(next_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addStretch()
+
     def _show_step2(self):
-        """Step 2: Add First Account"""
-        icon_font = font.Font(family="Segoe UI", size=48)
-        icon_label = tk.Label(
-            self.content_card_inner,
-            text="🛡️",
-            font=icon_font,
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['button_bg']
-        )
-        icon_label.pack(pady=(0, 20))
+        icon_lbl = QLabel("🛡️")
+        icon_lbl.setFont(QFont("Segoe UI", 64))
+        icon_lbl.setStyleSheet("color: #3498db; border: none; background: transparent;")
+        icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addWidget(icon_lbl)
         
-        self._pulse_icon(icon_label)
+        title_lbl = QLabel("Step 2: Add First Account")
+        title_lbl.setFont(QFont("Segoe UI", 22, QFont.Weight.Bold))
+        title_lbl.setStyleSheet(f"color: {self.theme_colors['fg']}; border: none; background: transparent;")
+        title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addWidget(title_lbl)
         
-        title_font = font.Font(family="Segoe UI", size=20, weight="bold")
-        title_label = tk.Label(
-            self.content_card_inner,
-            text="Step 2: Add Your First Account",
-            font=title_font,
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg']
-        )
-        title_label.pack(pady=(0, 12))
-        
-        desc_font = font.Font(family="Segoe UI", size=11)
         desc_text = (
-            "Let's add your first password entry to get started.\n\n"
-            "Service • Login • Password • Tags (optional)\n\n"
-            "🔒 Your passwords are encrypted immediately after saving.\n\n"
-            "Click the button below to add your first account!"
+            "<div style='line-height: 1.6;'>"
+            "Service <span style='color: #3498db;'>•</span> Login <span style='color: #3498db;'>•</span> Password<br><br>"
+            "🔒 Your passwords are encrypted immediately.<br>"
+            "🛡️ Zero-knowledge architecture by design."
+            "</div>"
         )
-        desc_label = tk.Label(
-            self.content_card_inner,
-            text=desc_text,
-            font=desc_font,
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg_secondary'],
-            justify="left"
-        )
-        desc_label.pack(pady=(0, 30))
+        desc_lbl = QLabel(desc_text)
+        desc_lbl.setFont(QFont("Segoe UI", 11))
+        desc_lbl.setStyleSheet(f"color: {self.theme_colors['fg_secondary']}; border: none; background: transparent;")
+        desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addWidget(desc_lbl)
+        self.card_layout.addSpacing(30)
         
-        btn_frame = tk.Frame(self.content_card_inner, bg=self.theme_colors['bg_card'])
-        btn_frame.pack()
+        btn_layout = QHBoxLayout()
+        btn_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
-        add_btn = tk.Button(
-            btn_frame,
-            text="➕ Add Your First Account",
-            font=font.Font(family="Segoe UI", size=11, weight="bold"),
-            bg=self.theme_colors['button_bg'],
-            fg=self.theme_colors['button_fg'],
-            relief="flat",
-            bd=0,
-            activebackground=self.theme_colors['button_hover'],
-            activeforeground=self.theme_colors['button_fg'],
-            cursor="hand2",
-            command=self._add_first_account,
-            padx=32,
-            pady=12
-        )
-        add_btn.pack(side="left", padx=8)
-        add_btn.bind("<Enter>", lambda e: add_btn.config(bg=self.theme_colors['button_hover']))
-        add_btn.bind("<Leave>", lambda e: add_btn.config(bg=self.theme_colors['button_bg']))
+        add_btn = QPushButton("➕ Add Your First Account")
+        add_btn.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        add_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {self.theme_colors['button_bg']};
+                color: {self.theme_colors['button_fg']};
+                border: none;
+                border-radius: 4px;
+                padding: 12px 32px;
+            }}
+            QPushButton:hover {{
+                background-color: {self.theme_colors['button_hover']};
+            }}
+        """)
+        add_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        add_btn.clicked.connect(self._add_first_account)
+        btn_layout.addWidget(add_btn)
         
-        skip_btn = tk.Button(
-            btn_frame,
-            text="Skip for now →",
-            font=font.Font(family="Segoe UI", size=10),
-            bg=self.theme_colors['bg_secondary'],
-            fg=self.theme_colors['button_bg'], 
-            relief="flat",
-            bd=0,
-            activebackground=self.theme_colors['bg_card'],
-            activeforeground=self.theme_colors['fg'],
-            cursor="hand2",
-            command=lambda: self._show_step(3),
-            padx=20,
-            pady=12
-        )
-        skip_btn.pack(side="left", padx=8)
-        skip_btn.bind("<Enter>", lambda e: skip_btn.config(bg=self.theme_colors['bg_card']))
-        skip_btn.bind("<Leave>", lambda e: skip_btn.config(bg=self.theme_colors['bg_secondary']))
-    
+        skip_btn = QPushButton("Skip for now →")
+        skip_btn.setFont(QFont("Segoe UI", 10))
+        skip_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {self.theme_colors['bg_secondary']};
+                color: {self.theme_colors['button_bg']};
+                border: none;
+                border-radius: 4px;
+                padding: 12px 20px;
+            }}
+            QPushButton:hover {{
+                background-color: {self.theme_colors['bg_card']};
+                color: {self.theme_colors['fg']};
+            }}
+        """)
+        skip_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        skip_btn.clicked.connect(lambda: self._show_step(3))
+        btn_layout.addWidget(skip_btn)
+        
+        self.card_layout.addLayout(btn_layout)
+        self.card_layout.addStretch()
+
     def _show_step3(self):
-        """Step 3: Backup Enabled"""
-        icon_font = font.Font(family="Segoe UI", size=48)
-        icon_label = tk.Label(
-            self.content_card_inner,
-            text="✅",
-            font=icon_font,
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['button_bg']  
-        )
-        icon_label.pack(pady=(0, 20))
+        icon_lbl = QLabel("✅")
+        icon_lbl.setFont(QFont("Segoe UI", 64))
+        icon_lbl.setStyleSheet("color: #2ecc71; border: none; background: transparent;")
+        icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addWidget(icon_lbl)
         
-        title_font = font.Font(family="Segoe UI", size=20, weight="bold")
-        title_label = tk.Label(
-            self.content_card_inner,
-            text="Step 3: Backup is Enabled",
-            font=title_font,
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg']
-        )
-        title_label.pack(pady=(0, 12))
+        title_lbl = QLabel("Step 3: Backup Active")
+        title_lbl.setFont(QFont("Segoe UI", 22, QFont.Weight.Bold))
+        title_lbl.setStyleSheet(f"color: {self.theme_colors['fg']}; border: none; background: transparent;")
+        title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addWidget(title_lbl)
         
-        desc_font = font.Font(family="Segoe UI", size=11)
-        backup_location = "OneDrive" if "OneDrive" in BACKUP_DIR else "Local folder"
+        backup_location = "OneDrive" if "OneDrive" in BACKUP_DIR else "Local Storage"
         desc_text = (
-            "Your passwords are automatically backed up!\n\n"
-            f"• Backups saved to: {backup_location}\n"
-            "• Automatic backups on every change\n"
-            "• Encrypted backup files\n"
-            "• Safe to sync with cloud storage\n\n"
-            "🔒 Your data is encrypted and safely stored.\n"
-            "🔒 Your backup can only be decrypted with your master password.\n\n"
-            "You're all set! Your vault is secure and backed up."
+            "<div style='line-height: 1.6;'>"
+            "<span style='color: #2ecc71;'>✓</span> Automatically backed up to: <b>" + backup_location + "</b><br>"
+            "<span style='color: #2ecc71;'>✓</span> Rolling backups on every change<br>"
+            "<span style='color: #2ecc71;'>✓</span> AES-256 Encrypted backup files<br><br>"
+            "You're all set! Your vault is secure and synced."
+            "</div>"
         )
-        desc_label = tk.Label(
-            self.content_card_inner,
-            text=desc_text,
-            font=desc_font,
-            bg=self.theme_colors['bg_card'],
-            fg=self.theme_colors['fg_secondary'],
-            justify="left"
-        )
-        desc_label.pack(pady=(0, 30))
+        desc_lbl = QLabel(desc_text)
+        desc_lbl.setFont(QFont("Segoe UI", 11))
+        desc_lbl.setStyleSheet(f"color: {self.theme_colors['fg_secondary']}; border: none; background: transparent;")
+        desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addWidget(desc_lbl)
+        self.card_layout.addSpacing(30)
         
-        complete_btn = tk.Button(
-            self.content_card_inner,
-            text="Get Started →",
-            font=font.Font(family="Segoe UI", size=12, weight="bold"),
-            bg=self.theme_colors['button_bg'],
-            fg=self.theme_colors['button_fg'],
-            relief="flat",
-            bd=0,
-            activebackground=self.theme_colors['button_hover'],
-            activeforeground=self.theme_colors['button_fg'],
-            cursor="hand2",
-            command=self._complete_onboarding,
-            padx=40,
-            pady=14
-        )
-        complete_btn.pack()
-        complete_btn.bind("<Enter>", lambda e: complete_btn.config(bg=self.theme_colors['button_hover']))
-        complete_btn.bind("<Leave>", lambda e: complete_btn.config(bg=self.theme_colors['button_bg']))
-    
+        complete_btn = QPushButton("Get Started →")
+        complete_btn.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
+        complete_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {self.theme_colors['button_bg']};
+                color: {self.theme_colors['button_fg']};
+                border: none;
+                border-radius: 4px;
+                padding: 14px 40px;
+            }}
+            QPushButton:hover {{
+                background-color: {self.theme_colors['button_hover']};
+            }}
+        """)
+        complete_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        complete_btn.clicked.connect(self._complete_onboarding)
+        self.card_layout.addWidget(complete_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+        self.card_layout.addStretch()
+
     def _add_first_account(self):
-        """Open add account dialog"""
-        from gui.vault_actions import add_entry_db, refresh_list
+        from gui.vault_actions import add_entry_db
         from core.backup import auto_export_backup, rotate_backups
         from core.config import BACKUP_DIR, BACKUP_KEEP
         
-        dlg = AddEditDialog(self.root, None, self.fernet)
+        dlg = AddEditDialog(self.root_window, None, self.fernet)
+        dlg.exec()
         if dlg.result:
             add_entry_db(self.fernet, dlg.result, fake=False)
-            
             try:
                 auto_export_backup(self.fernet)
                 rotate_backups(BACKUP_DIR, BACKUP_KEEP)
@@ -450,24 +332,12 @@ class OnboardingScreen:
                 pass
             
             from gui.toast import show_toast
-            show_toast(
-                self.root,
-                "First account added successfully!",
-                toast_type="success",
-                duration=1500
-            )
+            show_toast(self.root_window, "First account added successfully!", toast_type="success", duration=1500)
             
-            self.root.after(1500, lambda: self._show_step(3))
-    
+            QTimer.singleShot(1500, lambda: self._show_step(3))
+
     def _complete_onboarding(self):
-        """Complete onboarding and proceed to dashboard"""
         from gui.toast import show_toast
-        show_toast(
-            self.root,
-            "🎉 Setup Complete! Welcome to your vault.",
-            toast_type="success",
-            duration=2000
-        )
-        
+        show_toast(self.root_window, "🎉 Setup Complete! Welcome to your vault.", toast_type="success", duration=2000)
         if self.on_complete:
-            self.root.after(500, self.on_complete)
+            QTimer.singleShot(500, self.on_complete)

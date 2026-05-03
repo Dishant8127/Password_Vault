@@ -115,18 +115,23 @@ def log_login_event(event_type="LOGIN", fernet=None, failed_callback=None):
 
 def log_event(event_type, description, user="System"):
     """
-    Log security event to audit_log table.
+    Log security event to audit_log table. (Thread-safe)
     """
-    try:
-        with sqlite3.connect(DB_FILE) as conn:
-            cursor = conn.cursor()
-            device_info = f"{platform.node()} ({platform.system()} {platform.release()})"
-            device_hash = get_device_hash(device_info)
-            
-            cursor.execute("""
-                INSERT INTO audit_log (event_type, description, device_hash, ip_address)
-                VALUES (?, ?, ?, ?)
-            """, (event_type, description, device_hash, "127.0.0.1"))
-            conn.commit()
-    except Exception as e:
-        print(f"Audit Log Error: {e}")
+    import threading
+    def _log_worker():
+        try:
+            with sqlite3.connect(DB_FILE) as conn:
+                cursor = conn.cursor()
+                device_info = f"{platform.node()} ({platform.system()} {platform.release()})"
+                device_hash = get_device_hash(device_info)
+                
+                cursor.execute("""
+                    INSERT INTO audit_log (event_type, description, device_hash, ip_address)
+                    VALUES (?, ?, ?, ?)
+                """, (event_type, description, device_hash, "127.0.0.1"))
+                conn.commit()
+        except Exception as e:
+            print(f"Audit Log Error: {e}")
+
+    threading.Thread(target=_log_worker, daemon=True).start()
+

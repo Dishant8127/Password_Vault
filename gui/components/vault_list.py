@@ -1,13 +1,13 @@
-import tkinter as tk
-from tkinter import ttk, font
-from PIL import Image, ImageDraw, ImageFont, ImageTk
+import time
+from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
+                             QFrame, QScrollArea, QSizePolicy)
+from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QSize, QEvent
+from PyQt6.QtGui import QFont, QColor, QCursor, QPixmap, QPainter, QBrush, QPen
+
 from gui.theme import get_theme_colors, get_theme
-from gui.dpi_scaler import scale, scale_tuple
 from core.crypto import decrypt_entry
 from core.database import fetch_vault_entries_paged, count_vault_entries, fetch_entry_details
-import time
 
-# Optional decoy support
 try:
     from core.decoy import safe_decrypt_fake
 except ImportError:
@@ -16,73 +16,42 @@ except ImportError:
 
 _avatar_cache = {}
 
-class ServiceAvatar(tk.Label):
-    def __init__(self, parent, service_name, size=40, bg_color=None):
-        super().__init__(parent, bg=bg_color, bd=0, padx=0, pady=0, highlightthickness=0)
+class ServiceAvatar(QLabel):
+    def __init__(self, parent=None, service_name="", size=40, bg_color=None):
+        super().__init__(parent)
         self.service_name = service_name
-        self.size = scale(size)
-        self.bg_color = bg_color 
-        
-        # Immediate Render (No pop-in)
-        self.render()
+        self.size_val = size
+        self.bg_color = bg_color or "#1e1e1e"
+        self.setFixedSize(size, size)
+        self.render_avatar()
 
-    def render(self):
-        if not self.winfo_exists(): return
-        
-        cache_key = f"{self.service_name}_{self.size}_{self.bg_color}"
+    def render_avatar(self):
+        cache_key = f"{self.service_name}_{self.size_val}_{self.bg_color}"
         if cache_key in _avatar_cache:
-            self.tk_img = _avatar_cache[cache_key]
-            self.config(image=self.tk_img, bg=self.bg_color, width=0, height=0)
+            self.setPixmap(_avatar_cache[cache_key])
             return
 
         color = self._get_color(self.service_name)
         letter = self.service_name[0].upper() if self.service_name else "?"
 
-        img = self._create_avatar(letter, color)
-        self.tk_img = ImageTk.PhotoImage(img)
-        _avatar_cache[cache_key] = self.tk_img
+        pixmap = QPixmap(self.size_val, self.size_val)
+        pixmap.fill(QColor(self.bg_color))
+
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         
-        if self.winfo_exists():
-            self.config(image=self.tk_img, bg=self.bg_color, width=0, height=0)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(QColor(color)))
+        painter.drawEllipse(0, 0, self.size_val, self.size_val)
 
-    def _create_avatar(self, letter, color):
-        res_scale = 2
-        big = self.size * res_scale
-        bg = self.bg_color if self.bg_color else "#1e1e1e"
+        painter.setPen(QPen(QColor("white")))
+        font = QFont("Segoe UI", int(self.size_val * 0.52), QFont.Weight.Bold)
+        painter.setFont(font)
+        painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, letter)
+        painter.end()
 
-        img = Image.new("RGBA", (big, big), (0,0,0,0))
-        draw = ImageDraw.Draw(img)
-        draw.ellipse((0, 0, big-1, big-1), fill=color)
-
-        if not hasattr(ServiceAvatar, '_font_cache'):
-            ServiceAvatar._font_cache = {}
-        
-        try:
-            font_size = int(big * 0.52)
-            if font_size not in ServiceAvatar._font_cache:
-                for font_name in ["seguiemj.ttf", "segoeui.ttf", "arial.ttf"]:
-                    try:
-                        ServiceAvatar._font_cache[font_size] = ImageFont.truetype(font_name, font_size)
-                        break
-                    except:
-                        continue
-                if font_size not in ServiceAvatar._font_cache:
-                    ServiceAvatar._font_cache[font_size] = ImageFont.load_default()
-            
-            avatar_font = ServiceAvatar._font_cache[font_size]
-        except:
-            avatar_font = ImageFont.load_default()
-
-        bbox = draw.textbbox((0, 0), letter, font=avatar_font)
-        w = bbox[2] - bbox[0]
-        h = bbox[3] - bbox[1]
-
-        draw.text(((big - w) / 2, (big - h) / 2), letter, fill="white", font=avatar_font)
-        img = img.resize((self.size, self.size), Image.BICUBIC)
-        
-        final = Image.new("RGB", (self.size, self.size), bg)
-        final.paste(img, (0, 0), img)
-        return final
+        _avatar_cache[cache_key] = pixmap
+        self.setPixmap(pixmap)
 
     def _get_color(self, text):
         colors = ["#e74c3c","#e67e22","#f1c40f","#2ecc71","#1abc9c","#3498db","#9b59b6","#34495e","#d35400","#c0392b","#27ae60","#2980b9","#8e44ad","#2c3e50"]
@@ -92,150 +61,254 @@ class ServiceAvatar(tk.Label):
     def config_bg(self, color):
         if self.bg_color == color: return
         self.bg_color = color
-        self.config(bg=color)
-        self.render()
+        self.render_avatar()
 
 
-class VaultRow(tk.Frame):
-    def __init__(self, parent, entry_data, theme_colors, on_select=None, on_double_click=None, on_right_click=None):
-        row_height = scale(76)
-        super().__init__(parent, bg=theme_colors['bg_card'], cursor="hand2", padx=scale(5), pady=scale(6), height=row_height)
-        self.pack_propagate(False)
-        
+class VaultRow(QFrame):
+    clicked = pyqtSignal(int)
+    doubleClicked = pyqtSignal(int)
+    rightClicked = pyqtSignal(object, int)
+
+    def __init__(self, parent=None, entry_data=None, theme_colors=None):
+        super().__init__(parent)
         self.entry_data = entry_data
         self.theme_colors = theme_colors
-        self.on_click = on_select
-        self.on_double_click = on_double_click
-        self.on_right_click = on_right_click
-        
         self.selected = False
         self.hovered = False
-        self.is_revealed = False
-        
+        self.is_dark = theme_colors.get('bg') == "#121212"
+
         self.default_bg = theme_colors['bg_card']
-        self.hover_bg = "#2a2a2a" if theme_colors.get('bg') == "#121212" else "#e2e8f0"
-        self.config(highlightthickness=2, highlightbackground=theme_colors['bg_card'], bd=0)
-        
-        self._build_ui(entry_data)
-        self._bind_events()
+        self.hover_bg = "#1e1e30" if self.is_dark else "#f1f5ff"
 
-    def _build_ui(self, data):
-        self.fav_lbl = tk.Label(self, text="", bg=self.default_bg, fg="#f1c40f", font=("Segoe UI Emoji", 12), width=3, anchor="center", cursor="hand2")
-        self.fav_lbl.pack(side="left", padx=(0, scale(5)))
-        
-        self.avatar = ServiceAvatar(self, "Unknown", size=40, bg_color=self.default_bg)
-        self.avatar.pack(side="left", padx=(0, scale(15)))
-        
-        text_stack = tk.Frame(self, bg=self.default_bg, cursor="hand2")
-        text_stack.pack(side="left", fill="both", expand=True)
-        self.text_stack = text_stack
-        
-        self.service_lbl = tk.Label(text_stack, text="...", font=("Segoe UI", 11, "bold"), bg=self.default_bg, fg=self.theme_colors['fg'], cursor="hand2", anchor="w")
-        self.service_lbl.pack(side="top", fill="x")
-        
-        self.login_lbl = tk.Label(text_stack, text="", font=("Segoe UI", 9), bg=self.default_bg, fg=self.theme_colors['fg_secondary'], cursor="hand2", anchor="w")
-        self.login_lbl.pack(side="top", fill="x")
-        
-        self.eye_btn = tk.Label(self, text="👁", font=("Segoe UI Emoji", 14), bg=self.default_bg, fg=self.theme_colors['fg_secondary'], cursor="hand2", padx=4, width=2)
-        self.eye_btn.pack(side="right", padx=(scale(10), 0))
-        
-        self.badge_lbl = tk.Label(self, text="", bg=self.default_bg, fg="#ffffff", font=("Segoe UI", 8, "bold"), padx=scale(8), pady=scale(2), cursor="hand2")
-        self.badge_lbl.pack(side="right", padx=(scale(15), 0))
-        
-        self.time_lbl = tk.Label(self, text="", font=("Segoe UI", 8), bg=self.default_bg, fg=self.theme_colors['fg_secondary'], cursor="hand2")
-        self.time_lbl.pack(side="right", padx=(scale(15), 0))
+        self.setFixedHeight(72)
+        self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
 
-        def toggle_reveal(e):
-             if not self.entry_data or 'password' not in self.entry_data: return "break"
-             self.is_revealed = not self.is_revealed
-             if self.is_revealed:
-                 self.eye_btn.config(text="🔒", fg=self.theme_colors['fg'])
-                 self.login_lbl.config(text=self.entry_data.get('password'), fg=self.theme_colors['fg'])
-             else:
-                 self.eye_btn.config(text="👁", fg=self.theme_colors['fg_secondary'])
-                 self.login_lbl.config(text=self.entry_data.get('login', ''), fg=self.theme_colors['fg_secondary'])
-             return "break"
-        self.eye_btn.bind("<Button-1>", toggle_reveal)
-        if data: self.update_metadata(data)
+        self.main_layout = QHBoxLayout(self)
+        self.main_layout.setContentsMargins(12, 8, 12, 8)
+        self.main_layout.setSpacing(0)
 
-    def update_metadata(self, data):
+        # Favorite star
+        self.fav_lbl = QLabel("")
+        self.fav_lbl.setFont(QFont("Segoe UI Emoji", 10))
+        self.fav_lbl.setFixedWidth(20)
+        self.fav_lbl.setStyleSheet("color: #f59e0b; border: none; background: transparent;")
+        self.main_layout.addWidget(self.fav_lbl)
+        self.main_layout.addSpacing(6)
+
+        # Avatar
+        self.avatar = ServiceAvatar(self, "Unknown", 40, self.default_bg)
+        self.avatar.setStyleSheet("border: none; background: transparent;")
+        self.main_layout.addWidget(self.avatar)
+        self.main_layout.addSpacing(12)
+
+        # Text stack
+        text_stack = QWidget()
+        text_stack.setStyleSheet("border: none; background: transparent;")
+        text_layout = QVBoxLayout(text_stack)
+        text_layout.setContentsMargins(0, 0, 0, 0)
+        text_layout.setSpacing(2)
+
+        self.service_lbl = QLabel("...")
+        self.service_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        self.service_lbl.setStyleSheet(
+            f"color: {self.theme_colors['fg']}; border: none; background: transparent;"
+        )
+        text_layout.addWidget(self.service_lbl)
+
+        self.login_lbl = QLabel("")
+        self.login_lbl.setFont(QFont("Segoe UI", 9))
+        self.login_lbl.setStyleSheet(
+            f"color: {self.theme_colors['fg_secondary']}; border: none; background: transparent;"
+        )
+        text_layout.addWidget(self.login_lbl)
+        self.main_layout.addWidget(text_stack, 1)
+
+        # Right side column: badge + timestamp
+        right_col = QWidget()
+        right_col.setStyleSheet("border: none; background: transparent;")
+        right_col.setFixedWidth(140)
+        right_layout = QVBoxLayout(right_col)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(4)
+        right_layout.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.badge_lbl = QLabel("")
+        self.badge_lbl.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+        self.badge_lbl.setFixedHeight(20)
+        self.badge_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.badge_lbl.setStyleSheet(
+            "color: #ffffff; padding: 1px 8px; border-radius: 10px; border: none; background: transparent;"
+        )
+        right_layout.addWidget(self.badge_lbl, alignment=Qt.AlignmentFlag.AlignRight)
+
+        self.time_lbl = QLabel("")
+        self.time_lbl.setFont(QFont("Segoe UI", 8))
+        self.time_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.time_lbl.setStyleSheet(
+            f"color: {self.theme_colors['fg_secondary']}; border: none; background: transparent;"
+        )
+        right_layout.addWidget(self.time_lbl, alignment=Qt.AlignmentFlag.AlignRight)
+
+        self.main_layout.addWidget(right_col)
+
+        if entry_data:
+            self.update_metadata(entry_data)
+        self._update_style()
+
+    def apply_theme(self, theme_colors):
+        self.theme_colors = theme_colors
+        self.is_dark = theme_colors.get('bg') == "#121212"
+        self.default_bg = theme_colors['bg_card']
+        self.hover_bg = "#1e1e30" if self.is_dark else "#f1f5ff"
+        self.service_lbl.setStyleSheet(
+            f"color: {self.theme_colors['fg']}; border: none; background: transparent;"
+        )
+        self.login_lbl.setStyleSheet(
+            f"color: {self.theme_colors['fg_secondary']}; border: none; background: transparent;"
+        )
+        self.time_lbl.setStyleSheet(
+            f"color: {self.theme_colors['fg_secondary']}; border: none; background: transparent;"
+        )
+        self._update_style()
+
+
+
+
+    def update_metadata(self, data, details=None):
         self.entry_data = data 
         self.selected = False
         self.hovered = False
-        self.is_revealed = False
-        self.login_lbl.config(text="••••••••", fg=self.theme_colors['fg_secondary'])
-        self.badge_lbl.config(text="", bg=self.default_bg)
-        self.time_lbl.config(text="")
-        self.eye_btn.config(text="👁", fg=self.theme_colors['fg_secondary'], bg=self.default_bg)
-        self.config(highlightbackground=self.theme_colors['bg_card'])
-        self._set_bg(self.default_bg)
-        self.service_lbl.config(text=data.get('service', 'Unknown'))
-        self.fav_lbl.config(text="⭐" if data.get('favorite') else "")
+        self.service_lbl.setText(data.get('service', 'Unknown'))
+        self.fav_lbl.setText("⭐" if data.get('favorite') else "")
         self.avatar.service_name = data.get('service', 'Unknown')
-        self.avatar.render()
+        self.avatar.render_avatar()
+        self.avatar.config_bg(self.default_bg)
+        
+        if details:
+            self.update_details(details)
+        else:
+            self.login_lbl.setText(data.get('login', ''))
+            self.login_lbl.setStyleSheet(f"color: {self.theme_colors['fg_secondary']}; border: none; background: transparent;")
+            self.badge_lbl.setText("")
+            self.badge_lbl.setStyleSheet("background: transparent;")
+            self.time_lbl.setText("")
+            
+        self._update_style()
 
     def update_details(self, details):
-        if not details: return
+        if not details:
+            return
         self.entry_data.update(details)
-        
-        # If the Decrypted service name is better than the metadata one, update it
         new_service = details.get('service')
-        if new_service and (self.service_lbl.cget("text") in ["...", "Unknown", ""]):
-            self.service_lbl.config(text=new_service)
+        if new_service and self.service_lbl.text() in ["...", "Unknown", ""]:
+            self.service_lbl.setText(new_service)
             self.avatar.service_name = new_service
-            self.avatar.render()
+            self.avatar.render_avatar()
 
-        if not self.is_revealed:
-            self.login_lbl.config(text=details.get('login', ''), fg=self.theme_colors['fg_secondary'])
-        self.badge_lbl.config(text=details.get('strength_text', ''), bg=details.get('strength_color', '#95a5a6'))
-        self.time_lbl.config(text=details.get('updated', ''))
+        self.login_lbl.setText(details.get('login', ''))
 
-    def _bind_events(self):
-        widgets = [self, self.fav_lbl, self.avatar, self.text_stack, self.service_lbl, self.login_lbl, self.badge_lbl, self.time_lbl]
-        for w in widgets:
-            w.bind("<Enter>", self._on_enter)
-            w.bind("<Leave>", self._on_leave)
-            w.bind("<Button-1>", self._on_click)
-            w.bind("<Double-Button-1>", lambda e: self.on_double_click(self.entry_data['id']) if self.entry_data else None)
-            w.bind("<Button-3>", lambda e: self.on_right_click(e, self.entry_data['id']) if self.entry_data else None)
+        score_text = details.get('strength_text', '')
+        strength_color = details.get('strength_color', 'transparent')
 
-    def _on_enter(self, event):
+        # Compact badge: strip emoji, keep label + percentage small
+        if score_text:
+            # e.g. "✓ Strong (88%)" → show compact
+            parts = score_text.split()
+            # last token is (xx%)
+            pct = parts[-1] if parts else ""
+            # middle word is label
+            label_parts = [p for p in parts if p not in (parts[0], pct)]
+            label = " ".join(label_parts) if label_parts else score_text
+            compact = f"{label}  {pct}"
+        else:
+            compact = score_text
+
+        self.badge_lbl.setText(compact)
+        if strength_color != 'transparent':
+            self.badge_lbl.setStyleSheet(
+                f"color: #ffffff; background-color: {strength_color}; "
+                f"padding: 2px 10px; border-radius: 10px; border: none;"
+            )
+        else:
+            self.badge_lbl.setStyleSheet("background: transparent;")
+
+        # Color-coded timestamp
+        updated = details.get('updated', '')
+        self.time_lbl.setText(updated)
+        time_color = self._time_color(updated)
+        self.time_lbl.setStyleSheet(
+            f"color: {time_color}; border: none; background: transparent;"
+        )
+
+    def _time_color(self, time_str):
+        """Return green/yellow/red based on age freshness."""
+        if not time_str:
+            return self.theme_colors.get('fg_secondary', '#888888')
+        s = time_str.lower()
+        if 'year' in s or ('day' in s and any(str(d) in s for d in range(90, 999))):
+            return '#ef4444'   # very old → red
+        if 'month' in s or ('day' in s and any(str(d) in s for d in range(30, 90))):
+            return '#f59e0b'   # old → amber
+        if 'day' in s:
+            return '#f59e0b'   # few days → amber
+        return '#22c55e'       # fresh → green
+
+    def _update_style(self):
+        bg = self.hover_bg if self.hovered or self.selected else self.default_bg
+        is_dark = self.theme_colors.get('bg') == "#121212"
+        if self.selected:
+            border = self.theme_colors['button_bg']
+        elif self.hovered:
+            border = "#3b4a6b" if is_dark else "#c7d2fe"
+        else:
+            border = "#2a2a3a" if is_dark else "#e8e8f0"
+        self.setStyleSheet(
+            f"QFrame {{ background-color: {bg}; border: 1.5px solid {border}; border-radius: 10px; }}"
+        )
+        if hasattr(self, 'avatar') and self.avatar:
+            self.avatar.config_bg(bg)
+
+    def enterEvent(self, event):
         self.hovered = True
-        if not self.selected: self._set_bg(self.hover_bg)
+        self._update_style()
+        super().enterEvent(event)
 
-    def _on_leave(self, event):
+    def leaveEvent(self, event):
         self.hovered = False
-        if not self.selected: self._set_bg(self.default_bg)
+        self._update_style()
+        super().leaveEvent(event)
 
-    def _on_click(self, event):
-        if self.entry_data: self.on_click(self.entry_data['id'])
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self.entry_data:
+                self.clicked.emit(self.entry_data['id'])
+        elif event.button() == Qt.MouseButton.RightButton:
+            if self.entry_data:
+                self.rightClicked.emit(event.globalPosition().toPoint(), self.entry_data['id'])
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.entry_data:
+            self.doubleClicked.emit(self.entry_data['id'])
+        super().mouseDoubleClickEvent(event)
 
     def set_selected(self, is_selected):
         self.selected = is_selected
-        if is_selected:
-             self.config(highlightbackground=self.theme_colors['button_bg']) 
-             self._set_bg(self.hover_bg) 
-        else:
-            self.config(highlightbackground=self.theme_colors['bg_card']) 
-            self._set_bg(self.default_bg)
-
-    def _set_bg(self, color):
-        self.config(bg=color) 
-        self.text_stack.config(bg=color)
-        self.avatar.config_bg(color)
-        for w in [self.fav_lbl, self.service_lbl, self.login_lbl, self.time_lbl, self.eye_btn]:
-            w.config(bg=color)
+        self._update_style()
 
 
-class VaultList(tk.Frame):
-    def __init__(self, parent, theme_colors, fernet=None, fake_mode=False, on_select=None, on_double_click=None, on_right_click=None):
-        super().__init__(parent, bg=theme_colors['bg'])
+class VaultList(QWidget):
+    rowSelected = pyqtSignal(int)
+    rowDoubleClicked = pyqtSignal(int)
+    rowRightClicked = pyqtSignal(object, int)
+    deleteRequested = pyqtSignal(int)
+
+
+    def __init__(self, parent=None, theme_colors=None, fernet=None, fake_mode=False):
+        super().__init__(parent)
         self.theme_colors = theme_colors
         self.fernet = fernet
         self.fake_mode = fake_mode
-        self.on_select = on_select
-        self.on_double_click = on_double_click
-        self.on_right_click = on_right_click
         
         self.search_query = None
         self.category = "All"
@@ -245,44 +318,104 @@ class VaultList(tk.Frame):
         
         self.top_index = 0
         self.visible_count = 0
-        self.row_height = scale(76)
+        self.row_height = 76  # 72px row + spacing
         
         self._metadata = [] 
         self._details_cache = {} 
-        self._lazy_timer = None
+        self._lazy_timer = QTimer(self)
+        self._lazy_timer.setSingleShot(True)
+        self._lazy_timer.timeout.connect(self._lazy_fetch_visible)
         
-        self.container = tk.Frame(self, bg=theme_colors['bg'])
-        self.container.pack(side="left", fill="both", expand=True)
+        self.main_layout = QVBoxLayout(self)
+        self.main_layout.setContentsMargins(0, 0, 0, 0)
         
-        self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self._on_scrollbar)
-        self.scrollbar.pack(side="right", fill="y")
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setStyleSheet("background: transparent;")
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.verticalScrollBar().valueChanged.connect(self._on_scrollbar)
         
+        # Modern vertical scrollbar styling
+        self.scroll_area.verticalScrollBar().setStyleSheet(f"""
+            QScrollBar:vertical {{
+                background: {self.theme_colors['bg']};
+                width: 10px;
+                margin: 0px;
+            }}
+            QScrollBar::handle:vertical {{
+                background: {self.theme_colors['border']};
+                min-height: 20px;
+                border-radius: 5px;
+            }}
+            QScrollBar::handle:vertical:hover {{
+                background: {self.theme_colors['button_bg']};
+            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                height: 0px;
+            }}
+        """)
+        
+        self.container = QWidget()
+        self.container.setStyleSheet("background: transparent;")
+        
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setWidget(self.container)
+        self.main_layout.addWidget(self.scroll_area)
+        
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.row_pool = []
-        self.container.bind("<Configure>", self._on_resize)
-        
-        self.bottom_spacer = tk.Frame(self.container, height=scale(80), bg=theme_colors['bg'])
-        # Don't pack yet, will be packed dynamically at the bottom
-        
-        # Mousewheel
-        self.container.bind("<Enter>", lambda e: self.bind_all("<MouseWheel>", self._on_mousewheel))
-        self.container.bind("<Leave>", lambda e: self.unbind_all("<MouseWheel>"))
 
-    def _on_resize(self, event):
-        # Actual capacity of visible rows (ignoring buffer)
-        self.fit_count = event.height // self.row_height
-        new_visible = self.fit_count + 2
+
+    def apply_theme(self, theme):
+        self.theme_colors = get_theme_colors(theme)
+        
+        # Update scrollbar
+        self.scroll_area.verticalScrollBar().setStyleSheet(f"""
+            QScrollBar:vertical {{
+                background: {self.theme_colors['bg']};
+                width: 10px;
+                margin: 0px;
+            }}
+            QScrollBar::handle:vertical {{
+                background: {self.theme_colors['border']};
+                min-height: 20px;
+                border-radius: 5px;
+            }}
+            QScrollBar::handle:vertical:hover {{
+                background: {self.theme_colors['button_bg']};
+            }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+                height: 0px;
+            }}
+        """)
+        
+        # Update all rows in pool
+        for row in self.row_pool:
+            row.apply_theme(self.theme_colors)
+
+        
+    def resizeEvent(self, event):
+        self.fit_count = event.size().height() // self.row_height
+        new_visible = self.fit_count + 3
         if new_visible != self.visible_count:
             self.visible_count = new_visible
             self._adjust_pool()
-            self._refresh_viewport()
+        
+        self._refresh_viewport()
+        super().resizeEvent(event)
 
     def _adjust_pool(self):
         while len(self.row_pool) < self.visible_count:
-            row = VaultRow(self.container, None, self.theme_colors, on_select=self._handle_row_click, on_double_click=self.on_double_click, on_right_click=self.on_right_click)
-            row.pack(fill="x", side="top", pady=0)
+            row = VaultRow(self.container, None, self.theme_colors)
+            row.clicked.connect(self._handle_row_click)
+            row.doubleClicked.connect(self.rowDoubleClicked.emit)
+            row.rightClicked.connect(self.rowRightClicked.emit)
+            row.show()
             self.row_pool.append(row)
+            
         while len(self.row_pool) > self.visible_count:
-            self.row_pool.pop().destroy()
+            row = self.row_pool.pop()
+            row.deleteLater()
 
     def refresh_data(self, search_query=None, category="All", filter_type="all"):
         self.search_query = search_query
@@ -291,6 +424,11 @@ class VaultList(tk.Frame):
         self._fetch_all_metadata()
         self.top_index = 0
         self._details_cache.clear()
+        
+        total_height = self.total_count * self.row_height
+        self.container.setFixedHeight(max(total_height, self.scroll_area.viewport().height()))
+        self.scroll_area.verticalScrollBar().setValue(0)
+        
         self._refresh_viewport()
 
     def _fetch_all_metadata(self):
@@ -299,34 +437,22 @@ class VaultList(tk.Frame):
         self._metadata = [{"id": r[0], "service": r[1], "favorite": False} for r in rows]
 
     def _refresh_viewport(self):
-        if self._lazy_timer: self.after_cancel(self._lazy_timer)
-        start = self.top_index / self.total_count if self.total_count > 1 else 0
-        end = (self.top_index + self.visible_count) / self.total_count if self.total_count > 1 else 1
-        self.scrollbar.set(start, end)
-
-        # Show padding only if the last item is visible
-        show_padding = False
+        width = self.container.width()
+        
         for i, row in enumerate(self.row_pool):
             idx = i + self.top_index
             if 0 <= idx < len(self._metadata):
                 meta = self._metadata[idx]
-                row.update_metadata(meta)
+                details = self._details_cache.get(meta['id'])
+                row.update_metadata(meta, details)
                 row.set_selected(meta['id'] == self.selected_id)
-                if meta['id'] in self._details_cache:
-                    row.update_details(self._details_cache[meta['id']])
-                row.pack(fill="x", side="top")
-                if idx == self.total_count - 1:
-                    show_padding = True
+                
+                row.setGeometry(0, idx * self.row_height, width, self.row_height - 4)
+                row.show()
             else:
-                row.pack_forget()
+                row.hide()
         
-        if show_padding:
-            # Re-pack at the very end of the top-packed items
-            self.bottom_spacer.pack(side="top", fill="x", before=None)
-        else:
-            self.bottom_spacer.pack_forget()
-            
-        self._lazy_timer = self.after_idle(self._lazy_fetch_visible)
+        self._lazy_timer.start(10)
 
     def _lazy_fetch_visible(self):
         visible_ids = []
@@ -358,38 +484,34 @@ class VaultList(tk.Frame):
             except: pass
             
         for row in self.row_pool:
-            if row.winfo_ismapped() and row.entry_data:
+            if not row.isHidden() and row.entry_data:
                 eid = row.entry_data.get('id')
                 if eid in self._details_cache:
                     row.update_details(self._details_cache[eid])
-                    row.fav_lbl.config(text="⭐" if self._details_cache[eid]['favorite'] else "")
+                    row.fav_lbl.setText("⭐" if self._details_cache[eid]['favorite'] else "")
 
-    def _on_scrollbar(self, action, *args):
-        if action == "scroll":
-            self.top_index += int(args[0]) * (self.visible_count if args[1] == "pages" else 1)
-        elif action == "moveto":
-            self.top_index = int(float(args[0]) * self.total_count)
-        self._clamp_and_refresh()
-
-    def _on_mousewheel(self, event):
-        self.top_index += (-1 if event.delta > 0 else 1) * 3
-        self._clamp_and_refresh()
-
-    def _clamp_and_refresh(self):
-        # We allow scrolling until the last item is properly visible
-        # Using fit_count instead of visible_count (buffer) for clamping
-        max_idx = max(0, self.total_count - getattr(self, 'fit_count', 1))
-        self.top_index = max(0, min(self.top_index, max_idx))
-        self._refresh_viewport()
+    def _on_scrollbar(self, value):
+        new_top = value // self.row_height
+        if new_top != self.top_index:
+            self.top_index = new_top
+            self._refresh_viewport()
 
     def _handle_row_click(self, entry_id):
         self.selected_id = entry_id
         for row in self.row_pool:
-            row.set_selected(row.winfo_ismapped() and row.entry_data and row.entry_data.get('id') == entry_id)
-        self.on_select(entry_id)
+            row.set_selected(not row.isHidden() and row.entry_data and row.entry_data.get('id') == entry_id)
+        self.rowSelected.emit(entry_id)
 
     def remove_entry(self, entry_id):
         self.refresh_data(self.search_query, self.category, self.filter_type)
 
     def get_selected_id(self): return self.selected_id
     def see(self, entry_id): pass
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Delete:
+            if self.selected_id:
+                self.deleteRequested.emit(self.selected_id)
+        else:
+            super().keyPressEvent(event)
+

@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "PasswordVault Auto-Fill",
+  "version": "1.0",
+  "description": "Auto-fills passwords from your local PasswordVault application.",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:54321/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "PasswordVault Auto-Fill"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "128": "icon.png"
+  }
+}

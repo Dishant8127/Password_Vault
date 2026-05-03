@@ -12,29 +12,29 @@ from pathlib import Path
 # =========================================================
 
 # ---- Cryptography ----
-KDF_ITERATIONS = 200_000      
-SALT_KEY = "kdf_salt"            
+KDF_ITERATIONS = 200_000          
+SALT_KEY = "kdf_salt"             
 
 # ---- Password / Clipboard ----
 DEFAULT_PWD_LENGTH = 16
-CLIPBOARD_CLEAR_SEC = 15         
-PASSWORD_AGE_LIMIT_DAYS = 90    
+CLIPBOARD_CLEAR_SEC = 15          
+PASSWORD_AGE_LIMIT_DAYS = 90     
 
 # ---- Auto-lock ----
-IDLE_LOCK_MINUTES = 5          
+IDLE_LOCK_MINUTES = 5             
 
 # ---- Brute-force protection ----
-MAX_WRONG_ATTEMPTS = 3           
+MAX_WRONG_ATTEMPTS = 3            
 
 # ---- Decoy & panic vault ----
 
-PANIC_PASSWORD = "SAFEEXIT!!"           
+PANIC_PASSWORD = "SAFEEXIT!!"               
 
 # ---- Backup retention ----
-BACKUP_KEEP = 14            
+BACKUP_KEEP = 14                  
 
 # ---- Anti-debug ----
-ANTI_DEBUG_ENABLED = False        
+ANTI_DEBUG_ENABLED = False         
 
 
 # =========================================================
@@ -44,8 +44,30 @@ ANTI_DEBUG_ENABLED = False
 def detect_onedrive_path():
     """
     Detect OneDrive folder reliably across Windows setups.
-    Returns path string or None.
+    Uses Registry lookup (most reliable) followed by Env vars and candidates.
     """
+    if platform.system().lower() == "windows":
+        try:
+            import winreg
+            # 1. Check Personal OneDrive
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\OneDrive") as key:
+                    path, _ = winreg.QueryValueEx(key, "UserFolder")
+                    if path and os.path.isdir(path):
+                        return os.path.normpath(path)
+            except: pass
+
+            # 2. Check Business OneDrive
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\OneDrive\Accounts\Business1") as key:
+                    path, _ = winreg.QueryValueEx(key, "UserFolder")
+                    if path and os.path.isdir(path):
+                        return os.path.normpath(path)
+            except: pass
+        except:
+            pass
+
+    # Fallback to Env Vars
     env_names = [
         "OneDrive",
         "ONEDRIVE",
@@ -58,11 +80,13 @@ def detect_onedrive_path():
         if val and os.path.isdir(val):
             return os.path.normpath(val)
 
+    # Fallback to Path Guessing
     home = Path.home()
     user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
 
     candidates = [
         home / "OneDrive",
+        home / "OneDrive - Personal",
         home / "OneDrive - Personal",
         home / f"OneDrive - {user}",
         home / f"OneDrive - {user.title()}",
@@ -74,13 +98,6 @@ def detect_onedrive_path():
                 return str(c)
         except Exception:
             pass
-
-    if platform.system().lower() == "windows":
-        userprofile = os.environ.get("USERPROFILE")
-        if userprofile:
-            p = Path(userprofile) / "OneDrive"
-            if p.exists() and p.is_dir():
-                return str(p)
 
     return None
 

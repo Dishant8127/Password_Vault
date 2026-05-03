@@ -59,7 +59,6 @@ THEMES = {
     }
 }
 
-
 def get_system_theme():
     try:
         registry = winreg.ConnectRegistry(None, winreg.HKEY_CURRENT_USER)
@@ -68,7 +67,6 @@ def get_system_theme():
         return "light" if value == 1 else "dark"
     except Exception:
         return DEFAULT_THEME
-
 
 def load_theme_preference():
     try:
@@ -82,7 +80,6 @@ def load_theme_preference():
         pass
     return get_system_theme()
 
-
 def save_theme_preference(theme):
     try:
         config = {"theme": theme}
@@ -92,16 +89,13 @@ def save_theme_preference(theme):
     except Exception:
         return False
 
-
 def get_theme():
     return load_theme_preference()
-
 
 def get_theme_colors(theme=None):
     if theme is None:
         theme = get_theme()
     return THEMES.get(theme, THEMES[DEFAULT_THEME])
-
 
 def toggle_theme():
     current = get_theme()
@@ -109,28 +103,36 @@ def toggle_theme():
     save_theme_preference(new_theme)
     return new_theme
 
-
 def apply_title_bar_theme(window, is_dark=False):
     """
     Apply Windows titlebar dark/light theme WITHOUT hiding or minimizing window.
     Uses SetWindowPos(SWP_FRAMECHANGED) to force titlebar redraw in-place.
     """
     try:
-        try:
-            hwnd = int(window.wm_frame(), 16)
-        except Exception:
-            hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        # In PyQt6, we use winId() to get the window handle
+        hwnd = int(window.winId())
 
         if not hwnd:
             return
 
         value = ctypes.c_int(1 if is_dark else 0)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd, 20, ctypes.byref(value), ctypes.sizeof(value)
-        )
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(
-            hwnd, 19, ctypes.byref(value), ctypes.sizeof(value)
-        )
+        # Immersive Dark Mode
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), 4)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(value), 4)
+
+        # Windows 11 specific: Force Caption Color to match theme
+        # Attribute 34 = DWMWA_CAPTION_COLOR (expects 0x00RRGGBB in BGR format: 0x00BBGGRR)
+        if is_dark:
+            # Dark: #121212 (B:12, G:12, R:12) -> 0x00121212
+            color = ctypes.c_int(0x00121212)
+        else:
+            # Light: #FFFFFF (B:FF, G:FF, R:FF) -> 0x00FFFFFF
+            color = ctypes.c_int(0x00FFFFFF)
+        
+        try:
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(color), 4)
+        except:
+            pass
 
         SWP_NOMOVE       = 0x0002
         SWP_NOSIZE       = 0x0001
@@ -143,4 +145,4 @@ def apply_title_bar_theme(window, is_dark=False):
         )
 
     except Exception:
-        pass
+        pass

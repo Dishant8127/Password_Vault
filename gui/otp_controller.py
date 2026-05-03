@@ -1,8 +1,12 @@
-import tkinter as tk
-from tkinter import simpledialog, filedialog
-import tkinter as tk
-from tkinter import simpledialog, filedialog
-from gui.modern_dialogs import show_info, show_error, show_warning, ask_yesno, ask_string, OTPFrame, ask_otp
+import sys
+from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
+                             QFrame, QPushButton, QFileDialog, QApplication)
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QFont, QPixmap, QImage
+
+from gui.modern_dialogs import show_info, show_error, show_warning, ask_yesno, ask_string, ask_otp
+from gui.modern_dialogs import ModernDialog
+from gui.components.buttons import ModernButton
 
 from core.otp import (
     generate_otp_secret,
@@ -20,38 +24,154 @@ from core.database import (
 )
 
 from core.recovery_pdf import export_recovery_codes_pdf
+from gui.theme import get_theme, get_theme_colors
 
 
-def setup_otp_entry(entry, otp_var, on_verify):
-    """
-    - Only digits allowed
-    - Max 6 digits
-    - Auto-verify on 6 digits
-    - Cursor auto-focus
-    """
-    def only_digits(*args):
-        value = otp_var.get()
-        otp_var.set("".join(ch for ch in value if ch.isdigit())[:6])
+class OTPSetupDialog(QDialog):
+    def __init__(self, parent, secret, controller=None):
+        super().__init__(parent)
+        self.secret = secret
+        self.controller = controller
+        self.result = False
+        
+        self.theme = get_theme()
+        self.colors = get_theme_colors(self.theme)
+        
+        self.setWindowTitle("Enable Two-Factor Authentication")
+        self.setFixedSize(850, 600)
+        self.setStyleSheet(f"background-color: {self.colors['bg_secondary']};")
+        
+        self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
+        
+        from gui.theme import apply_title_bar_theme
+        apply_title_bar_theme(self, self.theme == "dark")
+        
+        self._create_ui()
 
-    def auto_verify(*args):
-        if len(otp_var.get()) == 6:
-            on_verify()
+    def _create_ui(self):
+        main_layout = QHBoxLayout(self)
+        main_layout.setContentsMargins(15, 15, 15, 15)
+        main_layout.setSpacing(15)
+        
+        # Left side - QR Code
+        left_layout = QVBoxLayout()
+        left_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        
+        lbl1 = QLabel("Step 1 of 2 – Scan QR")
+        lbl1.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        lbl1.setStyleSheet("color: #00BCD4; border: none; background: transparent;")
+        left_layout.addWidget(lbl1)
+        left_layout.addSpacing(12)
+        
+        qr_png = generate_qr_png(
+            "Dishant", 
+            "Password_Vault", 
+            self.secret, 
+            fg=self.colors['fg'], 
+            bg=self.colors['bg_secondary']
+        )
+        
+        # QR Code Card (White background for better scanning in dark mode)
+        qr_card = QFrame()
+        qr_card.setStyleSheet("""
+            QFrame {
+                background-color: white;
+                border-radius: 12px;
+                padding: 10px;
+            }
+        """)
+        qr_card_layout = QVBoxLayout(qr_card)
+        
+        qr_lbl = QLabel()
+        image = QImage.fromData(qr_png)
+        pixmap = QPixmap.fromImage(image)
+        qr_lbl.setPixmap(pixmap)
+        qr_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        qr_card_layout.addWidget(qr_lbl)
+        
+        left_layout.addWidget(qr_card)
+        
+        desc = QLabel("Scan this QR in your Authenticator app")
+        desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        desc.setStyleSheet(f"color: {self.colors['fg']}; border: none; background: transparent;")
+        left_layout.addWidget(desc)
+        
+        # Right side - OTP Input
+        right_layout = QVBoxLayout()
+        right_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        
+        lbl2 = QLabel("Step 2 of 2 – Verify code")
+        lbl2.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        lbl2.setStyleSheet("color: #00BCD4; border: none; background: transparent;")
+        right_layout.addWidget(lbl2)
+        right_layout.addSpacing(12)
+        
+        lbl3 = QLabel("Enter 6-digit OTP")
+        lbl3.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        lbl3.setStyleSheet(f"color: {self.colors['fg']}; border: none; background: transparent;")
+        right_layout.addWidget(lbl3)
+        right_layout.addSpacing(8)
+        
+        from gui.modern_dialogs import OTPFrame
+        self.otp_frame = OTPFrame(self)
+        right_layout.addWidget(self.otp_frame)
+        self.otp_frame.otpCompleted.connect(self._verify_and_finish)
+        
+        right_layout.addSpacing(10)
+        
+        desc2 = QLabel("Open Google / Microsoft Authenticator\nand enter the code shown")
+        desc2.setStyleSheet(f"color: {self.colors['fg_secondary']}; border: none; background: transparent;")
+        right_layout.addWidget(desc2)
+        right_layout.addSpacing(15)
+        
+        self.verify_btn = ModernButton(
+            self,
+            text="Verify OTP",
+            command=self._verify_and_finish,
+            bg_color="#95a5a6",
+            hover_color=self.colors['button_hover'],
+            fg_color="#ffffff",
+            width=200, height=45
+        )
+        self.verify_btn.setEnabled(False)
+        right_layout.addWidget(self.verify_btn)
+        
+        self.otp_frame.otpChanged.connect(self._on_otp_change)
+        
+        main_layout.addLayout(left_layout, 1)
+        main_layout.addLayout(right_layout, 1)
 
-    otp_var.trace_add("write", only_digits)
-    otp_var.trace_add("write", auto_verify)
+    def _on_otp_change(self, code):
+        if len(code) == 6:
+            self.verify_btn.setEnabled(True)
+            self.verify_btn.set_colors(self.colors['button_bg'])
+        else:
+            self.verify_btn.setEnabled(False)
+            self.verify_btn.set_colors("#95a5a6")
 
-    entry.focus_set()
-
-
+    def _verify_and_finish(self):
+        otp = self.otp_frame.get_otp()
+        if len(otp) != 6:
+            return
+            
+        if not verify_otp(self.secret, otp):
+            self.otp_frame.clear()
+            from gui.toast import show_toast
+            show_toast(self, "❌ Invalid OTP. Please try again.", "warning", duration=3000)
+            return
+            
+        self.result = True
+        self.accept()
 
 # =====================================================
 # ENABLE OTP (2FA) — FIXED UI (QR + OTP SIDE BY SIDE)
 # =====================================================
-def enable_otp(self):
+def enable_otp(root_window, fernet, controller=None):
 
-    if self.fake_mode:
+    if getattr(controller, 'fake_mode', False):
         show_warning(
-            self.root,
+            root_window,
             "Not allowed",
             "OTP cannot be enabled in decoy vault."
         )
@@ -59,7 +179,7 @@ def enable_otp(self):
 
     if load_security_value("otp_secret"):
         show_info(
-            self.root,
+            root_window,
             "OTP",
             "OTP already enabled."
         )
@@ -67,354 +187,42 @@ def enable_otp(self):
 
     secret = generate_otp_secret()
 
-    from gui.theme import get_theme, get_theme_colors, apply_title_bar_theme
-    from tkinter import font
+    dlg = OTPSetupDialog(root_window, secret, controller)
+    dlg.exec()
     
-    theme_colors = get_theme_colors()
+    if not dlg.result:
+        return
 
-    qr_png = generate_qr_png(
-        "Dishant", 
-        "Password_Vault", 
-        secret, 
-        fg=theme_colors['fg'], 
-        bg=theme_colors['bg_secondary']
-    )
+    enc = encrypt_entry(fernet, {"otp_secret": secret})
+    save_security_value("otp_secret", enc)
+    if controller:
+        controller.otp_enabled = True
+
+    codes = generate_recovery_codes()
+    save_recovery_codes(codes)
     
-    win = tk.Toplevel(self.root)
-    win.withdraw()  
-    win.title("Enable Two-Factor Authentication")
-    win.transient(self.root)
-    win.grab_set()
-    win.resizable(False, False)
-    win.configure(bg=theme_colors['bg_secondary'])
+    try:
+        from core.backup import auto_export_backup
+        auto_export_backup(fernet)
+    except Exception as e:
+        print(f"Backup trigger failed: {e}")
 
-    from gui.dpi_scaler import scale
-    w, h = scale(850) , scale(600) # Slightly wider to prevent clipping
-    sw = win.winfo_screenwidth()
-    sh = win.winfo_screenheight()
-    win.geometry(f"{w}x{h}+{(sw-w)//2}+{(sh-h)//2}")
-    win.update()
-    apply_title_bar_theme(win, get_theme() == "dark")
-    win.deiconify()
-
-    container = tk.Frame(win, padx=15, pady=15, bg=theme_colors['bg_secondary'])
-    container.pack(fill="both", expand=True)
-
-    container.grid_columnconfigure(0, weight=1)
-    container.grid_columnconfigure(1, weight=1)
-
-    left = tk.Frame(container, bg=theme_colors['bg_secondary'])
-    left.grid(row=0, column=0, padx=15, pady=10, sticky="n")
-
-    tk.Label(
-        left,
-        text="Step 1 of 2 – Scan QR",
-        font=("Segoe UI", 11, "bold"),
-        bg=theme_colors['bg_secondary'],
-        fg="#00BCD4" # Cyan
-    ).pack(pady=(0, 12))
-
-    img = tk.PhotoImage(data=qr_png)
-    qr_label = tk.Label(left, image=img)
-    qr_label.image = img
-    qr_label.pack()
-
-    tk.Label(
-        left,
-        text="Scan this QR in your Authenticator app",
-        justify="center",
-        bg=theme_colors['bg_secondary'],
-        fg=theme_colors['fg']
-    ).pack(pady=8)
-
-    right = tk.Frame(container, bg=theme_colors['bg_secondary'])
-    right.grid(row=0, column=1, padx=15, pady=10, sticky="n")
-    tk.Label(
-        right,
-        text="Step 2 of 2 – Verify code",
-        font=("Segoe UI", 11, "bold"),
-        bg=theme_colors['bg_secondary'],
-        fg="#00BCD4" # Cyan
-    ).pack(anchor="w", pady=(0, 12))
-
-    tk.Label(
-        right,
-        text="Enter 6-digit OTP",
-        font=("Segoe UI", 11, "bold"),
-        bg=theme_colors['bg_secondary'],
-        fg=theme_colors['fg']
-    ).pack(anchor="w")
-
-    otp_frame = OTPFrame(
-        right,
-        bg=theme_colors['bg_secondary'],
-        fg=theme_colors['fg'],
-        entry_bg=theme_colors['entry_bg'],
-        border_color=theme_colors['border'],
-        focus_color=theme_colors['button_bg']
-    )
-    otp_frame.pack(pady=8)
+    # Show recovery codes
+    from gui.recovery_ui import prompt_save_recovery_codes
+    from gui.toast import show_toast
     
-    def auto_submit_callback():
-        verify_and_finish()
-    otp_frame.on_complete = auto_submit_callback
-    
-    otp_frame.focus_first()
-
-    tk.Label(
-        right,
-        text="Open Google / Microsoft Authenticator\nand enter the code shown",
-        justify="left",
-        foreground=theme_colors['fg_secondary'],
-        bg=theme_colors['bg_secondary']
-    ).pack(anchor="w", pady=(0, 10))
-
-    def verify_and_finish():
-        otp = otp_frame.get_otp()
-
-        if not verify_otp(secret, otp):
-            otp_frame.clear()
-            
-            from gui.toast import show_toast
-            show_toast(win, "❌ Invalid OTP. Please try again.", "warning", duration=3000)
-            return
-
-        otp = None
-
-        enc = encrypt_entry(self.fernet, {"otp_secret": secret})
-        save_security_value("otp_secret", enc)
-        self.otp_enabled = True
-
-        codes = generate_recovery_codes()
-        save_recovery_codes(codes)
-        
-        try:
-            from core.backup import auto_export_backup
-            auto_export_backup(self.fernet)
-        except Exception as e:
-            print(f"Backup trigger failed: {e}")
-
-        win.destroy()
-
-        win.destroy()
-
-        from gui.modern_dialogs import ModernDialog
-        from gui.toast import show_toast
-        
-        from gui.dpi_scaler import scale
-        dw, dh = scale(600), scale(650)
-        codes_dlg = ModernDialog(self.root, "Recovery Codes (Action Required)", width=dw, height=dh)
-        
-        header_frame = tk.Frame(codes_dlg.container, bg=codes_dlg.theme_colors['bg_secondary'])
-        header_frame.pack(fill="x", pady=(0, 16))
-        
-        tk.Label(
-            header_frame,
-            text="🛡️ Recovery Codes",
-            font=("Segoe UI", 16, "bold"),
-            bg=codes_dlg.theme_colors['bg_secondary'],
-            fg="#3498db" if get_theme() == "dark" else "#2980b9"
-        ).pack(side="left")
-
-        tk.Label(
-            codes_dlg.container,
-            text="Save these codes securely immediately. They are the ONLY way to access your account if you lose your authenticator. Each code can function once.",
-            font=("Segoe UI", 10),
-            bg=codes_dlg.theme_colors['bg_secondary'],
-            fg=codes_dlg.theme_colors['fg'],
-            wraplength=550,
-            justify="left"
-        ).pack(anchor="w", pady=(0, 16))
-        
-        code_frame = tk.Frame(codes_dlg.container, bg=codes_dlg.theme_colors['bg_card'], padx=20, pady=20, relief="flat", bd=1)
-        code_frame.pack(fill="both", expand=True, pady=(0, 16))
-        
-        code_font = font.Font(family="Consolas", size=14, weight="bold")
-        
-        for i, code in enumerate(codes):
-            row = tk.Frame(code_frame, bg=codes_dlg.theme_colors['bg_card'])
-            row.pack(fill="x", pady=6)
-            
-            tk.Label(
-                row, 
-                text=f"{i+1}.", 
-                font=("Segoe UI", 10), 
-                bg=codes_dlg.theme_colors['bg_card'], 
-                fg=codes_dlg.theme_colors['fg_secondary'],
-                width=3
-            ).pack(side="left")
-            
-            tk.Label(
-                row, 
-                text=code, 
-                font=code_font, 
-                bg=codes_dlg.theme_colors['bg_card'], 
-                fg=codes_dlg.theme_colors['fg'],
-                width=24
-            ).pack(side="left")
-        
-        action_frame = tk.Frame(codes_dlg.container, bg=codes_dlg.theme_colors['bg_secondary'])
-        action_frame.pack(fill="x", pady=(0, 20))
-        
-        def copy_codes():
-            try:
-                import pyperclip
-                pyperclip.copy(codes_text)
-                show_toast(codes_dlg, "✅ Copied all codes to clipboard", "success")
-            except ImportError:
-                self.root.clipboard_clear()
-                self.root.clipboard_append(codes_text)
-                show_toast(codes_dlg, "✅ Copied to clipboard", "success")
-
-        def save_pdf():
-            out = filedialog.asksaveasfilename(
-                title="Save Recovery Codes PDF",
-                defaultextension=".pdf",
-                filetypes=[("PDF file", "*.pdf")],
-                parent=codes_dlg
-            )
-            if out:
-                from gui.modern_dialogs import ask_string
-                pdf_pwd = ask_string(
-                    codes_dlg,
-                    "PDF Security",
-                    "Choose a password to encrypt this PDF document:",
-                    password=True,
-                    ok_label="Encrypt & Download",
-                    placeholder="Not your master password"
-                )
-                if pdf_pwd:
-                    export_recovery_codes_pdf(codes, out, pdf_pwd)
-                    show_toast(codes_dlg, "✅ Saved PDF securely", "success")
-
-        tk.Button(
-            action_frame,
-            text="📋 Copy All Codes",
-            command=copy_codes,
-            font=("Segoe UI", 10),
-            bg=codes_dlg.theme_colors['bg_card'],
-            fg=codes_dlg.theme_colors['fg'],
-             relief="flat",
-            bd=1,
-            highlightbackground=codes_dlg.theme_colors['border'],
-            highlightthickness=1,
-            padx=16, pady=8, cursor="hand2"
-        ).pack(side="left", padx=(0, 12))
-
-        tk.Button(
-            action_frame,
-            text="💾 Download PDF...",
-            command=save_pdf,
-            font=("Segoe UI", 10),
-            bg=codes_dlg.theme_colors['bg_card'],
-            fg=codes_dlg.theme_colors['fg'],
-             relief="flat",
-            bd=1,
-            highlightbackground=codes_dlg.theme_colors['border'],
-            highlightthickness=1,
-            padx=16, pady=8, cursor="hand2"
-        ).pack(side="left")
-
-        confirm_var = tk.BooleanVar(value=False)
-        
-        confirm_cb = tk.Checkbutton(
-            codes_dlg.container,
-            text="I have saved these codes securely",
-            variable=confirm_var,
-            font=("Segoe UI", 11, "bold"),
-            bg=codes_dlg.theme_colors['bg_secondary'],
-            fg=codes_dlg.theme_colors['fg'],
-            selectcolor=codes_dlg.theme_colors['bg_secondary'],
-            activebackground=codes_dlg.theme_colors['bg_secondary'],
-            activeforeground=codes_dlg.theme_colors['fg'],
-            command=lambda: toggle_done()
-        )
-        confirm_cb.pack(anchor="w", pady=(0, 16))
-        
-        done_btn = tk.Button(
-            codes_dlg.container,
-            text="Done",
-            font=("Segoe UI", 10, "bold"),
-            bg="#95a5a6", 
-            fg=codes_dlg.theme_colors['button_fg'],
-            relief="flat",
-            state="disabled",
-            cursor="arrow",
-            command=codes_dlg.destroy,
-            padx=32, pady=10
-        )
-        done_btn.pack(anchor="e")
-        
-        def toggle_done():
-            if confirm_var.get():
-                done_btn.config(
-                    state="normal", 
-                    bg=codes_dlg.theme_colors['button_bg'],
-                    cursor="hand2"
-                )
-            else:
-                done_btn.config(
-                    state="disabled", 
-                    bg="#95a5a6",
-                    cursor="arrow"
-                )
-
-        codes_dlg.unbind("<Return>")
-        codes_dlg.protocol("WM_DELETE_WINDOW", lambda: show_toast(codes_dlg, "⚠️ Please confirm you saved codes", "warning"))
-
-        def safe_close():
-             if confirm_var.get():
-                codes_dlg.destroy()
-             else:
-                show_toast(codes_dlg, "⚠️ Please confirm you saved codes", "warning")
-        
-        codes_dlg.protocol("WM_DELETE_WINDOW", safe_close)
-        done_btn.config(command=safe_close) 
-
-        self.root.wait_window(codes_dlg)
-
-        show_toast(self.root, "✅ Two-factor authentication enabled", "success", duration=3000)
-
-    from gui.components.buttons import ModernButton
-    verify_btn = ModernButton(
-        right,
-        text="Verify OTP",
-        command=verify_and_finish,
-        bg_color="#95a5a6", # Start Grey
-        hover_color=theme_colors['button_hover'],
-        fg_color=theme_colors['button_fg'],
-        width=200,
-        height=45
-    )
-    verify_btn.pack(pady=15)
-    # verify_btn is a Canvas, we need to handle state differently or use it as is
-    # For now, let's keep it simple or implement state in ModernButton
-
-    def on_otp_change():
-        if len(otp_frame.get_otp()) == 6:
-            verify_btn.bg_color = theme_colors['button_bg']
-            verify_btn._normal_bg = verify_btn._create_pil_bg(verify_btn.bg_color)
-            verify_btn.render()
-            verify_btn.config(cursor="hand2")
-        else:
-            verify_btn.bg_color = "#95a5a6"
-            verify_btn._normal_bg = verify_btn._create_pil_bg(verify_btn.bg_color)
-            verify_btn.render()
-            verify_btn.config(cursor="arrow")
-    
-    otp_frame.on_change = on_otp_change
-
-    win.wait_window()
+    prompt_save_recovery_codes(controller if controller else root_window, codes)
+    show_toast(root_window, "✅ Two-factor authentication enabled", "success", duration=3000)
 
 
 # =====================================================
 # DISABLE OTP (UNCHANGED LOGIC)
 # =====================================================
 
-def disable_otp(self):
-    if self.fake_mode:
+def disable_otp(root_window, fernet=None, controller=None):
+    if getattr(controller, 'fake_mode', False):
         show_warning(
-            self.root,
+            root_window,
             "Not allowed",
             "Security settings disabled in decoy vault."
         )
@@ -424,12 +232,13 @@ def disable_otp(self):
     # 1. CONFIRMATION ("DISABLE")
     # =================================================
     confirm_text = ask_string(
-        self.root,
+        root_window,
         "Disable OTP",
         "Type DISABLE to confirm:",
         step="Step 1/3",
         step_color="#00BCD4", 
         ok_label="Confirm Disable",
+        danger=True,
         warning="⚠️ Disabling two-factor authentication reduces your account security.\nYou can re-enable OTP at any time."
     )
 
@@ -438,7 +247,7 @@ def disable_otp(self):
 
     if confirm_text != "DISABLE":
         show_error(
-            self.root,
+            root_window,
             "Denied",
             "Confirmation text mismatch."
         )
@@ -448,7 +257,7 @@ def disable_otp(self):
     # 2. MASTER PASSWORD CHECK
     # =================================================
     mp_input = ask_string(
-        self.root,
+        root_window,
         "Master Password",
         "Re-enter master password:",
         password=True,
@@ -460,9 +269,9 @@ def disable_otp(self):
     if mp_input is None:
         return  
 
-    if mp_input != self.master_password:
+    if mp_input != getattr(controller, 'master_password', None):
         show_error(
-            self.root,
+            root_window,
             "Denied",
             "Wrong master password."
         )
@@ -474,33 +283,28 @@ def disable_otp(self):
     enc_secret = load_security_value("otp_secret")
     if not enc_secret:
         show_error(
-            self.root,
+            root_window,
             "Error",
             "OTP is not enabled."
         )
         return
 
-    is_recovery_login = getattr(self, 'used_recovery_login', False)
-    if not is_recovery_login and hasattr(self, 'controller'):
-        is_recovery_login = getattr(self.controller, 'used_recovery_login', False)
+    is_recovery_login = getattr(controller, 'used_recovery_login', False)
         
     if not is_recovery_login:
         secret = None
         try:
-            data = decrypt_entry(self.fernet, enc_secret)
+            data = decrypt_entry(fernet, enc_secret)
             secret = data.get("otp_secret")
         except Exception:
             from gui.toast import show_toast
-            show_toast(self.root, "⚠️ OTP Data Corrupted - Force Disabling", "warning", duration=4000)
+            show_toast(root_window, "⚠️ OTP Data Corrupted - Force Disabling", "warning", duration=4000)
 
         if secret:
             otp_input = ask_otp(
-                self.root,
+                root_window,
                 "OTP Verification",
-                "Enter 6-digit OTP:",
-                step="Step 3/3",
-                step_color="#00BCD4", 
-                ok_label="Verify OTP"
+                "Enter 6-digit OTP:"
             )
 
             if otp_input is None:
@@ -508,7 +312,7 @@ def disable_otp(self):
 
             if not verify_otp(secret, otp_input):
                 show_error(
-                    self.root,
+                    root_window,
                     "Denied",
                     "Invalid OTP. Please try again."
                 )
@@ -518,20 +322,21 @@ def disable_otp(self):
     # 4. DISABLE OTP
     # =================================================
     delete_security_key("otp_secret")
-    self.used_recovery_login = False
-    self.otp_enabled = False
+    if controller:
+        controller.used_recovery_login = False
+        controller.otp_enabled = False
 
     try:
         from core.backup import auto_export_backup
-        auto_export_backup(self.fernet)
+        auto_export_backup(fernet)
     except Exception as e:
         print(f"Backup trigger failed: {e}")
 
     show_info(
-        self.root,
+        root_window,
         "OTP Disabled",
         "Two-factor authentication disabled.\n\n"
         "We recommend enabling OTP again for maximum security.",
         ok_label="Done",
-        type="success"
+        type="warning"
     )

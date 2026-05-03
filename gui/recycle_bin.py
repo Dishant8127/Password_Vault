@@ -1,497 +1,469 @@
-import tkinter as tk
-from tkinter import ttk, font
-import sqlite3
+import sys
 from datetime import datetime, timezone
-from PIL import ImageTk
+from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+                             QFrame, QScrollArea, QSizePolicy, QPushButton,
+                             QProgressBar)
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QFont, QColor, QCursor, QPainter, QLinearGradient
 
 from core.database import fetch_deleted_entries, restore_entry_db, hard_delete_entry_db, fetch_entry_details
 from core.crypto import decrypt_entry
-from gui.components.vault_list import ServiceAvatar
-from gui.modern_dialogs import ask_yesno, show_toast, show_error
-from gui.components.buttons import StyledButton
-from gui.theme import apply_title_bar_theme
+from gui.modern_dialogs import ask_yesno, show_error
+from gui.toast import show_toast
+from gui.components.buttons import ModernButton
+from gui.theme import get_theme, get_theme_colors
 
 try:
     from core.decoy import safe_decrypt_fake
 except ImportError:
     safe_decrypt_fake = None
 
-class RecycleBinScreen:
-    """
-    Recycle Bin UI showing soft-deleted passwords.
-    Allows restoration or permanent deletion.
-    """
-    def __init__(self, root, fernet, theme_colors, fake_mode=False, controller=None, on_back=None):
-        self.root = root
+
+def _outline_btn(parent, text, command, color, width=120, height=34):
+    """Outlined button — transparent bg, colored border & text."""
+    btn = QPushButton(text, parent)
+    btn.setFixedSize(width, height)
+    btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+    btn.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+    btn.setStyleSheet(f"""
+        QPushButton {{
+            background: transparent;
+            color: {color};
+            border: 1.5px solid {color};
+            border-radius: 8px;
+        }}
+        QPushButton:hover {{
+            background: rgba(255,255,255,0.07);
+        }}
+        QPushButton:disabled {{
+            color: rgba(150,150,150,0.5);
+            border-color: rgba(150,150,150,0.3);
+        }}
+    """)
+    btn.clicked.connect(command)
+    return btn
+
+
+class RecycleBinRow(QFrame):
+    def __init__(self, parent=None, entry_id=None, service="", login="",
+                 deleted_date_str="", days_left=30, theme_colors=None,
+                 on_restore=None, on_hard_delete=None):
+        super().__init__(parent)
+        self.entry_id = entry_id
+        self.service = service
+        self.login = login
         self.theme_colors = theme_colors
-        self.canvas = None
-        self.rows = {}
-        self.current_count = 0
+        self.on_restore = on_restore
+        self.on_hard_delete = on_hard_delete
+        self.is_dark = theme_colors.get('bg') == "#121212"
+        self.days_left = days_left
+
+        self._base_bg = theme_colors['bg_card']
+        self._base_border = "#2a2a3a" if self.is_dark else "#e8e8f0"
+        self._apply_style(self._base_bg, self._base_border)
+
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(16, 12, 16, 12)
+        main_layout.setSpacing(8)
+
+        # Top row: info + actions
+        top = QHBoxLayout()
+        top.setSpacing(0)
+
+        # Info
+        info = QVBoxLayout()
+        info.setSpacing(3)
+
+        # Capitalize service name
+        svc_display = service.strip().title() if service else "Unknown"
+        title_lbl = QLabel(svc_display)
+        title_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        title_lbl.setStyleSheet(
+            f"color: {theme_colors['fg']}; border: none; background: transparent;"
+        )
+        info.addWidget(title_lbl)
+
+        if login:
+            login_lbl = QLabel(login)
+            login_lbl.setFont(QFont("Segoe UI", 9))
+            login_lbl.setStyleSheet(
+                f"color: {theme_colors['fg_secondary']}; border: none; background: transparent;"
+            )
+            info.addWidget(login_lbl)
+
+        # Deletion info with urgency color
+        meta_row = QHBoxLayout()
+        meta_row.setSpacing(6)
+
+        date_lbl = QLabel(deleted_date_str)
+        date_lbl.setFont(QFont("Segoe UI", 8))
+        date_lbl.setStyleSheet(
+            f"color: {theme_colors['fg_secondary']}; border: none; background: transparent;"
+        )
+        meta_row.addWidget(date_lbl)
+
+        sep = QLabel("•")
+        sep.setStyleSheet(
+            f"color: {theme_colors['fg_secondary']}; border: none; background: transparent;"
+        )
+        meta_row.addWidget(sep)
+
+        # Color-code urgency and set dynamic text
+        if days_left <= 1:
+            urgency_color = "#ef4444"   # Red
+            days_text = "⚠️ Deleting tomorrow!"
+        elif days_left <= 7:
+            urgency_color = "#f59e0b"   # Orange
+            days_text = f"⚠️ Only {days_left} days left!"
+        else:
+            urgency_color = theme_colors['fg_secondary']
+            days_text = f"Permanently deleted in {days_left} days"
+
+        warn_lbl = QLabel(days_text)
+        warn_lbl.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold if days_left <= 7 else QFont.Weight.Normal))
+        warn_lbl.setStyleSheet(
+            f"color: {urgency_color}; border: none; background: transparent;"
+        )
+        meta_row.addWidget(warn_lbl)
+        meta_row.addStretch()
+
+        info.addLayout(meta_row)
+        top.addLayout(info, 1)
+
+        # Action buttons — right side
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        actions.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        restore_btn = ModernButton(
+            self, text="Restore",
+            command=self._handle_restore,
+            bg_color="#10b981", hover_color="#059669", fg_color="#ffffff",
+            width=90, height=32, font_size=9
+        )
+        actions.addWidget(restore_btn)
+
+        delete_btn = _outline_btn(
+            self, "Delete Forever", self._handle_hard_delete,
+            color="#ef4444", width=130, height=32
+        )
+        actions.addWidget(delete_btn)
+
+        top.addLayout(actions)
+        main_layout.addLayout(top)
+
+        # Deletion progress bar (fills as 30-day window passes)
+        progress_pct = max(0, min(100, int((30 - days_left) / 30 * 100)))
+        bar = QProgressBar()
+        bar.setRange(0, 100)
+        bar.setValue(progress_pct)
+        bar.setFixedHeight(4)
+        bar.setTextVisible(False)
+        bar_color = "#ef4444" if days_left <= 1 else "#f59e0b" if days_left <= 7 else "#00b4d8"
+        bar.setStyleSheet(f"""
+            QProgressBar {{
+                background: {'#2a2a3a' if self.is_dark else '#e8e8f0'};
+                border: none;
+                border-radius: 2px;
+            }}
+            QProgressBar::chunk {{
+                background: {bar_color};
+                border-radius: 2px;
+            }}
+        """)
+        main_layout.addWidget(bar)
+
+    def _apply_style(self, bg, border):
+        self.setStyleSheet(f"""
+            QFrame {{
+                background-color: {bg};
+                border: 1.5px solid {border};
+                border-radius: 12px;
+            }}
+        """)
+
+    def _handle_restore(self):
+        if self.on_restore:
+            self.on_restore(self.entry_id)
+
+    def _handle_hard_delete(self):
+        if self.on_hard_delete:
+            self.on_hard_delete(self.entry_id, self.service)
+
+    def enterEvent(self, event):
+        bg = "#1e1e30" if self.is_dark else "#f1f5ff"
+        border = "#3b4a6b" if self.is_dark else "#c7d2fe"
+        self._apply_style(bg, border)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._apply_style(self._base_bg, self._base_border)
+        super().leaveEvent(event)
+
+
+class RecycleBinScreen(QWidget):
+    """Recycle Bin UI showing soft-deleted passwords."""
+
+    def __init__(self, root_window, fernet, theme_colors, fake_mode=False,
+                 controller=None, on_back=None):
+        super().__init__(root_window)
+        self.root_window = root_window
         self.fernet = fernet
+        self.theme_colors = theme_colors
         self.fake_mode = fake_mode
         self.controller = controller
         self.on_back = on_back
-        
+        self.is_dark = theme_colors.get('bg') == "#121212"
+
         self.all_rows_data = []
         self.displayed_count = 0
         self.PAGE_SIZE = 20
         self._is_rendering = False
-        
-        self.root.configure(bg=self.theme_colors['bg_secondary'])
-        
-        # Detect theme from background color
-        self._current_theme_name = "dark" if self.theme_colors.get('bg') in ["#1e1e1e", "#121212", "#181818"] else "light"
-
+        self.rows_widgets = {}
 
         self._setup_layout()
         self.refresh_list()
 
     def _setup_layout(self):
-        style = ttk.Style()
-        if self._current_theme_name == "dark":
-            try:
-                if "clam" in style.theme_names():
-                    style.theme_use("clam")
-            except:
-                pass
-            style.configure("Vertical.TScrollbar", background="#555555", troughcolor="#2a2a2a", bordercolor="#2a2a2a", arrowcolor="#e0e0e0", width=6, relief="flat")
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(28, 28, 28, 16)
+        main_layout.setSpacing(0)
 
-        # Ensure root is configured for grid
-        self.root.grid_columnconfigure(0, weight=1)
-        self.root.grid_rowconfigure(1, weight=1)
+        # ── Header ────────────────────────────────────────────────
+        header = QHBoxLayout()
 
-        # -----------------------------------------------------
-        # COMPACT HEADER (FIXED TOP)
-        # -----------------------------------------------------
-        header_container = tk.Frame(self.root, bg=self.theme_colors['bg_secondary'])
-        header_container.grid(row=0, column=0, sticky="ew", padx=40, pady=(30, 0))
-
-        # Row 1: Title and Empty Button
-        title_row = tk.Frame(header_container, bg=self.theme_colors['bg_secondary'])
-        title_row.pack(fill="x")
-
-        title_group = tk.Frame(title_row, bg=self.theme_colors['bg_secondary'])
-        title_group.pack(side="left")
-        
-        tk.Label(
-            title_group, text="🗑️", 
-            font=("Segoe UI", 24),
-            bg=self.theme_colors['bg_secondary'], fg="#e74c3c"
-        ).pack(side="left", padx=(0, 10))
-        
-        tk.Label(
-            title_group, text="Recycle Bin", 
-            font=("Segoe UI", 22, "bold"),
-            bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg']
-        ).pack(side="left")
-
-        from gui.components.buttons import ModernButton
-        self.empty_btn = ModernButton(
-            title_row, text="Empty Recycle Bin", 
-            command=self.empty_bin,
-            bg_color="#e74c3c", hover_color="#c0392b",
-            width=180, height=40
+        title_lbl = QLabel("🗑  Recycle Bin")
+        title_lbl.setFont(QFont("Segoe UI", 24, QFont.Weight.Bold))
+        title_lbl.setStyleSheet(
+            f"color: {self.theme_colors['fg']}; border: none; background: transparent;"
         )
-        self.empty_btn.pack(side="right")
+        header.addWidget(title_lbl)
+        header.addStretch()
 
-        # Row 2: Description
-        tk.Label(
-            header_container,
-            text="Deleted passwords reside here until permanently removed.",
-            font=("Segoe UI", 10),
-            bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg_secondary']
-        ).pack(anchor="nw", pady=(2, 15))
-
-        # -----------------------------------------------------
-        # LIST AREA (EXPANDING)
-        # -----------------------------------------------------
-        list_container = tk.Frame(
-            self.root, bg=self.theme_colors['bg_card'], 
-            highlightthickness=1, highlightbackground=self.theme_colors['border']
+        self.empty_btn = _outline_btn(
+            self, "Empty Recycle Bin",
+            self.empty_bin, color="#ef4444",
+            width=190, height=38
         )
-        list_container.grid(row=1, column=0, sticky="nsew", padx=40, pady=(0, 30))
+        header.addWidget(self.empty_btn)
 
-        self.canvas = tk.Canvas(list_container, bg=self.theme_colors['bg_card'], highlightthickness=0)
-        self.scrollbar = ttk.Scrollbar(list_container, orient="vertical", command=self.canvas.yview)
-        
-        # Internal scroll frame
-        self.scroll_frame = tk.Frame(self.canvas, bg=self.theme_colors['bg_card'])
-        self.window_id = self.canvas.create_window((0, 0), window=self.scroll_frame, anchor="nw")
+        main_layout.addLayout(header)
+        main_layout.addSpacing(4)
 
-        # Sync width and scrollregion
-        self.canvas.bind("<Configure>", self._on_canvas_configure)
-        self.scroll_frame.bind("<Configure>", self._on_frame_configure)
+        sub = QLabel("Deleted passwords reside here for 30 days before permanent removal.")
+        sub.setFont(QFont("Segoe UI", 11))
+        fg2 = "#a78bfa" if self.is_dark else "#6366f1"
+        sub.setStyleSheet(f"color: {fg2}; background: transparent; border: none;")
+        main_layout.addWidget(sub)
+        main_layout.addSpacing(16)
 
-        self.canvas.configure(yscrollcommand=self.scrollbar.set)
-        
-        # Localized scroll binding with boundary protection
-        def _on_mousewheel(event):
-            # 1. Total Content Check: If all items fit, ignore the wheel
-            v_start, v_end = self.canvas.yview()
-            if v_start <= 0.0 and v_end >= 1.0:
-                return
-            
-            # 2. Top-Clamp: If we are at the top, ignore "Up" scroll
-            delta = event.delta
-            if delta > 0 and v_start <= 0.0:
-                return
-                
-            # 3. Bottom-Clamp: If we are at the bottom, ignore "Down" scroll
-            if delta < 0 and v_end >= 1.0:
-                return
+        # ── Gradient divider ──────────────────────────────────────
+        div = QFrame()
+        div.setFixedHeight(2)
+        div.setStyleSheet("""
+            QFrame {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #ef4444, stop:0.5 #7b4fff, stop:1 transparent);
+                border: none;
+            }
+        """)
+        main_layout.addWidget(div)
+        main_layout.addSpacing(12)
 
-            # Apply scroll
-            self.canvas.yview_scroll(int(-1*(delta/120)), "units")
-        
-        self.canvas.bind("<Enter>", lambda e: self.canvas.bind_all("<MouseWheel>", _on_mousewheel))
-        self.canvas.bind("<Leave>", lambda e: self.canvas.unbind_all("<MouseWheel>"))
-        self.canvas.bind("<MouseWheel>", lambda e: self.root.after(50, self._check_infinite_scroll), add="+")
+        # ── Scroll area ───────────────────────────────────────────
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setStyleSheet(f"""
+            QScrollArea {{ background: transparent; border: none; }}
+            QScrollBar:vertical {{
+                background: {'#1a1a2a' if self.is_dark else '#f3f4f6'};
+                width: 8px; margin: 0;
+            }}
+            QScrollBar::handle:vertical {{
+                background: {'#3a3a5a' if self.is_dark else '#c7d2fe'};
+                min-height: 20px; border-radius: 4px;
+            }}
+            QScrollBar::handle:vertical:hover {{ background: #ef4444; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+        """)
 
-        self.scrollbar.pack(side="right", fill="y")
-        self.canvas.pack(side="left", fill="both", expand=True)
+        self.scroll_content = QWidget()
+        self.scroll_content.setStyleSheet("background: transparent;")
+        self.list_layout = QVBoxLayout(self.scroll_content)
+        self.list_layout.setContentsMargins(0, 0, 8, 20)
+        self.list_layout.setSpacing(10)
+        self.list_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
-    def _on_canvas_configure(self, event):
-        # Match inner frame width to canvas
-        self.canvas.itemconfig(self.window_id, width=event.width)
+        self.scroll.setWidget(self.scroll_content)
+        main_layout.addWidget(self.scroll, 1)
 
-    def _on_frame_configure(self, event):
-        # Update scroll region only to content size
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+    def _empty_state(self):
+        """Rich centered empty state widget."""
+        w = QWidget()
+        w.setStyleSheet("background: transparent;")
+        vb = QVBoxLayout(w)
+        vb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        vb.setSpacing(10)
+
+        icon = QLabel("🗑")
+        icon.setFont(QFont("Segoe UI Emoji", 48))
+        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon.setStyleSheet("border: none; background: transparent;")
+        vb.addWidget(icon)
+
+        t = QLabel("Your Recycle Bin is Empty")
+        t.setFont(QFont("Segoe UI", 16, QFont.Weight.Bold))
+        t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        t.setStyleSheet(
+            f"color: {self.theme_colors['fg']}; border: none; background: transparent;"
+        )
+        vb.addWidget(t)
+
+        s = QLabel("Deleted passwords will appear here for 30 days\nbefore being permanently removed.")
+        s.setFont(QFont("Segoe UI", 10))
+        s.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        s.setWordWrap(True)
+        s.setStyleSheet(
+            f"color: {self.theme_colors['fg_secondary']}; border: none; background: transparent;"
+        )
+        vb.addWidget(s)
+        return w
 
     def refresh_list(self):
-        # Reset scroll on refresh to prevent jumps
-        try:
-            self.canvas.yview_moveto(0)
-        except:
-            pass
+        while self.list_layout.count():
+            item = self.list_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
 
-        for child in self.scroll_frame.winfo_children():
-            child.destroy()
-        self.rows = {}
+        self.rows_widgets = {}
         self.all_rows_data = fetch_deleted_entries(fake=self.fake_mode)
         self.displayed_count = 0
         self._is_rendering = False
-        
-        self.current_count = len(self.all_rows_data) if self.all_rows_data else 0
-        if self.current_count == 0:
-            self.empty_btn.set_state("disabled")
-            
-            emp = tk.Label(
-                self.canvas,
-                text="🗑️\nRecycle Bin is Empty",
-                font=("Segoe UI", 16, "bold"),
-                bg=self.theme_colors['bg_card'],
-                fg="#555555"
-            )
-            emp.place(relx=0.5, rely=0.4, anchor="center")
-            
-            # Keep track so we can remove it later
-            if not hasattr(self, '_empty_lbl'):
-                self._empty_lbl = emp
-            else:
-                self._empty_lbl.destroy()
-                self._empty_lbl = emp
+
+        current_count = len(self.all_rows_data) if self.all_rows_data else 0
+
+        if current_count == 0:
+            self.empty_btn.setEnabled(False)
+            self.list_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.list_layout.addWidget(self._empty_state())
             return
 
-        if hasattr(self, '_empty_lbl') and self._empty_lbl.winfo_exists():
-            self._empty_lbl.destroy()
-        self.empty_btn.config_text(f"Empty Recycle Bin ({self.current_count})")
-        self.empty_btn.set_state("normal")
-        
+        self.list_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.empty_btn.setEnabled(True)
+        self.empty_btn.setText(f"Empty Recycle Bin ({current_count})")
         self._render_next_page()
-
-    def _check_infinite_scroll(self):
-        """Load more entries if we are near the bottom of the list"""
-        if self._is_rendering or self.displayed_count >= self.current_count:
-             return
-             
-        y1, y2 = self.canvas.yview()
-        if y2 > 0.8: # Load more when 80% through current view
-            self._render_next_page()
 
     def _render_next_page(self):
         if self._is_rendering:
             return
-            
         start_idx = self.displayed_count
         if start_idx >= len(self.all_rows_data):
             return
-            
+
         self._is_rendering = True
         end_idx = min(start_idx + self.PAGE_SIZE, len(self.all_rows_data))
         batch = self.all_rows_data[start_idx:end_idx]
-        
-        # Prepare IDs for fetching details
+
         batch_ids = [r[0] for r in batch]
-        # Fetch the heavy blobs ONLY for this page
         detailed_rows = fetch_entry_details(batch_ids, fake=self.fake_mode)
-        # Create a lookup for data consistency
         details_lookup = {r[0]: (r[1], r[2]) for r in detailed_rows}
-        
-        # Incremental sub-batch during the process for better frame rate
-        SUB_BATCH_SIZE = 20
-        
-        def process_sub_batch(s_idx):
-            if not self.canvas.winfo_exists(): return
-            
-            sub_end = min(s_idx + SUB_BATCH_SIZE, len(batch))
-            sub_batch = batch[s_idx:sub_end]
-            
-            for id_, service_name in sub_batch:
-                # Get the detailed info for this ID
-                updated_at_raw, blob = details_lookup.get(id_, (None, None))
-                if not blob: continue
 
+        for id_, service_name in batch:
+            updated_at_raw, blob = details_lookup.get(id_, (None, None))
+            if not blob:
+                continue
+
+            try:
+                payload = (
+                    safe_decrypt_fake(self.fernet, blob)
+                    if self.fake_mode and safe_decrypt_fake
+                    else decrypt_entry(self.fernet, blob)
+                )
+            except Exception:
+                continue
+
+            service = payload.get("service", "Unknown")
+            login = payload.get("login", "")
+
+            deleted_date_str = "Deleted recently"
+            days_left = 30
+            if updated_at_raw and updated_at_raw != "—":
                 try:
-                    payload = (
-                        safe_decrypt_fake(self.fernet, blob)
-                        if self.fake_mode and safe_decrypt_fake
-                        else decrypt_entry(self.fernet, blob)
-                    )
+                    dt = datetime.fromisoformat(updated_at_raw.replace("Z", "+00:00"))
+                    deleted_date_str = f"Deleted: {dt.strftime('%b %d, %Y')}"
+                    now = datetime.now(timezone.utc)
+                    days_passed = (now.date() - dt.date()).days
+                    days_left = max(0, 30 - days_passed)
                 except Exception:
-                    continue
+                    pass
 
-                service = payload.get("service", "Unknown")
-                login = payload.get("login", "")
-                
-                deleted_date_str = "Deleted recently"
-                warning_str = ""
-                if updated_at_raw and updated_at_raw != "—":
-                    try:
-                        from datetime import datetime, timezone
-                        dt = datetime.fromisoformat(updated_at_raw.replace("Z", "+00:00"))
-                        deleted_date_str = f"Deleted: {dt.strftime('%B %d, %Y')}"
-                        
-                        now = datetime.now(timezone.utc)
-                        delta = now - dt
-                        days_passed = delta.days
-                        days_left = max(0, 30 - days_passed)
-                        if days_left <= 5:
-                            warning_str = f"⚠️ Will be permanently deleted in {days_left} days"
-                        else:
-                            warning_str = f"Will be permanently deleted in {days_left} days"
-                    except:
-                        pass
+            row = RecycleBinRow(
+                self.scroll_content,
+                entry_id=id_,
+                service=service,
+                login=login,
+                deleted_date_str=deleted_date_str,
+                days_left=days_left,
+                theme_colors=self.theme_colors,
+                on_restore=self.restore_item,
+                on_hard_delete=self.hard_delete_item
+            )
+            self.list_layout.addWidget(row)
+            self.rows_widgets[id_] = row
 
-                # Render Row
-                row = tk.Frame(self.scroll_frame, bg=self.theme_colors['bg_card'], highlightthickness=1, highlightbackground=self.theme_colors['border'])
-                row.pack(fill="x", pady=(0, 12), padx=12, ipady=4)
-                self.rows[id_] = row
-                
-                hover_bg = "#2a2a2a" if self._current_theme_name == "dark" else "#f0f0f0"
-                border_hover = "#444444" if self._current_theme_name == "dark" else "#cccccc"
-                
-                def set_row_bg(target_row, color, border_color):
-                    target_row.config(bg=color, highlightbackground=border_color)
-                    stack = [target_row]
-                    while stack:
-                        w = stack.pop()
-                        if isinstance(w, tk.Button):
-                            continue
-                        try:
-                            w.config(bg=color)
-                        except:
-                            pass
-                        stack.extend(w.winfo_children())
-                    # specific reset for avatar
-                    for child in target_row.winfo_children():
-                        if isinstance(child, tk.Frame):
-                             for sub in child.winfo_children():
-                                 if isinstance(sub, ServiceAvatar):
-                                      sub.config_bg(color)
-
-                def on_enter(e, r=row, hb=hover_bg, bh=border_hover): set_row_bg(r, hb, bh)
-                def on_leave(e, r=row, nc=self.theme_colors['bg_card'], nb=self.theme_colors['border']): set_row_bg(r, nc, nb)
-                
-                row.bind("<Enter>", on_enter)
-                row.bind("<Leave>", on_leave)
-
-                info_frame = tk.Frame(row, bg=self.theme_colors['bg_card'])
-                info_frame.pack(side="left", fill="y", padx=12, pady=6)
-                info_frame.bind("<Enter>", on_enter)
-                info_frame.bind("<Leave>", on_leave)
-                
-                avatar = ServiceAvatar(info_frame, service, size=32, bg_color=self.theme_colors['bg_card'])
-                avatar.pack(side="left", padx=(0, 12))
-
-                text_frame = tk.Frame(info_frame, bg=self.theme_colors['bg_card'])
-                text_frame.pack(side="left")
-                text_frame.bind("<Enter>", on_enter)
-                text_frame.bind("<Leave>", on_leave)
-
-                tk.Label(
-                    text_frame, text=service, font=("Segoe UI", 12, "bold"), 
-                    bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg']
-                ).pack(anchor="w")
-                
-                if login:
-                    tk.Label(
-                        text_frame, text=login, font=("Segoe UI", 10), 
-                        bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg_secondary']
-                    ).pack(anchor="w")
-                    
-                date_frame = tk.Frame(text_frame, bg=self.theme_colors['bg_card'])
-                date_frame.pack(anchor="w", pady=(4, 0))
-                date_frame.bind("<Enter>", on_enter)
-                date_frame.bind("<Leave>", on_leave)
-                
-                tk.Label(
-                    date_frame, text=deleted_date_str, font=("Segoe UI", 9), 
-                    bg=self.theme_colors['bg_card'], fg=self.theme_colors['fg_secondary']
-                ).pack(side="left")
-                
-                if warning_str:
-                    tk.Label(
-                        date_frame, text=f"  •  {warning_str}", font=("Segoe UI", 9), 
-                        bg=self.theme_colors['bg_card'], fg="#e67e22" if "⚠️" in warning_str else self.theme_colors['fg_secondary']
-                    ).pack(side="left")
-
-                actions_frame = tk.Frame(row, bg=self.theme_colors['bg_card'])
-                actions_frame.pack(side="right", fill="y", padx=12, pady=10)
-                actions_frame.bind("<Enter>", on_enter)
-                actions_frame.bind("<Leave>", on_leave)
-                
-                from gui.components.buttons import ModernButton
-                ModernButton(
-                    actions_frame, text="♻ Restore",
-                    command=lambda eid=id_: self.restore_item(eid),
-                    bg_color="#10b981", hover_color="#059669",
-                    width=105, height=34
-                ).pack(side="left", padx=5)
-
-                ModernButton(
-                    actions_frame, text="🗑 Permanent Delete",
-                    command=lambda eid=id_, svc=service: self.hard_delete_item(eid, svc),
-                    bg_color="#ef4444", hover_color="#dc2626",
-                    width=168, height=34
-                ).pack(side="left")
-                
-            if sub_end < len(batch):
-                # Small yield
-                self.root.after(1, lambda: process_sub_batch(sub_end))
-            else:
-                self.displayed_count = end_idx
-                self._is_rendering = False
-                self.canvas.update_idletasks()
-                self._on_frame_configure(None)
-                
-                # Check if we should load another page if it's still not enough to fill screen
-                self.root.after(100, self._check_infinite_scroll)
-
-        process_sub_batch(0)
+        self.displayed_count = end_idx
+        self._is_rendering = False
 
     def remove_item_ui(self, entry_id):
-        """Surgically remove an item's row from the UI instantly"""
-        if entry_id in self.rows:
-            self.rows[entry_id].destroy()
-            del self.rows[entry_id]
-            self.current_count = max(0, self.current_count - 1)
-            
-            # Update Button Text
-            if self.current_count == 0:
-                self.empty_btn.config_text("Empty Recycle Bin")
-                self.empty_btn.set_state("disabled")
-                
-                # Show Empty State
-                emp = tk.Label(
-                    self.canvas,
-                    text="🗑️\nRecycle Bin is Empty",
-                    font=("Segoe UI", 16, "bold"),
-                    bg=self.theme_colors['bg_card'],
-                    fg="#555555"
-                )
-                emp.place(relx=0.5, rely=0.4, anchor="center")
-                self._empty_lbl = emp
+        if entry_id in self.rows_widgets:
+            widget = self.rows_widgets[entry_id]
+            self.list_layout.removeWidget(widget)
+            widget.deleteLater()
+            del self.rows_widgets[entry_id]
+
+            current_count = len(self.rows_widgets)
+            if current_count == 0:
+                self.refresh_list()
             else:
-                self.empty_btn.config_text(f"Empty Recycle Bin ({self.current_count})")
-            
-            # Recalculate scroll
-            self._on_frame_configure(None)
+                self.empty_btn.setText(f"Empty Recycle Bin ({current_count})")
 
     def restore_item(self, entry_id):
         restore_entry_db(entry_id, fake=self.fake_mode)
         if self.controller:
             self.controller.data_stale = True
-        show_toast(self.root, "Entry Restored!", "success", 2000)
+        show_toast(self.root_window, "Entry Restored!", "success", 2000)
         self.remove_item_ui(entry_id)
 
     def hard_delete_item(self, entry_id, service_name):
         confirm = ask_yesno(
-            self.root, 
-            "Permanent Delete", 
-            f"Are you sure you want to permanently delete {service_name}?\n\nThis cannot be undone."
+            self.root_window,
+            "Permanent Delete",
+            f"Are you sure you want to permanently delete '{service_name.title()}'?\n\nThis cannot be undone.",
+            yes_label="Delete Forever",
+            no_label="Cancel",
+            accent_type="warning"
         )
         if confirm:
             hard_delete_entry_db(entry_id, fake=self.fake_mode)
-            show_toast(self.root, "Permanently Deleted", "success", 2000)
+            show_toast(self.root_window, "Permanently Deleted", "success", 2000)
             self.remove_item_ui(entry_id)
 
     def empty_bin(self):
         rows = fetch_deleted_entries(fake=self.fake_mode)
-        if not rows: return
+        if not rows:
+            return
         count = len(rows)
-        
-        dlg = tk.Toplevel(self.root)
-        dlg.withdraw()
-        dlg.title("Empty Recycle Bin")
-        dlg.minsize(360, 180)
-        dlg.resizable(False, False)
-        dlg.configure(bg=self.theme_colors['bg_secondary'])
-        
-        dlg.transient(self.root)
-        dlg.grab_set()
-        
-        dlg.geometry("+%d+%d" % (
-            self.root.winfo_rootx() + (self.root.winfo_width() / 2) - 180,
-            self.root.winfo_rooty() + (self.root.winfo_height() / 2) - 90
-        ))
-        
-        tk.Label(
-            dlg, text="🗑️ Empty Recycle Bin", font=("Segoe UI", 14, "bold"),
-            bg=self.theme_colors['bg_secondary'], fg="#e74c3c"
-        ).pack(pady=(20, 10))
-        
-        tk.Label(
-            dlg, text=f"Are you sure? This will permanently delete\nall {count} passwords. This cannot be undone.",
-            font=("Segoe UI", 10), justify="center",
-            bg=self.theme_colors['bg_secondary'], fg=self.theme_colors['fg']
-        ).pack(pady=(0, 20))
-        
-        btn_frame = tk.Frame(dlg, bg=self.theme_colors['bg_secondary'])
-        btn_frame.pack(fill="x", padx=20, pady=(0, 20))
-        
-        result = [False]
-        def on_yes():
-            result[0] = True
-            dlg.destroy()
-            
-        def on_no():
-            dlg.destroy()
-            
-        from gui.components.buttons import ModernButton
-        ModernButton(
-            btn_frame, text="Cancel",
-            command=on_no,
-            bg_color="#333333" if self._current_theme_name == "dark" else "#e2e6ea",
-            hover_color="#4d4d4d" if self._current_theme_name == "dark" else "#dae0e5",
-            fg_color=self.theme_colors['fg'],
-            width=120, height=45
-        ).pack(side="left", expand=True)
-        
-        ModernButton(
-            btn_frame, text="Yes, Empty All",
-            command=on_yes,
-            bg_color="#e74c3c", hover_color="#c0392b",
-            width=160, height=45
-        ).pack(side="right", expand=True)
-        
-        dlg.update()
-        apply_title_bar_theme(dlg, self._current_theme_name == "dark")
-        dlg.deiconify()
-        self.root.wait_window(dlg)
-
-        if result[0]:
+        confirm = ask_yesno(
+            self.root_window,
+            "Empty Recycle Bin",
+            f"This will permanently delete all {count} password{'s' if count != 1 else ''}.\n\nThis cannot be undone.",
+            yes_label="Yes, Empty All",
+            no_label="Cancel",
+            accent_type="warning"
+        )
+        if confirm:
             for id_, _ in rows:
                 hard_delete_entry_db(id_, fake=self.fake_mode)
-            show_toast(self.root, "Recycle Bin Emptied", "success", 3000)
+            show_toast(self.root_window, "Recycle Bin Emptied", "success", 3000)
             self.refresh_list()

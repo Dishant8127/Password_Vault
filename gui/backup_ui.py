@@ -1,4 +1,4 @@
-from tkinter import filedialog
+from PyQt6.QtWidgets import QFileDialog
 
 from core.config import BACKUP_DIR, BACKUP_KEEP
 from core.backup import (
@@ -15,16 +15,12 @@ from gui.toast import show_toast
 from gui.auth_controller import verify_user_identity
 from gui.modern_dialogs import ModernOTPDialog
 
-
 # -----------------------------------------------------
 # BACKUP / RESTORE
 # -----------------------------------------------------
-def manual_backup(self):
-    if self.fake_mode:
-        return
-
+def manual_backup(root_window, fernet):
     try:
-        path = auto_export_backup(self.fernet)
+        path = auto_export_backup(fernet)
         rotate_backups(BACKUP_DIR, BACKUP_KEEP)
         
         backup_msg = "Backup saved to OneDrive"
@@ -32,7 +28,7 @@ def manual_backup(self):
             backup_msg = f"Backup saved: {BACKUP_DIR.split('/')[-1]}"
         
         show_toast(
-            self.root,
+            root_window,
             backup_msg,
             "info",
             image="icon_backup.png",
@@ -40,110 +36,113 @@ def manual_backup(self):
         )
     except Exception as e:
         show_toast(
-            self.root,
+            root_window,
             f"❌ Backup failed: {str(e)[:50]}",
             "warning",
             duration=4000
         )
 
-
-def gui_export(self):
-    if self.fake_mode:
-        return
-
-    out = filedialog.asksaveasfilename(
-        title="Export Encrypted Vault",
-        defaultextension=".vault",
-        filetypes=[("Vault file", "*.vault")]
+def gui_export(root_window, fernet):
+    out, _ = QFileDialog.getSaveFileName(
+        root_window,
+        "Export Encrypted Vault",
+        "",
+        "Vault file (*.vault)"
     )
 
     if not out:
         return
 
+    if not out.endswith(".vault"):
+        out += ".vault"
+
     try:
-        export_encrypted_file(self.fernet, out)
+        export_encrypted_file(fernet, out)
         show_toast(
-            self.root,
+            root_window,
             f"✅ Vault exported successfully",
             "success",
             duration=3000
         )
     except Exception as e:
         show_toast(
-            self.root,
+            root_window,
             f"❌ Export failed: {str(e)[:50]}",
             "warning",
             duration=4000
         )
 
-
-def gui_import(self):
-    if self.fake_mode:
-        return
-
-    infile = filedialog.askopenfilename(
-        title="Import Encrypted Vault",
-        filetypes=[("Vault file", "*.vault")]
+def gui_import(root_window, fernet, controller=None):
+    infile, _ = QFileDialog.getOpenFileName(
+        root_window,
+        "Import Encrypted Vault",
+        "",
+        "Vault file (*.vault)"
     )
 
     if not infile:
         return
 
     try:
-        count = import_encrypted_file(self.fernet, infile)
+        count = import_encrypted_file(fernet, infile)
         
-        self.data_stale = True
-        refresh_list(self)
+        if controller:
+            controller.data_stale = True
+            refresh_list(controller)
+            
         try:
-            auto_export_backup(self.fernet)
+            auto_export_backup(fernet)
             rotate_backups(BACKUP_DIR, BACKUP_KEEP)
         except:
             pass
             
         show_toast(
-            self.root,
+            root_window,
             f"✅ Imported {count} entries",
             "success",
             duration=3000
         )
     except Requires2FAError:
         otp_dlg = ModernOTPDialog(
-            self.root,
+            root_window,
             "Backup is 2FA Protected",
             "This backup requires 2FA to be imported.\nEnter its 6-digit OTP or a Recovery Code:"
         )
-        self.root.wait_window(otp_dlg)
-        otp = otp_dlg.result
+        otp_dlg.exec()
+        otp = getattr(otp_dlg, 'result', None)
         
         if not otp:
             return
             
         try:
-            count = import_encrypted_file(self.fernet, infile, otp_code=otp)
-            self.data_stale = True
-            refresh_list(self)
+            count = import_encrypted_file(fernet, infile, otp_code=otp)
+            
+            if controller:
+                controller.data_stale = True
+                refresh_list(controller)
+                
             try:
-                auto_export_backup(self.fernet)
+                auto_export_backup(fernet)
                 rotate_backups(BACKUP_DIR, BACKUP_KEEP)
             except:
                 pass
                 
             show_toast(
-                self.root,
+                root_window,
                 f"✅ Imported {count} entries",
                 "success",
                 duration=3000
             )
         except Invalid2FAError:
             show_toast(
-                self.root,
+                root_window,
                 "❌ Invalid backup OTP code.",
                 "warning",
                 duration=4000
             )
         except Exception as e:
             show_toast(
-                self.root,
+                root_window,
                 f"❌ Import failed: {str(e)[:50]}",
                 "warning",
                 duration=4000
@@ -151,9 +150,8 @@ def gui_import(self):
             
     except Exception as e:
         show_toast(
-            self.root,
+            root_window,
             f"❌ Import failed: {str(e)[:50]}",
             "warning",
             duration=4000
         )
-

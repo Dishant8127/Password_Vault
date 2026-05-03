@@ -1,6 +1,8 @@
 import os
 import sqlite3
 
+from PyQt6.QtCore import QTimer
+
 from core.config import IDLE_LOCK_MINUTES, BACKUP_DIR, BACKUP_KEEP
 
 from core.crypto import (
@@ -30,73 +32,66 @@ from core.decoy_manager import (
     deactivate_decoy_password,
 )
 
-from tkinter import simpledialog
-from gui.modern_dialogs import show_error
-from gui.dialogs import DecoySettingsDialog , MasterPasswordDialog
+from gui.modern_dialogs import show_error, ask_string
+from gui.dialogs import DecoySettingsDialog, MasterPasswordDialog
 from gui.recovery_ui import regenerate_recovery_codes
+from gui.toast import show_toast
 
 
 # -----------------------------------------------------
 # AUTO LOCK / IDLE TIMER
 # -----------------------------------------------------
-def reset_idle_timer(self, event=None):
-    if getattr(self, "fake_mode", False):
-        if self.lock_after_id:
-            try:
-                self.root.after_cancel(self.lock_after_id)
-            except Exception:
-                pass
-            self.lock_after_id = None
+def reset_idle_timer(controller, event=None):
+    if getattr(controller, "fake_mode", False):
+        if hasattr(controller, 'idle_timer') and controller.idle_timer:
+            controller.idle_timer.stop()
+            controller.idle_timer = None
         return
 
-    if event and getattr(event.widget, "cget", None):
-        try:
-            if event.widget.cget("text") in ("Refresh", "View Details", "Copy Password"):
-                if event.widget.cget("text") == "Refresh":
-                    return
-        except Exception:
-            pass
-    if self.lock_after_id:
-        try:
-            self.root.after_cancel(self.lock_after_id)
-        except Exception:
-            pass
+    # event checking would be tricky here in Qt unless we pass specific info.
+    # We will assume this is called on valid user activity.
+    
+    if hasattr(controller, 'idle_timer') and controller.idle_timer:
+        controller.idle_timer.stop()
+    else:
+        controller.idle_timer = QTimer()
+        controller.idle_timer.setSingleShot(True)
+        controller.idle_timer.timeout.connect(lambda: lock_vault(controller, reason="idle"))
 
-    self.lock_after_id = None
-    if self.idle_ms > 0:
-        self.lock_after_id = self.root.after(
-            self.idle_ms,
-            lambda: lock_vault(self, reason="idle")
-        )
+    if getattr(controller, 'idle_ms', 0) > 0:
+        controller.idle_timer.start(controller.idle_ms)
 
 
 # -----------------------------------------------------
 # LOCK / AUTH FLOW (OTP + RECOVERY)
 # -----------------------------------------------------
 
-def lock_vault(self, reason="startup"):
+def lock_vault(controller, reason="startup"):
     """
     reason:
       - "startup" → full authentication (OTP / Recovery)
       - "idle"    → master password ONLY
     """
-    if getattr(self, "is_locked", False):
+    if getattr(controller, "is_locked", False):
         return True
         
-    if getattr(self, "_is_refreshing", False):
+    if getattr(controller, "_is_refreshing", False):
         return False
 
     try:
         if reason == "idle":
-            self.is_locked = True
+            controller.is_locked = True
+            
+            from core.extension_server import ExtensionServer
+            ExtensionServer.get_instance().lock()
+            
             # Reset nav state so post-unlock navigation is not blocked
-            self.current_view_name = None
-            self._nav_in_progress = False
+            controller.current_view_name = None
+            controller._nav_in_progress = False
             
             def _show_idle_lock_dialog_internal():
-                from gui.modern_dialogs import ask_string
                 pw = ask_string(
-                    self.root,
+                    controller.root_window,
                     "Vault Locked",
                     "🔐 Vault locked due to inactivity.",
                     password=True,
@@ -105,51 +100,39 @@ def lock_vault(self, reason="startup"):
                 )
 
                 if pw is None:
-                    if hasattr(self, 'logout'):
-                        self.logout()
+                    if hasattr(controller, 'logout'):
+                        controller.logout()
                     else:
-                        self.root.destroy()
+                        controller.root_window.close()
                     return
 
-                if pw != self.master_password:
-                    from gui.toast import show_toast
-                    show_toast(self.root, "❌ Incorrect master password", "warning", duration=3000)
-                    if hasattr(self, 'logout'):
-                        self.logout()
+                if pw != controller.master_password:
+                    show_toast(controller.root_window, "❌ Incorrect master password", "warning", duration=3000)
+                    if hasattr(controller, 'logout'):
+                        controller.logout()
                     else:
-                        self.root.destroy()
+                        controller.root_window.close()
                     return False
 
-                if hasattr(self, 'otp_verified_in_session'):
-                    self.otp_verified_in_session = False
-                self.is_locked = False
-                reset_idle_timer(self)
+                if hasattr(controller, 'otp_verified_in_session'):
+                    controller.otp_verified_in_session = False
+                controller.is_locked = False
+                ExtensionServer.get_instance().start(controller.fernet, getattr(controller, 'fake_mode', False))
+                reset_idle_timer(controller)
                 return True
 
-            if self.root.state() == 'iconic':
-                def on_window_restore(event):
-                    if event.widget == self.root and self.root.state() != 'iconic':
-                         if hasattr(self, '_restore_bind_id'):
-                             self.root.unbind('<Map>', self._restore_bind_id)
-                             del self._restore_bind_id
-                         
-                         self.root.after_idle(lambda: _show_idle_lock_dialog_internal())
-                
-                self._restore_bind_id = self.root.bind('<Map>', on_window_restore, add="+")
-                return True
-            else:
-                return _show_idle_lock_dialog_internal()
+            # Simplification: just show the dialog immediately
+            return _show_idle_lock_dialog_internal()
 
         enc_otp = load_security_value("otp_secret")
 
-        if enc_otp and not self.fake_mode:
+        if enc_otp and not getattr(controller, 'fake_mode', False):
             try:
-                data = decrypt_entry(self.fernet, enc_otp)
+                data = decrypt_entry(controller.fernet, enc_otp)
                 otp_secret = data.get("otp_secret")
             except Exception:
-                from gui.toast import show_toast
-                show_toast(self.root, "⚠️ OTP Data Corrupted (Resetting 2FA)", "warning", duration=4000)
-                reset_idle_timer(self)
+                show_toast(controller.root_window, "⚠️ OTP Data Corrupted (Resetting 2FA)", "warning", duration=4000)
+                reset_idle_timer(controller)
                 return True
 
             max_attempts = 3
@@ -161,67 +144,64 @@ def lock_vault(self, reason="startup"):
                     msg += f"\n(Attempt {attempt + 1}/{max_attempts})"
 
                 otp_dlg = ModernOTPDialog(
-                    self.root,
+                    controller.root_window,
                     "Authentication Required",
                     msg
                 )
-                self.root.wait_window(otp_dlg)
-                otp = otp_dlg.result
+                otp_dlg.exec()
+                otp = getattr(otp_dlg, 'result', None)
 
                 if not otp:
-                    self.logout()
+                    controller.logout()
                     return False
 
                 if "-" in otp:
                     if verify_and_consume_recovery_code(otp):
-                        self.used_recovery_login = True
+                        controller.used_recovery_login = True
 
                         if count_recovery_codes() == 0:
                             from gui.recovery_ui import auto_regenerate_recovery_codes
-                            auto_regenerate_recovery_codes(self)
+                            auto_regenerate_recovery_codes(controller)
 
-                        reset_idle_timer(self)
+                        reset_idle_timer(controller)
                         return True
                     else:
                         pass
 
                 elif verify_otp(otp_secret, otp):
-                    self.used_recovery_login = False
-                    if hasattr(self, 'otp_verified_in_session'):
-                        self.otp_verified_in_session = True
-                    reset_idle_timer(self)
+                    controller.used_recovery_login = False
+                    if hasattr(controller, 'otp_verified_in_session'):
+                        controller.otp_verified_in_session = True
+                    reset_idle_timer(controller)
                     return True
 
-                from gui.toast import show_toast
                 remaining = max_attempts - 1 - attempt
                 if remaining > 0:
-                    show_toast(self.root, f"❌ Invalid code. {remaining} attempts left.", "warning", duration=2500)
+                    show_toast(controller.root_window, f"❌ Invalid code. {remaining} attempts left.", "warning", duration=2500)
                 else:
-                    show_toast(self.root, "❌ Too many failed attempts. Closing.", "error", duration=3000)
-                    self.root.quit()
+                    show_toast(controller.root_window, "❌ Too many failed attempts. Closing.", "error", duration=3000)
+                    import sys
+                    sys.exit(0)
                     return False
 
-            self.used_recovery_login = False
-            if hasattr(self, 'otp_verified_in_session'):
-                self.otp_verified_in_session = True
+            controller.used_recovery_login = False
+            if hasattr(controller, 'otp_verified_in_session'):
+                controller.otp_verified_in_session = True
 
-        reset_idle_timer(self)
+        reset_idle_timer(controller)
         return True
 
-    except Exception:
+    except Exception as e:
         try:
-            if self.root.winfo_exists():
-                show_error(
-                    self.root,
-                    "Authentication Failed",
-                    "Unable to verify authentication."
-                )
+            show_error(
+                controller.root_window,
+                "Authentication Failed",
+                "Unable to verify authentication."
+            )
         except:
             pass
-        try:
-            self.root.quit()
-        except:
-            pass
+        import sys
+        sys.exit(0)
 
 
 
@@ -229,24 +209,24 @@ def lock_vault(self, reason="startup"):
 # MASTER PASSWORD CHANGE
 # -----------------------------------------------------
 
-def change_master_password(self):
-    if self.fake_mode:
+def change_master_password(root_window, fernet, controller):
+    if getattr(controller, 'fake_mode', False):
         return
 
     enc_otp = load_security_value("otp_secret")
     if enc_otp:
         try:
-            data = decrypt_entry(self.fernet, enc_otp)
+            data = decrypt_entry(fernet, enc_otp)
             otp_secret = data.get("otp_secret")
 
             from gui.modern_dialogs import ModernOTPDialog
             otp_dlg = ModernOTPDialog(
-                self.root,
+                root_window,
                 "Authentication Required",
                 "Enter 6-digit OTP to change Master Password:"
             )
-            self.root.wait_window(otp_dlg)
-            otp = otp_dlg.result
+            otp_dlg.exec()
+            otp = getattr(otp_dlg, 'result', None)
 
             if not otp:
                 return
@@ -255,23 +235,21 @@ def change_master_password(self):
                 if verify_and_consume_recovery_code(otp):
                     if count_recovery_codes() == 0:
                         from gui.recovery_ui import auto_regenerate_recovery_codes
-                        auto_regenerate_recovery_codes(self)
+                        auto_regenerate_recovery_codes(controller)
                 else:
-                    from gui.toast import show_toast
-                    show_toast(self.root, "❌ Invalid recovery code", "warning", duration=3000)
+                    show_toast(root_window, "❌ Invalid recovery code", "warning", duration=3000)
                     return
             
             # Normal OTP
             elif not verify_otp(otp_secret, otp):
-                from gui.toast import show_toast
-                show_toast(self.root, "❌ Invalid OTP", "warning", duration=3000)
+                show_toast(root_window, "❌ Invalid OTP", "warning", duration=3000)
                 return
 
         except Exception:
             pass
 
     dlg_cur = MasterPasswordDialog(
-        self.root,
+        root_window,
         title="Verify Your Identity",
         prompt="Enter your current master password:",
         ok_label="Verify Password"
@@ -281,17 +259,16 @@ def change_master_password(self):
     if not cur:
         return
 
-    if cur != self.master_password:
-        from gui.toast import show_toast
-        show_toast(self.root, "❌ Incorrect password", "warning", duration=3000)
+    if cur != controller.master_password:
+        show_toast(root_window, "❌ Incorrect password", "warning", duration=3000)
         return
 
     dlg_new = MasterPasswordDialog(
-        self.root,
+        root_window,
         title="Set New Master Password",
         prompt="Enter your new master password:",
         ok_label="Set New Master Password",
-        accent_color="#27ae60",  # Green
+        warning="Min. 8 characters recommended for better security.",
         show_strength=True,
         confirm_password=True
     )
@@ -302,7 +279,7 @@ def change_master_password(self):
         
     try:
         salt = load_salt()
-        old_f = build_fernet(derive_key(self.master_password, salt))
+        old_f = build_fernet(derive_key(controller.master_password, salt))
 
         new_salt = os.urandom(16)
         new_f = build_fernet(derive_key(new_password, new_salt))
@@ -378,30 +355,25 @@ def change_master_password(self):
         conn.commit()
         conn.close()
 
-        self.master_password = new_password
-        self.fernet = new_f
+        controller.master_password = new_password
+        controller.fernet = new_f
 
-        auto_export_backup(self.fernet)
+        auto_export_backup(controller.fernet)
         rotate_backups(BACKUP_DIR, BACKUP_KEEP)
         
         set_force_reset_flag(False)
 
-        from gui.toast import show_toast
-        show_toast(self.root, "✅ Master password changed successfully", "success", duration=3000)
+        show_toast(root_window, "✅ Master password changed successfully", "success", duration=3000)
 
     except Exception as e:
-        from gui.toast import show_toast
-        show_toast(self.root, "❌ Something went wrong. Please try again.", "warning", duration=4000)
+        show_toast(root_window, "❌ Something went wrong. Please try again.", "warning", duration=4000)
 
 # -----------------------------------------------------
 # DECOY SETTINGS
 # -----------------------------------------------------
-def open_decoy_settings(self):
-    from gui.modern_dialogs import ask_string
-    from gui.toast import show_toast
-    
+def open_decoy_settings(root_window, fernet, controller):
     pw = ask_string(
-        self.root,
+        root_window,
         "Verify Master Password",
         "Re-enter your master password to continue:",
         password=True,
@@ -411,46 +383,43 @@ def open_decoy_settings(self):
     if pw is None:
         return
 
-    if pw != self.master_password:
-        show_toast(self.root, "❌ Incorrect master password", toast_type="warning", duration=3000)
+    if pw != getattr(controller, 'master_password', None):
+        show_toast(root_window, "❌ Incorrect master password", toast_type="warning", duration=3000)
         return
 
-    current = load_decoy_passwords(self.fernet)
-    dlg = DecoySettingsDialog(self.root, current)
+    current = load_decoy_passwords(fernet)
+    dlg = DecoySettingsDialog(root_window, current)
 
-    if not dlg.result:
+    if not getattr(dlg, 'result', None):
         return
 
     new_list = dlg.result
 
     for old in current:
         if old not in new_list:
-            deactivate_decoy_password(self.fernet, old)
+            deactivate_decoy_password(fernet, old)
 
     for new in new_list:
         if new not in current:
-            add_decoy_password(self.fernet, new)
+            add_decoy_password(fernet, new)
 
-    show_toast(self.root, "✅ Decoy passwords updated successfully", toast_type="success", duration=3000)
+    show_toast(root_window, "✅ Decoy passwords updated successfully", toast_type="success", duration=3000)
 
 
 # -----------------------------------------------------
 # IDENTITY VERIFICATION (FOR SENSITIVE ACTIONS)
 # -----------------------------------------------------
-def verify_user_identity(self, action_name="continue"):
+def verify_user_identity(controller, action_name="continue"):
     """
     Prompts the user to re-verify their Master Password and 2FA (if enabled)
     before allowing a highly sensitive action like importing/exporting backups.
     """
-    if getattr(self, "fake_mode", False):
+    if getattr(controller, "fake_mode", False):
         return True
-
-    from gui.dialogs import MasterPasswordDialog
-    from gui.toast import show_toast
 
     # 1. Master Password Verification
     dlg_cur = MasterPasswordDialog(
-        self.root,
+        controller.root_window,
         title="Verify Your Identity",
         prompt=f"Enter master password to {action_name}:",
         ok_label="Verify"
@@ -459,25 +428,25 @@ def verify_user_identity(self, action_name="continue"):
     if not dlg_cur.result:
         return False
         
-    if dlg_cur.result != self.master_password:
-        show_toast(self.root, "❌ Incorrect master password", toast_type="warning", duration=3000)
+    if dlg_cur.result != controller.master_password:
+        show_toast(controller.root_window, "❌ Incorrect master password", toast_type="warning", duration=3000)
         return False
 
     # 2. 2FA (OTP) Verification
     enc_otp = load_security_value("otp_secret")
     if enc_otp:
         try:
-            data = decrypt_entry(self.fernet, enc_otp)
+            data = decrypt_entry(controller.fernet, enc_otp)
             otp_secret = data.get("otp_secret")
 
             from gui.modern_dialogs import ModernOTPDialog
             otp_dlg = ModernOTPDialog(
-                self.root,
+                controller.root_window,
                 "Authentication Required",
                 f"Enter 6-digit OTP to {action_name}:"
             )
-            self.root.wait_window(otp_dlg)
-            otp = otp_dlg.result
+            otp_dlg.exec()
+            otp = getattr(otp_dlg, 'result', None)
 
             if not otp:
                 return False
@@ -486,12 +455,12 @@ def verify_user_identity(self, action_name="continue"):
                 if verify_and_consume_recovery_code(otp):
                     if count_recovery_codes() == 0:
                         from gui.recovery_ui import auto_regenerate_recovery_codes
-                        auto_regenerate_recovery_codes(self)
+                        auto_regenerate_recovery_codes(controller)
                 else:
-                    show_toast(self.root, "❌ Invalid recovery code", "warning", duration=3000)
+                    show_toast(controller.root_window, "❌ Invalid recovery code", "warning", duration=3000)
                     return False
             elif not verify_otp(otp_secret, otp):
-                show_toast(self.root, "❌ Invalid OTP code", "warning", duration=3000)
+                show_toast(controller.root_window, "❌ Invalid OTP code", "warning", duration=3000)
                 return False
         except Exception:
             pass

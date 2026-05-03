@@ -1,78 +1,58 @@
-import tkinter as tk
-from tkinter import ttk
+from PyQt6.QtWidgets import QLineEdit
+from PyQt6.QtCore import Qt
 
-class PlaceholderEntry(ttk.Entry):
+class PlaceholderEntry(QLineEdit):
     """
     Entry widget that displays a placeholder when empty.
+    In PyQt6, this is supported natively via setPlaceholderText.
     """
-    def __init__(self, container, placeholder, *args, **kwargs):
-        super().__init__(container, *args, **kwargs)
-        self.placeholder = placeholder
-        self.placeholder_color = "#999999" # Default grey
-        self.default_fg_color = self.cget("foreground") or "black" # Try to get default, fallback black (will update on focus)
+    def __init__(self, parent=None, placeholder="", *args, **kwargs):
+        super().__init__(parent)
+        self.setPlaceholderText(placeholder)
+        
+        # In PyQt6, styling is done via QSS
+        # The caller should set styles, or we can apply defaults here.
 
-        self._is_showing_placeholder = False
-        
-        self.bind("<FocusIn>", self._on_focus_in)
-        self.bind("<FocusOut>", self._on_focus_out)
-        
-        self._show_placeholder()
-
-    def _on_focus_in(self, event):
-        if self._is_showing_placeholder:
-            self.delete(0, "end")
-            self.configure(foreground=self.default_fg_color)
-            self._is_showing_placeholder = False
-        
-    def _on_focus_out(self, event):
-        self._show_placeholder()
-        
-    def _show_placeholder(self):
-        if not self.get():
-            self._is_showing_placeholder = True
-            self.insert(0, self.placeholder)
-            pass
-
-class NativePlaceholderEntry(tk.Entry):
+class NativePlaceholderEntry(QLineEdit):
     """
     Native tk.Entry version which allows color control for placeholder.
-    Preferred for placeholder support.
+    In PyQt6, QLineEdit handles this natively. We keep the class name for compatibility.
     """
-    def __init__(self, master=None, placeholder="PLACEHOLDER", color='grey', **kwargs):
-        # Set default cursor color to foreground if not explicitly provided
-        if 'insertbackground' not in kwargs:
-            kwargs['insertbackground'] = kwargs.get('fg', 'black')
-        super().__init__(master, **kwargs)
-
-        self.placeholder = placeholder
-        self.placeholder_color = color
-        self.default_fg_color = kwargs.get('fg', 'black')
-        self._is_placeholder_active = False
-
-        self.bind("<FocusIn>", self.foc_in)
-        self.bind("<FocusOut>", self.foc_out)
-
-        self.put_placeholder()
-
-    def put_placeholder(self):
-        current_text = self.get()
-        if not current_text:
-            self.insert(0, self.placeholder)
-            self['fg'] = self.placeholder_color
-            self._is_placeholder_active = True
-
-    def foc_in(self, *args):
-        if self._is_placeholder_active:
-            self.delete('0', 'end')
-            self['fg'] = self.default_fg_color
-            self._is_placeholder_active = False
-
-    def foc_out(self, *args):
-        if not self.get():
-            self.put_placeholder()
-
+    def __init__(self, parent=None, placeholder="PLACEHOLDER", color='grey', textvariable=None, **kwargs):
+        super().__init__(parent)
+        self.setPlaceholderText(placeholder)
+        self._textvariable = textvariable
+        
+        # Emulate tkinter's textvariable behavior if passed
+        if textvariable is not None:
+            try:
+                self.setText(textvariable.get())
+                self.textChanged.connect(lambda t: textvariable.set(t))
+                textvariable.trace_add("write", lambda *args: self.setText(textvariable.get()) if self.text() != textvariable.get() else None)
+            except AttributeError:
+                pass
+                
+        # Set placeholder color via stylesheet if needed
+        # QLineEdit::placeholder { color: color; }
+        
+        # Apply standard styles
+        bg = kwargs.get('bg', '#ffffff')
+        fg = kwargs.get('fg', '#000000')
+        insert_bg = kwargs.get('insertbackground', fg)
+        border = kwargs.get('highlightbackground', '#cccccc')
+        
+        self.setStyleSheet(f"""
+            QLineEdit {{
+                background-color: {bg};
+                color: {fg};
+                border: 1px solid {border};
+                padding: 4px;
+            }}
+            QLineEdit::placeholder {{
+                color: {color};
+            }}
+        """)
+        
     def get_valid_text(self):
         """Returns empty string if placeholder is showing, otherwise text"""
-        if self._is_placeholder_active:
-            return ""
-        return self.get()
+        return self.text()

@@ -46,6 +46,7 @@ def _send_async(subject, body, is_html=False, target_email=None, fernet=None, fa
         return
 
     try:
+        import time
         msg = MIMEMultipart()
         msg['From'] = f"Password_Vault Security <{smtp_user}>"
         msg['To'] = to_addr
@@ -68,11 +69,35 @@ def _send_async(subject, body, is_html=False, target_email=None, fernet=None, fa
         else:
             msg.attach(MIMEText(body, 'plain'))
 
-        server = smtplib.SMTP(SMTP_CONFIG['host'], SMTP_CONFIG['port'])
-        server.starttls()
-        server.login(smtp_user.strip(), smtp_pass.replace(" ", "").strip())
-        server.send_message(msg)
-        server.quit()
+        # ── Retry Loop for Stability ──────────────────────────────
+        max_retries = 2
+        last_err = None
+        
+        for attempt in range(max_retries):
+            try:
+                host = SMTP_CONFIG['host']
+                port = int(SMTP_CONFIG['port'])
+                
+                if port == 465:
+                    server = smtplib.SMTP_SSL(host, port, timeout=25)
+                else:
+                    server = smtplib.SMTP(host, port, timeout=25)
+                    server.starttls()
+                
+                server.login(smtp_user.strip(), smtp_pass.replace(" ", "").strip())
+                server.send_message(msg)
+                server.quit()
+                return # Success!
+            except Exception as e:
+                last_err = e
+                if attempt < max_retries - 1:
+                    time.sleep(2)
+                continue
+        
+        # If all retries fail, raise the last error to be caught by the outer block
+        if last_err:
+            raise last_err
+
     except Exception as e:
         print(f"❌ Email Failed: {e}")
         if failed_callback:

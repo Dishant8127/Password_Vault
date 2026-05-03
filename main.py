@@ -6,21 +6,18 @@ SimpleVault - Secure Entry Point
 - Auto DB migration + backfill
 """
 
-import tkinter as tk
-import threading
+import sys
 import ctypes
-try:
-    ctypes.windll.shcore.SetProcessDpiAwareness(1)
-except Exception:
-    ctypes.windll.user32.SetProcessDPIAware()
 import sqlite3
-from tkinter import messagebox
 import logging
 import os
+import threading
+
+from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QWidget
+from PyQt6.QtGui import QIcon
+from PyQt6.QtCore import Qt, QTimer
 
 from core.app_context import logger, get_resource_path
-
-
 from core.config import DB_FILE, MAX_WRONG_ATTEMPTS
 from core.database import (
     init_db,
@@ -29,12 +26,15 @@ from core.database import (
     migrate_decoy_passwords_schema,
     migrate_vault_columns,
     backfill_vault_columns,
+    auto_purge_expired_deleted,
 )
+
 from core.crypto import derive_key, build_fernet, decrypt_entry
 from core.backup import restore_from_vault, find_latest_backup, Requires2FAError, Invalid2FAError
 from core.utils import anti_debug, set_app_icon
-from gui.modern_dialogs import show_error, show_info, show_toast, ask_yesno, ask_string
-from gui.theme import get_theme, apply_title_bar_theme
+from gui.modern_dialogs import show_error, show_info, ask_yesno, ask_string, ask_otp
+from gui.toast import show_toast
+from gui.theme import get_theme
 
 from core.decoy import (
     is_panic_password,
@@ -54,126 +54,96 @@ from core.database import get_force_reset_flag
 from gui.dialogs import MasterPasswordDialog
 from gui.auth_controller import change_master_password
 from gui.modern_dialogs import show_warning
-import types
+
 
 def main():
-
-
-    root = tk.Tk()
-    root.withdraw()
+    app = QApplication(sys.argv)
     
-    from gui.theme import get_theme, get_theme_colors
+    # Try to set DPI awareness for Windows
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except:
+            pass
+
+    # Ensure high DPI scaling attributes are set for the application
+    if hasattr(Qt.ApplicationAttribute, 'AA_EnableHighDpiScaling'):
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_EnableHighDpiScaling, True)
+    if hasattr(Qt.ApplicationAttribute, 'AA_UseHighDpiPixmaps'):
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps, True)
+
+    from gui.theme import get_theme_colors
     base_theme = get_theme()
     base_colors = get_theme_colors(base_theme)
-    root.configure(bg=base_colors['bg_secondary'])
     
-    set_app_icon(root)
+    # Global stylesheet setting for standard widgets
+    app.setStyleSheet(f"""
+        QWidget {{
+            font-family: 'Segoe UI';
+        }}
+        QMessageBox {{
+            background-color: {base_colors['bg_secondary']};
+        }}
+        QMessageBox QLabel {{
+            color: {base_colors['fg']};
+        }}
+    """)
 
     is_fresh_install = not os.path.exists(DB_FILE)
     init_db()
     migrate_decoy_passwords_schema()
     migrate_vault_columns()
     
-    if is_fresh_install:
-        backup_path = find_latest_backup()
-        if backup_path and os.path.exists(backup_path):
-            try:
-                
-                
-                from datetime import datetime
-                mod_time = os.path.getmtime(backup_path)
-                file_size = os.path.getsize(backup_path) / 1024
-                backup_date = datetime.fromtimestamp(mod_time).strftime('%b %d, %Y at %I:%M %p')
-                
-                msg = (
-                    f"📂 Backup Found: {os.path.basename(backup_path)}\n"
-                    f"📅 Created: {backup_date}\n"
-                    f"📦 Size: {file_size:.1f} KB\n\n"
-                    "Restoring will replace your current vault with this backup.\n\n"
-                    "Since this is a new installation, would you like to restore your passwords from this backup?"
-                )
-                
-                if ask_yesno(
-                    root, 
-                    "Restore Backup?", 
-                    msg, 
-                    icon="♻️", 
-                    icon_color="#3498db",
-                    yes_label="Restore Backup", 
-                    no_label="Cancel"
-                ):
-                     for attempt in range(3):
-                         remaining = 2 - attempt
-                         
-                         prompt_msg = (
-                             f"File: {os.path.basename(backup_path)}\n\n"
-                             "Enter the Master Password that was used to create this backup.\n"
-                             "(This is usually your main vault password)\n\n"
-                             "🔒 This password is used only to decrypt the backup locally."
-                         )
-                         
-                         pwd = ask_string(
-                             root, 
-                             "Decrypt Backup", 
-                             prompt_msg, 
-                             password=True,
-                             ok_label="Decrypt & Restore"
-                         )
-                         if not pwd:
-                             break
-                             
-                         try:
-                             restore_from_vault(pwd, backup_path, clear_existing=True)
-                             show_info(root, "Success", f"Vault restored successfully!\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
-                             break
-                             
-                         except Requires2FAError:
-                             from gui.modern_dialogs import ask_otp
-                             otp_code = ask_otp(
-                                 root, 
-                                 "2FA Required", 
-                                 "Enter your 2FA Code (Authenticator):",
-                                 ok_label="Verify Code"
-                             )
-                             if not otp_code:
-                                 break
-                                 
-                             try:
-                                 restore_from_vault(pwd, backup_path, clear_existing=True, otp_code=otp_code)
-                                 show_info(root, "Success", f"Vault restored successfully!\n\nRestored from backup created on {backup_date}.\nAll passwords and settings have been recovered.\n🔒 Your data is encrypted and secure.\n\nPlease log in with your password.", ok_label="Login Now", type="success")
-                                 break
-                             except Invalid2FAError:
-                                 show_error(root, "Failed", "❌ Invalid 2FA Code.")
-                             except Exception as e:
-                                 show_error(root, "Failed", f"❌ Restore Failed: {e}")
-                                 
-                         except Exception:
-                             if remaining > 0:
-                                 show_error(root, "Decryption Failed", f"❌ Incorrect Password.\n\n{remaining} attempts remaining.")
-                             else:
-                                 show_error(root, "Restore Failed", "❌ Incorrect Password.\n\nBackup could not be decrypted.")
-                
-            except Exception as e:
-                print(f"Auto-Restore Error: {e}") 
+    # Auto-purge Recycle Bin entries older than 30 days
+    try:
+        purged = auto_purge_expired_deleted(days=30)
+        if purged:
+            logger.info(f"Auto-purged {purged} expired Recycle Bin entries (30-day rule).")
+    except Exception:
+        pass
 
+    # One-time fix: reset recycle bin entries that have incorrect/old dates
+    # (from imports or old soft-delete code that didn't stamp deletion time)
+    try:
+        import sqlite3 as _sqlite3
+        from datetime import datetime, timezone, timedelta
+        _now = datetime.now(timezone.utc)
+        _cutoff = (_now - timedelta(days=29)).isoformat()  # entries with < 1 day left get reset
+        _conn = _sqlite3.connect(DB_FILE)
+        _c = _conn.cursor()
+        for _tbl in ["entries", "fake_entries"]:
+            _c.execute(
+                f"UPDATE {_tbl} SET updated_at = ? WHERE is_deleted = 1 AND (updated_at IS NULL OR updated_at <= ?)",
+                (_now.isoformat(), _cutoff)
+            )
+        _conn.commit()
+        _conn.close()
+    except Exception:
+        pass
 
-    from gui.dpi_scaler import scale
-    root.geometry(f"{scale(1050)}x{scale(650)}")
-    root.minsize(scale(950), scale(600))
-    root.resizable(True, True)
-    current_theme = get_theme()
-    apply_title_bar_theme(root, current_theme == "dark")
-
+    
     from gui.login_screen import ModernLoginScreen
     from gui.main_window import VaultGUI
     from gui.onboarding import OnboardingScreen
 
+    main_container = QMainWindow()
+    # Set app icon for the container
+    icon_path = get_resource_path("assets/icon.png")
+    if os.path.exists(icon_path):
+        main_container.setWindowIcon(QIcon(icon_path))
+    else:
+        # Fallback to current directory icon if it exists
+        if os.path.exists("icon.png"):
+            main_container.setWindowIcon(QIcon("icon.png"))
+
     salt = load_salt()
-    login_screen = None
     wrong_attempts = 0
+    current_vault_gui = None
 
     def handle_login(password):
-        nonlocal wrong_attempts, login_screen
+        nonlocal wrong_attempts, current_vault_gui
         
         # =================================================
         # 🎭 2. DECOY CHECK
@@ -185,26 +155,25 @@ def main():
              log_decoy_access(password, source="login_screen")
              
              fake_fernet = build_decoy_fernet("fake_vault", salt)
-             
-             for widget in root.winfo_children():
-                 widget.destroy()
-                 
              backfill_vault_columns(fake_fernet, fake=True)
 
-             VaultGUI(
-                 root, 
+             current_vault_gui = VaultGUI(
                  fake_fernet, 
                  password, 
                  fake_mode=True, 
                  on_logout=handle_logout
              )
+             current_vault_gui.showMaximized()
+             main_container.hide()
              return
 
         # =================================================
         # 🔐 3. REAL MASTER PASSWORD
         # =================================================
         try:
-            key = derive_key(password, salt)
+            # IMPORTANT: Reload salt from DB in case it was just restored
+            current_salt = load_salt()
+            key = derive_key(password, current_salt)
             fernet = build_fernet(key)
 
             rows = fetch_all_entries(fake=False)
@@ -222,8 +191,10 @@ def main():
 
                 def on_email_fail(err_msg):
                     try:
-                        root.after(0, lambda: show_toast(
-                            root, 
+                        # Use the active window for toast
+                        target = current_vault_gui if current_vault_gui else main_container
+                        QTimer.singleShot(0, lambda: show_toast(
+                            target, 
                             f"✉️ Alert Failed: {err_msg}", 
                             toast_type="error", 
                             duration=4000
@@ -241,8 +212,10 @@ def main():
                 pass
 
             if get_force_reset_flag():
+                # Use current central widget of main_container or main_container itself
+                target = main_container.centralWidget() or main_container
                 show_warning(
-                    root,
+                    target,
                     "⚠️ Security Alert",
                     "Emergency Lockdown was triggered.\n\n"
                     "You MUST change your Master Password to continue."
@@ -250,20 +223,18 @@ def main():
                 
                 class TempController:
                     def __init__(self, r, f, p):
-                        self.root = r
+                        self.root_window = r
                         self.fernet = f
                         self.master_password = p
                         self.fake_mode = False
                 
-                temp_ctrl = TempController(root, fernet, password)
-                
-                change_master_password(temp_ctrl)
+                temp_ctrl = TempController(target, fernet, password)
+                change_master_password(target, fernet, temp_ctrl)
                 
                 if get_force_reset_flag():
-                    show_error(root, "Access Denied", "Password change required.")
-                    for widget in root.winfo_children():
-                        widget.destroy()
-                    login_screen = ModernLoginScreen(root, handle_login)
+                    show_error(target, "Access Denied", "Password change required.")
+                    # Return to login screen
+                    ModernLoginScreen(main_container, handle_login, is_fresh_install=is_fresh_install)
                     return
                 
                 password = temp_ctrl.master_password
@@ -271,96 +242,150 @@ def main():
 
             backfill_vault_columns(fernet, fake=False)
             
-            for widget in root.winfo_children():
-                widget.destroy()
-            
             if is_first_run:
                 def on_onboarding_complete():
-                    for widget in root.winfo_children():
-                        widget.destroy()
-                    VaultGUI(
-                        root,
+                    nonlocal current_vault_gui
+                    current_vault_gui = VaultGUI(
                         fernet,
                         password,
                         fake_mode=False,
                         on_logout=handle_logout
                     )
+                    current_vault_gui.showMaximized()
+                    main_container.hide()
                 
-                onboarding = OnboardingScreen(root, fernet, on_complete=on_onboarding_complete)
+                OnboardingScreen(main_container, fernet, on_complete=on_onboarding_complete)
             else:
-                VaultGUI(
-                    root,
+                current_vault_gui = VaultGUI(
                     fernet,
                     password,
                     fake_mode=False,
                     on_logout=handle_logout
                 )
+                current_vault_gui.showMaximized()
+                main_container.hide()
             return
 
         except ValueError:
             wrong_attempts += 1
+            target = main_container.centralWidget() or main_container
             if wrong_attempts >= MAX_WRONG_ATTEMPTS:
                 show_error(
-                    root,
+                    target,
                     "Locked",
                     "Too many wrong attempts.\nApplication will close."
                 )
-                root.destroy()
+                app.quit()
                 return
             else:
                 show_toast(
-                    root, 
+                    target, 
                     f"❌ Wrong password. Please enter valid password. ({MAX_WRONG_ATTEMPTS - wrong_attempts} left)", 
                     toast_type="error", 
                     duration=3000
                 )
-                if 'login_screen' in locals() or 'login_screen' in globals():
-                     try:
-                         login_screen.pw_var.set("")
-                     except:
-                         pass
-                try:
-                    if login_screen:
-                        login_screen.pw_var.set("")
-                        if hasattr(login_screen, 'shake_error'):
-                            login_screen.shake_error()
-                except Exception:
-                   pass
+                if hasattr(target, 'pw_input'):
+                    target.pw_input.clear()
+                    if hasattr(target, 'shake_error'):
+                        target.shake_error()
+
         except Exception as e:
-            import traceback
+            target = main_container.centralWidget() or main_container
             error_msg = str(e)
             show_error(
-                root,
+                target,
                 "Login Error",
                 f"An unexpected error occurred during login:\n{error_msg}\n\nPlease try again or contact support."
             )
-            for widget in root.winfo_children():
-                widget.destroy()
-            login_screen = ModernLoginScreen(root, handle_login)
-            login_screen.pw_var.set("")
+            # Re-init login screen in same container
+            ModernLoginScreen(main_container, handle_login)
+            main_container.showMaximized()
 
     def handle_logout():
         """Handle logout - return to login screen"""
-        nonlocal login_screen
+        nonlocal current_vault_gui
         
         try:
-            log_login_event("LOGOUT")
+            from core.audit import log_event
+            log_event("LOGOUT", "User logged out")
         except Exception:
             pass
             
-        for widget in root.winfo_children():
-            widget.destroy()
-        login_screen = ModernLoginScreen(root, handle_login)
-    login_screen = ModernLoginScreen(root, handle_login)
-    root.update()
-    apply_title_bar_theme(root, get_theme() == "dark")
-    root.deiconify()
-    
+        # Show main container (login) FIRST to prevent app exit if quitOnLastWindowClosed is True
+        main_container.showMaximized()
+        ModernLoginScreen(main_container, handle_login, is_fresh_install=is_fresh_install)
+        
+        if current_vault_gui:
+            current_vault_gui.close()
+            current_vault_gui = None
+            
+        QTimer.singleShot(50, main_container.activateWindow)
+
+    # Initial screen
+    login_screen = ModernLoginScreen(main_container, handle_login, is_fresh_install=is_fresh_install)
+    QTimer.singleShot(50, main_container.showMaximized)
+
+    if is_fresh_install:
+        backup_path = find_latest_backup()
+        if backup_path and os.path.exists(backup_path):
+             # ── Automatic Restore Flow ──────────────────────────
+             def start_restore():
+                 msg = (
+                     "Welcome back! 🎉\n\n"
+                     "We detected a vault backup on your OneDrive.\n"
+                     "Would you like to restore your passwords from the cloud?"
+                 )
+                 if ask_yesno(main_container, "Cloud Backup Found", msg, 
+                              yes_label="Yes, Restore Now", no_label="No, Start Fresh",
+                              accent_type="info"):
+                     
+                     # Switch Login Screen to "Restore" mode
+                     def handle_restore_login(password):
+                         try:
+                             # We try to restore with the password
+                             count = restore_from_vault(password, backup_path)
+                             show_info(main_container, "Restore Successful", 
+                                       f"Successfully restored {count} entries from cloud! ✅", 
+                                       type="success")
+                             
+                             # Re-run login logic now that DB is restored
+                             handle_login(password)
+                         except ValueError:
+                             show_error(main_container, "Restore Failed", "Incorrect Master Password for this backup.")
+                         except Requires2FAError:
+                             # Handle 2FA if backup is protected
+                             otp_code = ask_otp(main_container, "2FA Required", "This backup is protected by 2FA.\nEnter code:")
+                             if otp_code:
+                                 try:
+                                     count = restore_from_vault(password, backup_path, otp_code=otp_code)
+                                     show_info(main_container, "Restore Successful", 
+                                               f"Successfully restored {count} entries! ✅", type="success")
+                                     handle_login(password)
+                                 except Exception as e:
+                                     show_error(main_container, "Restore Failed", str(e))
+                         except Exception as e:
+                             show_error(main_container, "Error", f"Could not restore: {e}")
+                             # Fallback to onboarding if restore totally fails
+                             OnboardingScreen(main_container, None, on_complete=lambda: handle_login(password))
+
+                     # Re-init login screen or update it
+                     login_screen.login_btn.setText("  🔄  Restore & Unlock")
+                     login_screen.sub_lbl.setText("Cloud Restore Mode")
+                     login_screen.pw_lbl.setText("Enter Backup Password")
+                     # Update the callback
+                     login_screen.on_success = handle_restore_login
+                 else:
+                     # User said NO, start fresh
+                     login_screen.login_btn.setText("  ✨  Setup & Unlock")
+                     login_screen.sub_lbl.setText("New Vault Setup Mode")
+                     login_screen.pw_lbl.setText("Set Your New Master Password")
+                     # Ensure we use standard handle_login
+                     login_screen.on_success = handle_login
+             
+             QTimer.singleShot(1000, start_restore)
+
     try:
-        root.mainloop()
-    except tk.TclError as e:
-        if "application has been destroyed" not in str(e):
-            raise
+        sys.exit(app.exec())
     except Exception as e:
         logger.error(f"Mainloop error: {e}")
         raise
@@ -370,12 +395,13 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as e:
-        if "application has been destroyed" in str(e):
+        logger.critical("Fatal application error", exc_info=True)
+        try:
+            msg_box = QMessageBox()
+            msg_box.setIcon(QMessageBox.Icon.Critical)
+            msg_box.setWindowTitle("Critical Error")
+            msg_box.setText(f"Application crashed:\n{e}")
+            msg_box.exec()
+        except:
             pass
-        else:
-            logger.critical("Fatal application error", exc_info=True)
-            try:
-                messagebox.showerror("Critical Error", f"Application crashed:\n{e}\n\nCheck log at:\n{get_resource_path('')}")
-            except:
-                pass
-            raise
+        raise
