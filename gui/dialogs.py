@@ -15,6 +15,7 @@ from gui.components.buttons import ModernButton, ModernCheckbutton
 from gui.components.entries import NativePlaceholderEntry
 from gui.components.scroll_frame import ScrollableFrame
 from core.passphrase import generate_passphrase
+from core.ai_categorizer import predict_category
 
 try:
     import pyperclip
@@ -100,6 +101,13 @@ class AddEditDialog(QDialog):
         
         self._build_buttonbox()
         self._validate_form()
+        
+        # Track if user manually changed category to prevent AI from overwriting
+        self.user_selected_category = bool(self.payload and self.payload.get("category"))
+        
+        # Trigger initial AI check if creating new entry
+        if not self.payload:
+            self._run_ai_categorizer()
 
     def _create_entry(self, placeholder="", is_password=False):
         entry = QLineEdit()
@@ -261,7 +269,30 @@ class AddEditDialog(QDialog):
             self.category_combo.setCurrentText("Personal")
             
         layout.addWidget(lbl, 0, 0, Qt.AlignmentFlag.AlignRight)
-        layout.addWidget(self.category_combo, 0, 1)
+        
+        combo_layout = QHBoxLayout()
+        combo_layout.setContentsMargins(0, 0, 0, 0)
+        combo_layout.addWidget(self.category_combo)
+        
+        self.ai_badge = QLabel("✨ AI Suggested")
+        self.ai_badge.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+        self.ai_badge.setStyleSheet("""
+            background-color: rgba(0, 188, 212, 0.15);
+            color: #00BCD4;
+            border: 1px solid #00BCD4;
+            border-radius: 4px;
+            padding: 2px 6px;
+        """)
+        self.ai_badge.setVisible(False)
+        combo_layout.addWidget(self.ai_badge)
+        combo_layout.addStretch()
+        
+        layout.addLayout(combo_layout, 0, 1)
+
+        # Hook up events for AI categorizer
+        self.category_combo.activated.connect(self._on_category_manual_change)
+        self.service_entry.textChanged.connect(self._run_ai_categorizer)
+        self.url_entry.textChanged.connect(self._run_ai_categorizer)
 
         self.favorite = self.payload.get("favorite", False) if self.payload else False
         self.fav_btn = QPushButton("☆ Mark as Favorite" if not self.favorite else "⭐ Favorite")
@@ -437,6 +468,30 @@ class AddEditDialog(QDialog):
         
         is_valid = bool(s and l and p)
         self.save_btn.setEnabled(is_valid)
+
+    def _on_category_manual_change(self):
+        self.user_selected_category = True
+        self.ai_badge.setVisible(False)
+
+    def _run_ai_categorizer(self):
+        if getattr(self, "user_selected_category", False):
+            return
+            
+        svc = self.service_entry.text().strip()
+        url = self.url_entry.text().strip()
+        
+        predicted = predict_category(svc, url)
+        if predicted and self.category_combo.currentText() != predicted:
+            # Prevent the change from triggering the manual change flag
+            self.category_combo.blockSignals(True)
+            self.category_combo.setCurrentText(predicted)
+            self.category_combo.blockSignals(False)
+            self.ai_badge.setVisible(True)
+        elif not predicted and self.ai_badge.isVisible():
+            self.category_combo.blockSignals(True)
+            self.category_combo.setCurrentText("Personal")
+            self.category_combo.blockSignals(False)
+            self.ai_badge.setVisible(False)
 
     def toggle_password(self):
         self._showing = not self._showing

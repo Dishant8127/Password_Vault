@@ -8,3 +8,4 @@ reportlab
 pypdf
 pyinstaller
 PyQt6
+fido2
