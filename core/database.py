@@ -329,8 +329,10 @@ def fetch_vault_entries_paged(fake: bool = False, limit=20, offset=0, search_que
         
     # 3. Special Filters (Favorites, Old) + Sort
     if filter_type == "favorites":
-        # favorites can still be sorted
         query += " AND is_favorite = 1"
+    elif filter_type == "old":
+        # Only show entries older than 90 days
+        query += " AND datetime(updated_at) < datetime('now', '-90 days')"
     
     # 4. Sorting
     if sort_by == "alpha_asc":
@@ -369,6 +371,8 @@ def count_vault_entries(fake: bool = False, search_query=None, category="All", f
         params.append(category)
     if filter_type == "favorites":
         query += " AND is_favorite = 1"
+    elif filter_type == "old":
+        query += " AND datetime(updated_at) < datetime('now', '-90 days')"
         
     c.execute(query, params)
     count = c.fetchone()[0]

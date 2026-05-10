@@ -19,6 +19,12 @@ from gui.components.buttons import ModernButton
 
 def get_username():
     try:
+        # 1. Try to get from database first (manual setting)
+        from core.database import get_user_name
+        db_name = get_user_name()
+        if db_name:
+            return db_name
+            
         if os.name == "nt":
             import ctypes
             GetUserNameEx = ctypes.windll.secur32.GetUserNameExW

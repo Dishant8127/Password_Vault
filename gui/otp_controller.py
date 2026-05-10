@@ -65,11 +65,9 @@ class OTPSetupDialog(QDialog):
         left_layout.addWidget(lbl1)
         left_layout.addSpacing(12)
         
-        # Use the actual display name set by the user (fallback to OS username)
-        _display_name = get_user_name()
-        if not _display_name:
-            import os
-            _display_name = os.environ.get("USERNAME") or os.environ.get("USER") or "User"
+        # Use the same name logic as the dashboard for consistency
+        from gui.dashboard import get_username
+        _display_name = get_username()
         
         qr_png = generate_qr_png(
             _display_name, 

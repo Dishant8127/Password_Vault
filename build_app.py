@@ -61,6 +61,7 @@ PyInstaller.__main__.run([
     # Assets & icon
     f"--add-data={add_data}",
     "--icon=assets/app_icon.ico",
+        "--version-file=version_info.txt",
 
     # Clean build
     "--clean",
