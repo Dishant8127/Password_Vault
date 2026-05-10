@@ -56,7 +56,7 @@ def _send_async(subject, body, is_html=False, target_email=None, fernet=None, fa
             msg.attach(MIMEText(body, 'html'))
             
             try:
-                logo_path = get_resource_path("assets/icon.png")
+                logo_path = get_resource_path("assets/logo.png")
                 if os.path.exists(logo_path):
                     with open(logo_path, "rb") as f:
                         logo = MIMEImage(f.read())

@@ -114,6 +114,27 @@ class VaultViewScreen(QWidget):
 
         filter_layout.addSpacing(8)
 
+        # Sort combo — load saved preference
+        self.sort_combo = QComboBox()
+        self.sort_combo.setFixedHeight(36)
+        self.sort_combo.addItems(["🕐 Recent", "🔤 A → Z", "🔡 Z → A"])
+        self.sort_combo.setStyleSheet(self._combo_style())
+        self.sort_combo.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        # Restore saved sort before connecting signal (avoid premature refresh)
+        try:
+            from core.prefs import get_sort_pref
+            _saved = get_sort_pref()
+            _idx = {"recent": 0, "alpha_asc": 1, "alpha_desc": 2}.get(_saved, 0)
+            self.sort_combo.blockSignals(True)
+            self.sort_combo.setCurrentIndex(_idx)
+            self.sort_combo.blockSignals(False)
+        except Exception:
+            pass
+        self.sort_combo.currentIndexChanged.connect(self._on_sort_change)
+        filter_layout.addWidget(self.sort_combo)
+
+        filter_layout.addSpacing(8)
+
         # Search bar — max-width constrained
         self.search_frame = QFrame()
         self.search_frame.setFixedHeight(36)
@@ -151,12 +172,19 @@ class VaultViewScreen(QWidget):
         self.main_layout.addLayout(filter_layout)
         self.main_layout.addSpacing(14)
 
-        # ── Vault List ────────────────────────────────────────────
+        # ── Vault List — apply saved sort preference before first render ──
         self.vault_list = VaultList(
             self, self.colors,
             fernet=self.fernet,
             fake_mode=getattr(self.controller, 'fake_mode', False)
         )
+        # Set initial sort from saved pref so first load is sorted correctly
+        try:
+            from core.prefs import get_sort_pref
+            _sort_map = {"recent": 0, "alpha_asc": 1, "alpha_desc": 2}
+            self.vault_list.sort_by = get_sort_pref()
+        except Exception:
+            pass
         self.vault_list.rowDoubleClicked.connect(lambda eid: view_selected(self.controller))
         self.vault_list.deleteRequested.connect(lambda eid: delete_selected(self.controller))
         self.main_layout.addWidget(self.vault_list, 1)
@@ -301,6 +329,19 @@ class VaultViewScreen(QWidget):
         if self.controller:
             refresh_list(self.controller)
 
+    def _on_sort_change(self, index):
+        """Called when the sort combo changes — save + apply."""
+        sort_map = {0: "recent", 1: "alpha_asc", 2: "alpha_desc"}
+        sort_by = sort_map.get(index, "recent")
+        # Persist preference immediately
+        try:
+            from core.prefs import save_sort_pref
+            save_sort_pref(sort_by)
+        except Exception:
+            pass
+        if hasattr(self, 'vault_list'):
+            self.vault_list.set_sort(sort_by)
+
     def refresh_list(self):
         if self.controller:
             refresh_list(self.controller)
@@ -318,6 +359,7 @@ class VaultViewScreen(QWidget):
             f"background: transparent; color: {self.colors['fg']}; border: none;"
         )
         self.category_combo.setStyleSheet(self._combo_style())
+        self.sort_combo.setStyleSheet(self._combo_style())
 
         self.fav_btn.setStyleSheet(self._chip_style(self.fav_btn.isChecked()))
         self.old_btn.setStyleSheet(self._chip_style(self.old_btn.isChecked()))

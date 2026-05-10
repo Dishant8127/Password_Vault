@@ -353,11 +353,24 @@ class AddEditDialog(QDialog):
         self.gen_mode.addItems(["Characters", "Passphrase"])
         self.gen_mode.setStyleSheet(f"""
             QComboBox {{
-                background-color: {self.theme_colors['bg_secondary']};
+                background-color: {self.theme_colors['entry_bg']};
                 color: {self.theme_colors['fg']};
                 border: 1px solid {self.theme_colors['border']};
                 border-radius: 4px;
                 padding: 2px 8px;
+                min-width: 100px;
+            }}
+            QComboBox::drop-down {{
+                border: none;
+                width: 20px;
+            }}
+            QComboBox QAbstractItemView {{
+                background-color: {self.theme_colors['entry_bg']};
+                color: {self.theme_colors['fg']};
+                border: 1px solid {self.theme_colors['border']};
+                selection-background-color: {self.theme_colors['button_bg']};
+                selection-color: #ffffff;
+                outline: none;
             }}
         """)
         self.gen_mode.currentIndexChanged.connect(self._on_gen_mode_changed)

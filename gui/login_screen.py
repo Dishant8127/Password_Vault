@@ -5,7 +5,7 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                              QFrame, QLineEdit, QPushButton, QGraphicsOpacityEffect)
 from PyQt6.QtCore import (Qt, QTimer, QPropertyAnimation, QEasingCurve,
                           QPoint, QRectF, QPointF)
-from PyQt6.QtGui import (QFont, QPixmap, QIcon, QCursor, QPainter, QColor,
+from PyQt6.QtGui import (QFont, QPixmap, QImage, QIcon, QCursor, QPainter, QColor,
                          QLinearGradient, QRadialGradient, QPen, QPainterPath,
                          QConicalGradient)
 
@@ -16,17 +16,57 @@ from gui.components.buttons import ModernButton
 class AnimatedLogoLabel(QLabel):
     """A QLabel that draws a pulsing glow ring around the logo icon."""
 
-    def __init__(self, pixmap, parent=None):
+    def __init__(self, pixmap, parent=None, is_dark=True):
         super().__init__(parent)
         self._pixmap = pixmap
         self._pulse = 0.0
         self._direction = 1
-        self.setFixedSize(140, 140)
+        self._is_dark = is_dark
+        
+        # Even more compact height
+        side = 280
+        self.setFixedSize(side, 200)
+
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setStyleSheet("background: transparent; border: none;")  # remove outer white box and any border
+
+        self._pixmap = pixmap
+
+        # FAST sampled content detection to trim empty side space without hanging
+        self._content_ratio = self._detect_content_ratio_fast(self._pixmap)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(30)
+
+    @staticmethod
+    def _detect_content_ratio_fast(pixmap):
+        """Sampled scan to find content bounds quickly."""
+        if pixmap is None or pixmap.isNull():
+            return (0.0, 0.0, 1.0, 1.0)
+        img = pixmap.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+        w, h = img.width(), img.height()
+        
+        # Sample every Nth pixel for speed on huge images
+        step = max(1, w // 100)
+        left, top, right, bottom = w, h, 0, 0
+        
+        has_content = False
+        for y in range(0, h, step):
+            for x in range(0, w, step):
+                c = img.pixelColor(x, y)
+                # Content is anything not transparent
+                if c.alpha() > 10:
+                    left = min(left, x)
+                    top = min(top, y)
+                    right = max(right, x)
+                    bottom = max(bottom, y)
+                    has_content = True
+        
+        if not has_content:
+            return (0.0, 0.0, 1.0, 1.0)
+            
+        return (left/w, top/h, right/w, bottom/h)
 
     def _tick(self):
         self._pulse += 0.04 * self._direction
@@ -39,29 +79,40 @@ class AnimatedLogoLabel(QLabel):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
-        # Pulsing outer glow ring
-        alpha = int(30 + 70 * self._pulse)
-        glow_radius = 60 + 8 * self._pulse
-        gradient = QRadialGradient(QPointF(70, 70), glow_radius)
-        gradient.setColorAt(0.0, QColor(0, 229, 255, alpha))
-        gradient.setColorAt(0.6, QColor(100, 80, 255, alpha // 2))
-        gradient.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.setBrush(gradient)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.drawEllipse(QRectF(70 - glow_radius, 70 - glow_radius,
-                                   glow_radius * 2, glow_radius * 2))
+        # ── Step 1: compute icon geometry ─────────────────────────
+        icon_x, icon_y, icon_w, icon_h = 0, 0, self.width(), self.height()
 
-        # Draw icon centered
         if self._pixmap and not self._pixmap.isNull():
-            scaled = self._pixmap.scaled(96, 96, Qt.AspectRatioMode.KeepAspectRatio,
-                                         Qt.TransformationMode.SmoothTransformation)
-            x = (self.width() - scaled.width()) // 2
-            y = (self.height() - scaled.height()) // 2
-            painter.drawPixmap(x, y, scaled)
+            dpr  = self.devicePixelRatioF()
+            # Draw at 100% of widget size to maximize logo impact
+            target_w = int(self.width() * dpr)
+            target_h = int(self.height() * dpr)
+
+            scaled = self._pixmap.scaled(
+                target_w, target_h,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+            scaled.setDevicePixelRatio(dpr)
+
+            lw = scaled.width()  / dpr
+            lh = scaled.height() / dpr
+            icon_x = int((self.width()  - lw) / 2)
+            icon_y = int((self.height() - lh) / 2)
+            icon_w = int(lw)
+            icon_h = int(lh)
+
+        # ── Step 2: (Removed ring/glow as requested) ─────────────
+        pass
+
+        # ── Step 3: draw icon ─────────────────────────────────────
+        if self._pixmap and not self._pixmap.isNull():
+            painter.drawPixmap(icon_x, icon_y, scaled)
         else:
             painter.setFont(QFont("Segoe UI Emoji", 48))
-            painter.setPen(QColor("#00E5FF"))
+            painter.setPen(QColor("#6366f1" if not self._is_dark else "#00E5FF"))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "🔐")
 
         painter.end()
@@ -123,12 +174,13 @@ class GradientUnlockButton(QPushButton):
 class ModernLoginScreen(QWidget):
     """Premium glassmorphism login screen."""
 
-    def __init__(self, root_window, on_success, on_cancel=None, is_fresh_install=False):
+    def __init__(self, root_window, on_success, on_cancel=None, is_fresh_install=False, has_backup=False):
         super().__init__(root_window)
         self.root_window = root_window
         self.on_success = on_success
         self.on_cancel = on_cancel
         self.is_fresh_install = is_fresh_install
+        self.has_backup = has_backup
         self._showing = False
 
         self.current_theme = get_theme()
@@ -143,11 +195,9 @@ class ModernLoginScreen(QWidget):
 
         try:
             from core.app_context import get_resource_path
-            asset_dir = get_resource_path("assets")
-            logo_path = os.path.join(asset_dir, "icon.png")
-            if not os.path.exists(logo_path):
-                logo_path = os.path.join(asset_dir, "icon.ico")
-            self.icon_logo = QPixmap(logo_path)
+            # Use ONLY logo.png
+            logo_path = get_resource_path("assets/logo.png")
+            self.icon_logo = QPixmap(logo_path) if os.path.exists(logo_path) else None
         except Exception:
             self.icon_logo = None
 
@@ -182,13 +232,14 @@ class ModernLoginScreen(QWidget):
         self.card_effect.setOpacity(0.0)
 
         card_layout = QVBoxLayout(self.card)
-        card_layout.setContentsMargins(60, 44, 60, 44)
+        card_layout.setContentsMargins(60, 30, 60, 30)
         card_layout.setSpacing(0)
 
         # ── Animated Logo ─────────────────────────────────────────
-        logo_widget = AnimatedLogoLabel(self.icon_logo)
-        card_layout.addWidget(logo_widget, alignment=Qt.AlignmentFlag.AlignCenter)
-        card_layout.addSpacing(18)
+        if self.icon_logo:
+            logo_widget = AnimatedLogoLabel(self.icon_logo, is_dark=self.is_dark)
+            card_layout.addWidget(logo_widget, alignment=Qt.AlignmentFlag.AlignCenter)
+            card_layout.addSpacing(-20)  # Pull title upwards
 
         # ── Title ─────────────────────────────────────────────────
         title_lbl = QLabel("Password Vault")
@@ -205,7 +256,10 @@ class ModernLoginScreen(QWidget):
 
         # ── Subtitle ──────────────────────────────────────────────
         sub_fg = "#a78bfa" if self.is_dark else "#6366f1"
-        sub_text = "Restore or Setup New Vault" if self.is_fresh_install else "Secure Password Manager"
+        if self.is_fresh_install:
+            sub_text = "Cloud Restore Mode" if self.has_backup else "Create Your Secure Vault"
+        else:
+            sub_text = "Secure Password Manager"
         self.sub_lbl = QLabel(sub_text)
         self.sub_lbl.setFont(QFont("Segoe UI", 11))
         self.sub_lbl.setStyleSheet(f"color: {sub_fg}; border: none; background: transparent;")
@@ -214,7 +268,11 @@ class ModernLoginScreen(QWidget):
         card_layout.addSpacing(36)
 
         # ── Password Label ────────────────────────────────────────
-        self.pw_lbl = QLabel("Master Password")
+        if self.is_fresh_install:
+            pw_lbl_text = "Enter Backup Password" if self.has_backup else "Set New Master Password"
+        else:
+            pw_lbl_text = "Master Password"
+        self.pw_lbl = QLabel(pw_lbl_text)
         self.pw_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         self.pw_lbl.setStyleSheet(f"color: {self.theme_colors['fg']}; border: none; background: transparent;")
         card_layout.addWidget(self.pw_lbl)
@@ -282,7 +340,13 @@ class ModernLoginScreen(QWidget):
         card_layout.addSpacing(22)
 
         # ── Gradient Unlock Button ────────────────────────────────
-        btn_text = "  🔄  Restore & Unlock" if self.is_fresh_install else "  🔓  Unlock Vault"
+        if self.is_fresh_install:
+            if self.has_backup:
+                btn_text = "  🔄  Restore & Unlock"
+            else:
+                btn_text = "  ✨  Create New Vault"
+        else:
+            btn_text = "  🔓  Unlock Vault"
         self.login_btn = GradientUnlockButton(
             self,
             text=btn_text,
@@ -295,7 +359,8 @@ class ModernLoginScreen(QWidget):
         card_layout.addSpacing(14)
 
         if self.is_fresh_install:
-            restore_lbl = QLabel("Already have a backup? Browse to Restore")
+            # Sub-link: let the user manually browse for a backup file
+            restore_lbl = QLabel("Already have a backup? Click here to Browse & Restore")
             restore_lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
             restore_lbl.setStyleSheet("color: #2ecc71; border: none; background: transparent;")
             restore_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)

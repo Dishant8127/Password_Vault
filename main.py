@@ -59,6 +59,12 @@ from gui.modern_dialogs import show_warning
 def main():
     app = QApplication(sys.argv)
     
+    # Set Global Application Icon (Title Bar Icon)
+    from core.app_context import get_resource_path
+    icon_path = get_resource_path("assets/app_icon.png")
+    if os.path.exists(icon_path):
+        app.setWindowIcon(QIcon(icon_path))
+
     # Try to set DPI awareness for Windows
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
@@ -130,7 +136,7 @@ def main():
 
     main_container = QMainWindow()
     # Set app icon for the container
-    icon_path = get_resource_path("assets/icon.png")
+    icon_path = get_resource_path("assets/app_icon.png")
     if os.path.exists(icon_path):
         main_container.setWindowIcon(QIcon(icon_path))
     else:
@@ -280,14 +286,16 @@ def main():
             else:
                 show_toast(
                     target, 
-                    f"❌ Wrong password. Please enter valid password. ({MAX_WRONG_ATTEMPTS - wrong_attempts} left)", 
+                    f"❌ Wrong password. ({MAX_WRONG_ATTEMPTS - wrong_attempts} attempts left)", 
                     toast_type="error", 
                     duration=3000
                 )
-                if hasattr(target, 'pw_input'):
-                    target.pw_input.clear()
-                    if hasattr(target, 'shake_error'):
-                        target.shake_error()
+                # Clear the password field and shake the card
+                if hasattr(target, 'pw_entry'):
+                    target.pw_entry.clear()
+                    target.pw_entry.setFocus()
+                if hasattr(target, 'shake_error'):
+                    target.shake_error()
 
         except Exception as e:
             target = main_container.centralWidget() or main_container
@@ -313,7 +321,7 @@ def main():
             
         # Show main container (login) FIRST to prevent app exit if quitOnLastWindowClosed is True
         main_container.showMaximized()
-        ModernLoginScreen(main_container, handle_login, is_fresh_install=is_fresh_install)
+        ModernLoginScreen(main_container, handle_login, is_fresh_install=is_fresh_install, has_backup=False)
         
         if current_vault_gui:
             current_vault_gui.close()
@@ -321,13 +329,17 @@ def main():
             
         QTimer.singleShot(50, main_container.activateWindow)
 
-    # Initial screen
-    login_screen = ModernLoginScreen(main_container, handle_login, is_fresh_install=is_fresh_install)
+    # Initial screen — tell it whether a cloud backup was found
+    backup_path = find_latest_backup() if is_fresh_install else None
+    _has_backup = bool(backup_path and os.path.exists(backup_path))
+    login_screen = ModernLoginScreen(
+        main_container, handle_login,
+        is_fresh_install=is_fresh_install,
+        has_backup=_has_backup
+    )
     QTimer.singleShot(50, main_container.showMaximized)
 
-    if is_fresh_install:
-        backup_path = find_latest_backup()
-        if backup_path and os.path.exists(backup_path):
+    if is_fresh_install and _has_backup:
              # ── Automatic Restore Flow ──────────────────────────
              def start_restore():
                  msg = (

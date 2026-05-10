@@ -47,3 +47,16 @@ def get_last_login():
     else:
         days = int(diff / 86400)
         return f"{days} day{'s' if days!=1 else ''} ago"
+
+
+def save_sort_pref(sort_by: str):
+    """Save the user's chosen sort order. sort_by: 'recent'|'alpha_asc'|'alpha_desc'"""
+    data = _load_prefs()
+    data['vault_sort'] = sort_by
+    _save_prefs(data)
+
+
+def get_sort_pref() -> str:
+    """Get the saved sort order, defaulting to 'recent'."""
+    data = _load_prefs()
+    return data.get('vault_sort', 'recent')

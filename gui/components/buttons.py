@@ -197,6 +197,11 @@ class ModernCheckbutton(QCheckBox):
         from core.app_context import get_resource_path
         check_icon_path = get_resource_path("assets/check.svg").replace("\\", "/")
         
+        is_dark = theme_colors.get('bg') == "#121212"
+        # Light mode needs a visible border; dark mode uses translucent white
+        unchecked_border = "rgba(255,255,255,0.35)" if is_dark else "#adb5bd"
+        unchecked_bg     = "transparent" if is_dark else "#f8f9fa"
+
         self.setStyleSheet(f"""
             QCheckBox {{
                 color: {actual_fg};
@@ -208,13 +213,13 @@ class ModernCheckbutton(QCheckBox):
             QCheckBox::indicator {{
                 width: 20px;
                 height: 20px;
-                border: 2px solid rgba(255,255,255,0.35);
+                border: 2px solid {unchecked_border};
                 border-radius: 5px;
-                background-color: transparent;
+                background-color: {unchecked_bg};
             }}
             QCheckBox::indicator:hover {{
                 border: 2px solid {select_color};
-                background-color: rgba(0, 229, 255, 0.08);
+                background-color: rgba(0, 188, 212, 0.10);
             }}
             QCheckBox::indicator:checked {{
                 background-color: {select_color};
@@ -223,7 +228,7 @@ class ModernCheckbutton(QCheckBox):
             }}
             QCheckBox::indicator:checked:hover {{
                 background-color: {select_color};
-                border: 2px solid white;
+                border: 2px solid {'white' if is_dark else '#0097a7'};
                 image: url('{check_icon_path}');
             }}
         """)

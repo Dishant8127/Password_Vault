@@ -313,6 +313,7 @@ class VaultList(QWidget):
         self.search_query = None
         self.category = "All"
         self.filter_type = "all"
+        self.sort_by = "recent"   # "recent" | "alpha_asc" | "alpha_desc"
         self.total_count = 0
         self.selected_id = None
         
@@ -433,7 +434,13 @@ class VaultList(QWidget):
 
     def _fetch_all_metadata(self):
         self.total_count = count_vault_entries(self.fake_mode, self.search_query, self.category, self.filter_type)
-        rows = fetch_vault_entries_paged(self.fake_mode, limit=5000, offset=0, search_query=self.search_query, category=self.category, filter_type=self.filter_type)
+        rows = fetch_vault_entries_paged(
+            self.fake_mode, limit=5000, offset=0,
+            search_query=self.search_query,
+            category=self.category,
+            filter_type=self.filter_type,
+            sort_by=self.sort_by
+        )
         self._metadata = [{"id": r[0], "service": r[1], "favorite": False} for r in rows]
 
     def _refresh_viewport(self):
@@ -501,6 +508,11 @@ class VaultList(QWidget):
         for row in self.row_pool:
             row.set_selected(not row.isHidden() and row.entry_data and row.entry_data.get('id') == entry_id)
         self.rowSelected.emit(entry_id)
+
+    def set_sort(self, sort_by):
+        """Change sort order and refresh. sort_by: 'recent'|'alpha_asc'|'alpha_desc'"""
+        self.sort_by = sort_by
+        self.refresh_data(self.search_query, self.category, self.filter_type)
 
     def remove_entry(self, entry_id):
         self.refresh_data(self.search_query, self.category, self.filter_type)

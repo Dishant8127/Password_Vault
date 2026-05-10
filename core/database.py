@@ -303,10 +303,11 @@ def fetch_deleted_entries(fake: bool = False):
     conn.close()
     return rows
 
-def fetch_vault_entries_paged(fake: bool = False, limit=20, offset=0, search_query=None, category="All", filter_type="all"):
+def fetch_vault_entries_paged(fake: bool = False, limit=20, offset=0, search_query=None, category="All", filter_type="all", sort_by="recent"):
     """
     High-performance paged fetch for the main vault list.
-    Handles searching, category filtering, and favorite filtering in SQL.
+    Handles searching, category filtering, favorite filtering, and sorting in SQL.
+    sort_by: "recent" | "alpha_asc" | "alpha_desc"
     """
     table = "fake_entries" if fake else "entries"
     
@@ -326,17 +327,23 @@ def fetch_vault_entries_paged(fake: bool = False, limit=20, offset=0, search_que
         query += " AND category = ?"
         params.append(category)
         
-    # 3. Special Filters (Favorites, Old)
+    # 3. Special Filters (Favorites, Old) + Sort
     if filter_type == "favorites":
+        # favorites can still be sorted
         query += " AND is_favorite = 1"
+    
+    # 4. Sorting
+    if sort_by == "alpha_asc":
+        query += " ORDER BY service COLLATE NOCASE ASC"
+    elif sort_by == "alpha_desc":
+        query += " ORDER BY service COLLATE NOCASE DESC"
     elif filter_type == "old":
-        # Sort by updated_at ascending for old passwords
         query += " ORDER BY updated_at ASC"
     else:
         # Default: newest first
         query += " ORDER BY id DESC"
         
-    # 4. Pagination
+    # 5. Pagination
     query += " LIMIT ? OFFSET ?"
     params.extend([limit, offset])
     

@@ -21,6 +21,7 @@ from core.database import (
     load_security_value,
     delete_security_key,
     save_recovery_codes,
+    get_user_name,
 )
 
 from core.recovery_pdf import export_recovery_codes_pdf
@@ -64,8 +65,14 @@ class OTPSetupDialog(QDialog):
         left_layout.addWidget(lbl1)
         left_layout.addSpacing(12)
         
+        # Use the actual display name set by the user (fallback to OS username)
+        _display_name = get_user_name()
+        if not _display_name:
+            import os
+            _display_name = os.environ.get("USERNAME") or os.environ.get("USER") or "User"
+        
         qr_png = generate_qr_png(
-            "Dishant", 
+            _display_name, 
             "Password_Vault", 
             self.secret, 
             fg=self.colors['fg'], 

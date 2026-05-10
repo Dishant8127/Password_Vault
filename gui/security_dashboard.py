@@ -241,9 +241,15 @@ class SecurityDashboardScreen(QWidget):
                         
                         # Mandatory delay between HIBP calls (HIBP has rate limits)
                         time.sleep(0.5)
+                        
+                    if issues:
+                        svc_name = payload.get("service", service)
+                        if not svc_name or not str(svc_name).strip():
+                            svc_name = "Unknown Service"
+                        
                         self.audit_item_found.emit({
                             "id": id_,
-                            "service": service,
+                            "service": svc_name,
                             "login": payload.get("login", ""),
                             "issues": issues,
                             "payload": payload
@@ -322,6 +328,7 @@ class SecurityDashboardScreen(QWidget):
         for type_, msg in item["issues"]:
             color = "#e74c3c" if type_ in ("breached", "weak") else "#f39c12"
             tag = QLabel(msg)
+            tag.is_tag = True # Mark as tag to protect colors during theme update
             tag.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
             tag.setStyleSheet(f"color: {color}; border: 1px solid {color}; border-radius: 4px; padding: 2px 6px; background: transparent;")
             tag_layout.addWidget(tag)
@@ -378,7 +385,94 @@ class SecurityDashboardScreen(QWidget):
 
     def apply_theme(self, theme_name):
         self.colors = get_theme_colors(theme_name)
-        # We need to refresh the UI colors manually for some elements
+        self.is_dark = self.colors['bg'] == "#121212"
+        
+        # 1. Update main background
         self.setStyleSheet(f"background-color: {self.colors['bg']};")
-        # In a real app, we'd iterate and update styles, 
-        # but the controller will re-create this view anyway based on main_window logic
+        
+        # 2. Update Header
+        self.findChild(QLabel).setStyleSheet(f"color: {self.colors['fg']}; background: transparent;")
+        self.audit_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {self.colors['button_bg']};
+                color: white;
+                border-radius: 8px;
+            }}
+        """)
+        
+        # 3. Update Score Container
+        # Get current score color to preserve it
+        score_text = self.score_val.text().replace("%", "")
+        try:
+            safe_pct = int(score_text)
+            if safe_pct >= 90: color = "#2ecc71"
+            elif safe_pct >= 70: color = "#f1c40f"
+            else: color = "#e74c3c"
+        except:
+            color = self.colors['button_bg']
+
+        self.score_container.setStyleSheet(f"""
+            QFrame {{
+                background-color: {self.colors['bg_card']};
+                border: 4px solid {color};
+                border-radius: 80px;
+            }}
+        """)
+        self.score_val.setStyleSheet(f"color: {color}; border: none; background: transparent;")
+        
+        # 4. Update Stat Cards
+        for card in [self.card_total, self.card_breached, self.card_weak, self.card_reused]:
+            card.setStyleSheet(f"""
+                QFrame {{
+                    background-color: {self.colors['bg_card']};
+                    border: 1px solid {self.colors['border']};
+                    border-radius: 12px;
+                }}
+            """)
+            # Update title labels inside cards
+            for lbl in card.findChildren(QLabel):
+                if lbl.objectName() != "value":
+                    lbl.setStyleSheet(f"color: {self.colors['fg_secondary']}; border: none; background: transparent;")
+
+        # 5. Update Progress Bar
+        self.pbar.setStyleSheet(f"""
+            QProgressBar {{
+                background-color: {self.colors['bg_secondary']};
+                border: none;
+                border-radius: 4px;
+            }}
+            QProgressBar::chunk {{
+                background-color: {self.colors['button_bg']};
+                border-radius: 4px;
+            }}
+        """)
+        self.progress_lbl.setStyleSheet(f"color: {self.colors['fg_secondary']};")
+
+        # 6. Update List Label
+        # Find the label that says "Critical Security Issues"
+        for lbl in self.findChildren(QLabel):
+            if lbl.text() == "Critical Security Issues":
+                lbl.setStyleSheet(f"color: {self.colors['fg']}; margin-top: 10px;")
+        
+        # 7. Refresh the list items
+        # To be safe, we just clear and let the user re-audit or we could iterate
+        # Iterating is better for UX
+        for i in range(self.list_layout.count()):
+            item = self.list_layout.itemAt(i)
+            if item and item.widget():
+                row = item.widget()
+                if isinstance(row, QFrame):
+                    row.setStyleSheet(f"""
+                        QFrame {{
+                            background-color: {self.colors['bg_secondary']};
+                            border: 1px solid {self.colors['border']};
+                            border-radius: 8px;
+                        }}
+                    """)
+                    for lbl in row.findChildren(QLabel):
+                        # Don't touch issue tags which have their own color logic
+                        if not hasattr(lbl, "is_tag"): 
+                             if lbl.font().bold():
+                                 lbl.setStyleSheet(f"color: {self.colors['fg']}; border: none; background: transparent;")
+                             else:
+                                 lbl.setStyleSheet(f"color: {self.colors['fg_secondary']}; border: none; background: transparent;")
