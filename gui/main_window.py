@@ -64,7 +64,7 @@ class VaultGUI(QMainWindow):
         
         # Set app icon
         from core.app_context import get_resource_path
-        icon_path = get_resource_path("assets/app_icon.png")
+        icon_path = get_resource_path("assets/app_icon_sharp.png")
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
 

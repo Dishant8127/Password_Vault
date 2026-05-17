@@ -59,14 +59,26 @@ from gui.modern_dialogs import show_warning
 def main():
     app = QApplication(sys.argv)
     
-    # Set Global Application Icon (Title Bar Icon)
+    # Set Global Application Icon (Title Bar + Taskbar)
     from core.app_context import get_resource_path
-    icon_path = get_resource_path("assets/app_icon.png")
-    if os.path.exists(icon_path):
-        app.setWindowIcon(QIcon(icon_path))
+    # Prefer .ico (multi-size) → looks sharp at all DPIs on Windows
+    ico_path = get_resource_path("assets/app_icon.ico")
+    png_path = get_resource_path("assets/app_icon_sharp.png")
+    if os.path.exists(ico_path):
+        app_icon = QIcon(ico_path)
+    elif os.path.exists(png_path):
+        app_icon = QIcon(png_path)
+    else:
+        app_icon = QIcon()
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
 
-    # Try to set DPI awareness for Windows
+    # Try to set DPI awareness and AppUserModelID for Windows
     try:
+        # Changed ID to V2 to force Windows to refresh the taskbar icon cache
+        myappid = 'Dishant8127.PasswordVault.VaultApp.V2'
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
+        
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:
         try:
@@ -135,14 +147,9 @@ def main():
     from gui.onboarding import OnboardingScreen
 
     main_container = QMainWindow()
-    # Set app icon for the container
-    icon_path = get_resource_path("assets/app_icon.png")
-    if os.path.exists(icon_path):
-        main_container.setWindowIcon(QIcon(icon_path))
-    else:
-        # Fallback to current directory icon if it exists
-        if os.path.exists("icon.png"):
-            main_container.setWindowIcon(QIcon("icon.png"))
+    # Set app icon for the container — use the same sharp icon
+    if not app_icon.isNull():
+        main_container.setWindowIcon(app_icon)
 
     salt = load_salt()
     wrong_attempts = 0

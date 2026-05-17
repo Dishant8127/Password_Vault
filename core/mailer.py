@@ -19,9 +19,9 @@ SMTP_CONFIG = {
     "to_email": "" 
 }
 
-def is_email_configured():
+def is_email_configured(fernet=None):
     db_email = get_alert_email()
-    smtp_user, smtp_pass = get_smtp_credentials()
+    smtp_user, smtp_pass = get_smtp_credentials(fernet)
     
     has_sender = bool(smtp_user and smtp_pass)
     has_recipient = bool(db_email or SMTP_CONFIG["to_email"])
@@ -54,19 +54,8 @@ def _send_async(subject, body, is_html=False, target_email=None, fernet=None, fa
 
         if is_html:
             msg.attach(MIMEText(body, 'html'))
-            
-            try:
-                logo_path = get_resource_path("assets/logo.png")
-                if os.path.exists(logo_path):
-                    with open(logo_path, "rb") as f:
-                        logo = MIMEImage(f.read())
-                        logo.add_header("Content-ID", "<logo>")
-                        logo.add_header("Content-Disposition", "inline", filename="logo.png")
-                        msg.attach(logo)
-            except Exception as e:
-                print(f"Warning: Could not attach logo: {e}")
-
         else:
+
             msg.attach(MIMEText(body, 'plain'))
 
         # ── Retry Loop for Stability ──────────────────────────────
@@ -75,31 +64,50 @@ def _send_async(subject, body, is_html=False, target_email=None, fernet=None, fa
         
         for attempt in range(max_retries):
             try:
-                host = SMTP_CONFIG['host']
-                port = int(SMTP_CONFIG['port'])
+                host = "smtp.gmail.com"
                 
-                if port == 465:
-                    server = smtplib.SMTP_SSL(host, port, timeout=25)
-                else:
-                    server = smtplib.SMTP(host, port, timeout=25)
+                # Priority: Try Port 465 (SSL) first as it's usually faster and less blocked
+                try:
+                    server = smtplib.SMTP_SSL(host, 465, timeout=12)
+                except Exception:
+                    # Fallback to Port 587 (TLS) if 465 fails
+                    server = smtplib.SMTP(host, 587, timeout=12)
                     server.starttls()
                 
-                server.login(smtp_user.strip(), smtp_pass.replace(" ", "").strip())
+                # Clean credentials
+                u = smtp_user.strip()
+                p = smtp_pass.replace(" ", "").strip()
+                
+                server.login(u, p)
                 server.send_message(msg)
                 server.quit()
                 return # Success!
+            except smtplib.SMTPAuthenticationError as e:
+                # Auth errors should not be retried to avoid IP bans
+                last_err = e
+                break
             except Exception as e:
                 last_err = e
                 if attempt < max_retries - 1:
-                    time.sleep(2)
+                    time.sleep(1) # Faster retry
                 continue
         
-        # If all retries fail, raise the last error to be caught by the outer block
+        # If all retries fail, raise the last error
         if last_err:
             raise last_err
 
     except Exception as e:
-        print(f"❌ Email Failed: {e}")
+        import traceback
+        import os
+        try:
+            with open("email_error.log", "w", encoding="utf-8") as f:
+                f.write(f"Email Failed Exception: {type(e)}\n")
+                f.write(f"Message: {e}\n")
+                f.write(traceback.format_exc())
+            print("❌ Email Failed: See email_error.log for details")
+        except Exception:
+            pass
+        
         if failed_callback:
             err_msg = str(e)
             if "535" in err_msg:
@@ -111,7 +119,7 @@ def send_security_alert(event_type, device_info, ip_address, is_new_device=False
     Send security alert email.
     Spawns a thread to avoid blocking the UI/Login.
     """
-    if not is_email_configured():
+    if not is_email_configured(fernet):
         return
 
     timestamp = datetime.now().strftime("%d %b %Y, %I:%M %p")
@@ -149,9 +157,7 @@ def send_security_alert(event_type, device_info, ip_address, is_new_device=False
             
             <!-- Header with Brand Gradient (Cyan/Blue) -->
             <div style="background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%); padding: 40px 0; text-align: center;">
-                <div style="margin: 0 auto 15px auto;">
-                    <img src="cid:logo" width="72" height="72" style="border-radius:16px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);" alt="Password_Vault" />
-                </div>
+                <div style="font-size: 50px; margin-bottom: 15px;">🛡️</div>
                 <h1 style="color: #ffffff; margin: 0; font-size: 26px; font-weight: 700; letter-spacing: 0.5px; text-shadow: 0 1px 2px rgba(0,0,0,0.1);">Password_Vault</h1>
             </div>
 
@@ -229,7 +235,7 @@ def send_verification_email(target_email, code, fernet=None):
     """
     Send verification OTP to a new email address.
     """
-    if not is_email_configured():
+    if not is_email_configured(fernet):
         print("Mocker: Email sending disabled. Code would be:", code)
         return
 
@@ -247,9 +253,7 @@ def send_verification_email(target_email, code, fernet=None):
             
             <!-- Header with Brand Gradient (Cyan/Blue) -->
             <div style="background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%); padding: 40px 0; text-align: center;">
-                <div style="margin: 0 auto 15px auto;">
-                    <img src="cid:logo" width="72" height="72" style="border-radius:16px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);" alt="Password_Vault" />
-                </div>
+                <div style="font-size: 50px; margin-bottom: 15px;">🛡️</div>
                 <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 600; text-shadow: 0 1px 2px rgba(0,0,0,0.1);">Verify Email</h1>
             </div>
 

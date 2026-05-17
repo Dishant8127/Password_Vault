@@ -1,9 +1,68 @@
 import time
 import threading
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-                             QPushButton, QFrame, QScrollArea, QProgressBar)
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QSize
-from PyQt6.QtGui import QFont, QIcon, QColor
+                             QPushButton, QFrame, QScrollArea, QProgressBar, QGridLayout)
+from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QSize, QVariantAnimation, QRectF
+from PyQt6.QtGui import QFont, QIcon, QColor, QPainter, QPen
+
+class HealthScoreRing(QWidget):
+    def __init__(self, parent=None, colors=None):
+        super().__init__(parent)
+        self.colors = colors
+        self.setFixedSize(160, 160)
+        self._score = 0
+        self._animated_score = 0
+        
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(1500)
+        self.anim.valueChanged.connect(self._on_anim_step)
+        
+    def set_colors(self, colors):
+        self.colors = colors
+        self.update()
+        
+    def set_score(self, score):
+        self._score = score
+        self.anim.setStartValue(self._animated_score)
+        self.anim.setEndValue(score)
+        self.anim.start()
+        
+    def _on_anim_step(self, val):
+        self._animated_score = val
+        self.update()
+        
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        
+        rect = QRectF(15, 15, self.width()-30, self.height()-30)
+        
+        bg_color = QColor(self.colors.get('bg_secondary', '#333333'))
+        pen_bg = QPen(bg_color, 12, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen_bg)
+        painter.drawArc(rect, 0, 360 * 16)
+        
+        if self._animated_score >= 90: color = QColor("#2ecc71")
+        elif self._animated_score >= 70: color = QColor("#f39c12")
+        else: color = QColor("#e74c3c")
+        
+        pen_fg = QPen(color, 12, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen_fg)
+        
+        span_angle = int((self._animated_score / 100.0) * -360 * 16)
+        painter.drawArc(rect, 90 * 16, span_angle)
+        
+        painter.setPen(color)
+        font = QFont("Segoe UI", 28, QFont.Weight.Bold)
+        painter.setFont(font)
+        text_rect = QRectF(rect.x(), rect.y() - 5, rect.width(), rect.height())
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, f"{int(self._animated_score)}%")
+        
+        painter.setPen(QColor(self.colors.get('fg_secondary', '#888888')))
+        sub_font = QFont("Segoe UI", 9)
+        painter.setFont(sub_font)
+        sub_rect = QRectF(10, self.height()//2 + 20, self.width()-20, 20)
+        painter.drawText(sub_rect, Qt.AlignmentFlag.AlignCenter, "Health")
 
 from gui.theme import get_theme_colors
 from gui.components.buttons import ModernButton
@@ -55,59 +114,49 @@ class SecurityDashboardScreen(QWidget):
             command=self.start_audit,
             bg_color=self.colors['button_bg'],
             hover_color=self.colors['button_hover'],
-            width=220, height=45
+            width=240, height=45
         )
+        self.audit_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00E5FF, stop:1 #7000FF);
+                color: white;
+                border-radius: 8px;
+                font-weight: bold;
+                font-size: 14px;
+            }}
+            QPushButton:hover {{
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00b8cc, stop:1 #5a00cc);
+            }}
+        """)
         header_layout.addWidget(self.audit_btn)
         self.main_layout.addLayout(header_layout)
 
-        # ── Health Score Area ───────────────────────────────────
-        health_layout = QHBoxLayout()
-        health_layout.setContentsMargins(10, 0, 10, 10)
+        # ── Dashboard Top Section (Ring + Cards) ────────────────
+        top_section = QHBoxLayout()
+        top_section.setSpacing(30)
         
-        self.score_container = QFrame()
-        self.score_container.setFixedSize(160, 160)
-        self.score_container.setStyleSheet(f"""
-            QFrame {{
-                background-color: {self.colors['bg_card']};
-                border: 2px solid {self.colors['button_bg']};
-                border-radius: 80px;
-            }}
-        """)
-        score_vbox = QVBoxLayout(self.score_container)
-        self.score_val = QLabel("0%")
-        self.score_val.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.score_val.setFont(QFont("Segoe UI", 32, QFont.Weight.Bold))
-        self.score_val.setStyleSheet(f"color: {self.colors['button_bg']}; border: none; background: transparent;")
-        score_vbox.addWidget(self.score_val)
+        self.health_ring = HealthScoreRing(self, self.colors)
+        top_section.addWidget(self.health_ring)
         
-        score_lbl = QLabel("Health Score")
-        score_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        score_lbl.setFont(QFont("Segoe UI", 9))
-        score_lbl.setStyleSheet(f"color: {self.colors['fg_secondary']}; border: none; background: transparent;")
-        score_vbox.addWidget(score_lbl)
-        
-        health_layout.addStretch()
-        health_layout.addWidget(self.score_container)
-        health_layout.addStretch()
-        
-        self.main_layout.addLayout(health_layout)
-
-        # ── Summary Cards ───────────────────────────────────────
-        cards_layout = QHBoxLayout()
+        cards_layout = QGridLayout()
         cards_layout.setSpacing(15)
         
-        self.card_total = self._create_stat_card("Total Items", "0", "#00E5FF")
-        self.card_breached = self._create_stat_card("Breached", "0", "#FF5252")
-        self.card_weak = self._create_stat_card("Weak", "0", "#FFAB40")
-        self.card_reused = self._create_stat_card("Reused", "0", "#E040FB")
+        self.card_total = self._create_stat_card("Total Items", "0", "🔑", "#00E5FF")
+        self.card_breached = self._create_stat_card("Breached", "0", "🔓", "#2ecc71")
+        self.card_weak = self._create_stat_card("Weak", "0", "💪", "#2ecc71")
+        self.card_reused = self._create_stat_card("Reused", "0", "🔄", "#2ecc71")
         
-        cards_layout.addWidget(self.card_total)
-        cards_layout.addWidget(self.card_breached)
-        cards_layout.addWidget(self.card_weak)
-        cards_layout.addWidget(self.card_reused)
-        self.main_layout.addLayout(cards_layout)
+        cards_layout.addWidget(self.card_total, 0, 0)
+        cards_layout.addWidget(self.card_breached, 0, 1)
+        cards_layout.addWidget(self.card_weak, 1, 0)
+        cards_layout.addWidget(self.card_reused, 1, 1)
+        
+        top_section.addLayout(cards_layout)
+        top_section.setStretchFactor(cards_layout, 1)
+        
+        self.main_layout.addLayout(top_section)
 
-        # ── Progress Bar (Hidden by default) ────────────────────
+        # ── Progress Bar ────────────────────────────────────────
         self.progress_container = QWidget()
         self.progress_layout = QVBoxLayout(self.progress_container)
         self.progress_layout.setContentsMargins(0, 10, 0, 10)
@@ -126,7 +175,7 @@ class SecurityDashboardScreen(QWidget):
                 border-radius: 4px;
             }}
             QProgressBar::chunk {{
-                background-color: {self.colors['button_bg']};
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00E5FF, stop:1 #7000FF);
                 border-radius: 4px;
             }}
         """)
@@ -134,12 +183,26 @@ class SecurityDashboardScreen(QWidget):
         self.progress_container.hide()
         self.main_layout.addWidget(self.progress_container)
 
-        # ── Risky Items List ────────────────────────────────────
-        list_lbl = QLabel("Critical Security Issues")
-        list_lbl.setFont(QFont("Segoe UI", 14, QFont.Weight.Bold))
-        list_lbl.setStyleSheet(f"color: {self.colors['fg']}; margin-top: 10px;")
-        self.main_layout.addWidget(list_lbl)
+        # ── Risky Items Header ──────────────────────────────────
+        header_widget = QWidget()
+        header_vbox = QVBoxLayout(header_widget)
+        header_vbox.setContentsMargins(0, 10, 0, 0)
+        header_vbox.setSpacing(4)
         
+        list_lbl = QLabel("Critical Security Issues")
+        list_lbl.setObjectName("section_header")
+        list_lbl.setFont(QFont("Segoe UI", 14, QFont.Weight.Bold))
+        list_lbl.setStyleSheet(f"color: {self.colors['fg']};")
+        header_vbox.addWidget(list_lbl)
+        
+        underline = QFrame()
+        underline.setFixedHeight(3)
+        underline.setStyleSheet("background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00E5FF, stop:1 #7000FF); border-radius: 1px;")
+        header_vbox.addWidget(underline)
+        
+        self.main_layout.addWidget(header_widget)
+        
+        # ── Risky Items List ────────────────────────────────────
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -154,9 +217,9 @@ class SecurityDashboardScreen(QWidget):
         self.scroll.setWidget(self.list_container)
         self.main_layout.addWidget(self.scroll, 1)
 
-    def _create_stat_card(self, title, value, accent_color):
+    def _create_stat_card(self, title, value, icon, accent_color):
         card = QFrame()
-        card.setMinimumHeight(120)
+        card.setMinimumHeight(100)
         card.setStyleSheet(f"""
             QFrame {{
                 background-color: {self.colors['bg_card']};
@@ -165,16 +228,26 @@ class SecurityDashboardScreen(QWidget):
             }}
         """)
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setContentsMargins(20, 15, 20, 15)
+        layout.setSpacing(5)
+        
+        top_layout = QHBoxLayout()
+        icon_lbl = QLabel(icon)
+        icon_lbl.setFont(QFont("Segoe UI", 16))
+        icon_lbl.setStyleSheet("border: none; background: transparent;")
+        top_layout.addWidget(icon_lbl)
+        top_layout.addStretch()
         
         val_lbl = QLabel(value)
         val_lbl.setObjectName("value")
-        val_lbl.setFont(QFont("Segoe UI", 28, QFont.Weight.Bold))
+        val_lbl.setFont(QFont("Segoe UI", 24, QFont.Weight.Bold))
         val_lbl.setStyleSheet(f"color: {accent_color}; border: none; background: transparent;")
-        layout.addWidget(val_lbl)
+        top_layout.addWidget(val_lbl)
+        
+        layout.addLayout(top_layout)
         
         tit_lbl = QLabel(title)
-        tit_lbl.setFont(QFont("Segoe UI", 10))
+        tit_lbl.setFont(QFont("Segoe UI", 11))
         tit_lbl.setStyleSheet(f"color: {self.colors['fg_secondary']}; border: none; background: transparent;")
         layout.addWidget(tit_lbl)
         
@@ -273,30 +346,31 @@ class SecurityDashboardScreen(QWidget):
         self.progress_lbl.setText(f"Auditing item {current} of {total}...")
 
     def _update_summary(self, stats):
+        def update_card(card, value, is_good):
+            color = "#2ecc71" if is_good else "#e74c3c"
+            if value > 0 and card == self.card_weak:
+                color = "#f39c12" # Orange for weak
+            
+            lbl = card.findChild(QLabel, "value")
+            lbl.setText(str(value))
+            lbl.setStyleSheet(f"color: {color}; border: none; background: transparent;")
+
+        # Total is always cyan
         self.card_total.findChild(QLabel, "value").setText(str(stats["total"]))
-        self.card_breached.findChild(QLabel, "value").setText(str(stats["breached"]))
-        self.card_weak.findChild(QLabel, "value").setText(str(stats["weak"]))
-        self.card_reused.findChild(QLabel, "value").setText(str(stats["reused"]))
+        self.card_total.findChild(QLabel, "value").setStyleSheet(f"color: #00E5FF; border: none; background: transparent;")
+        
+        update_card(self.card_breached, stats["breached"], is_good=(stats["breached"]==0))
+        update_card(self.card_weak, stats["weak"], is_good=(stats["weak"]==0))
+        update_card(self.card_reused, stats["reused"], is_good=(stats["reused"]==0))
         
         # Calculate Health Score
         if stats["total"] > 0:
             risky = stats["breached"] + stats["weak"] + stats["reused"]
             safe_pct = max(0, int(((stats["total"] - risky) / stats["total"]) * 100))
-            self.score_val.setText(f"{safe_pct}%")
+        else:
+            safe_pct = 100
             
-            # Dynamic color for score
-            if safe_pct >= 90: color = "#2ecc71"
-            elif safe_pct >= 70: color = "#f1c40f"
-            else: color = "#e74c3c"
-            
-            self.score_val.setStyleSheet(f"color: {color}; border: none; background: transparent;")
-            self.score_container.setStyleSheet(f"""
-                QFrame {{
-                    background-color: {self.colors['bg_card']};
-                    border: 4px solid {color};
-                    border-radius: 80px;
-                }}
-            """)
+        self.health_ring.set_score(safe_pct)
 
     def _add_risky_item(self, item):
         row = QFrame()
@@ -377,11 +451,30 @@ class SecurityDashboardScreen(QWidget):
         self.progress_container.hide()
         
         if self.list_layout.count() <= 1:
-            # Add a "All Good" message if nothing found
-            lbl = QLabel("✨ No security issues found. Great job!")
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl.setStyleSheet(f"color: {self.colors['fg_secondary']}; margin-top: 40px;")
-            self.list_layout.insertWidget(0, lbl)
+            # Add a Celebration State
+            celebration_container = QWidget()
+            celebration_layout = QVBoxLayout(celebration_container)
+            celebration_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            
+            shield_lbl = QLabel("🛡️")
+            shield_lbl.setFont(QFont("Segoe UI", 48))
+            shield_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            shield_lbl.setStyleSheet("background: transparent; border: none;")
+            celebration_layout.addWidget(shield_lbl)
+            
+            text_lbl = QLabel("Your vault is secure!")
+            text_lbl.setFont(QFont("Segoe UI", 16, QFont.Weight.Bold))
+            text_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            text_lbl.setStyleSheet(f"color: #2ecc71; background: transparent; border: none;")
+            celebration_layout.addWidget(text_lbl)
+            
+            sub_lbl = QLabel("No critical security issues found.")
+            sub_lbl.setFont(QFont("Segoe UI", 10))
+            sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            sub_lbl.setStyleSheet(f"color: {self.colors['fg_secondary']}; background: transparent; border: none; margin-bottom: 20px;")
+            celebration_layout.addWidget(sub_lbl)
+            
+            self.list_layout.insertWidget(0, celebration_container)
 
     def apply_theme(self, theme_name):
         self.colors = get_theme_colors(theme_name)
@@ -392,34 +485,11 @@ class SecurityDashboardScreen(QWidget):
         
         # 2. Update Header
         self.findChild(QLabel).setStyleSheet(f"color: {self.colors['fg']}; background: transparent;")
-        self.audit_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {self.colors['button_bg']};
-                color: white;
-                border-radius: 8px;
-            }}
-        """)
         
-        # 3. Update Score Container
-        # Get current score color to preserve it
-        score_text = self.score_val.text().replace("%", "")
-        try:
-            safe_pct = int(score_text)
-            if safe_pct >= 90: color = "#2ecc71"
-            elif safe_pct >= 70: color = "#f1c40f"
-            else: color = "#e74c3c"
-        except:
-            color = self.colors['button_bg']
-
-        self.score_container.setStyleSheet(f"""
-            QFrame {{
-                background-color: {self.colors['bg_card']};
-                border: 4px solid {color};
-                border-radius: 80px;
-            }}
-        """)
-        self.score_val.setStyleSheet(f"color: {color}; border: none; background: transparent;")
-        
+        # 3. Update Health Ring
+        if hasattr(self, 'health_ring'):
+            self.health_ring.set_colors(self.colors)
+            
         # 4. Update Stat Cards
         for card in [self.card_total, self.card_breached, self.card_weak, self.card_reused]:
             card.setStyleSheet(f"""
@@ -429,9 +499,9 @@ class SecurityDashboardScreen(QWidget):
                     border-radius: 12px;
                 }}
             """)
-            # Update title labels inside cards
             for lbl in card.findChildren(QLabel):
-                if lbl.objectName() != "value":
+                # Don't touch value or icon labels (icons are length 1/2)
+                if lbl.objectName() != "value" and len(lbl.text()) > 3:
                     lbl.setStyleSheet(f"color: {self.colors['fg_secondary']}; border: none; background: transparent;")
 
         # 5. Update Progress Bar
@@ -442,21 +512,18 @@ class SecurityDashboardScreen(QWidget):
                 border-radius: 4px;
             }}
             QProgressBar::chunk {{
-                background-color: {self.colors['button_bg']};
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00E5FF, stop:1 #7000FF);
                 border-radius: 4px;
             }}
         """)
         self.progress_lbl.setStyleSheet(f"color: {self.colors['fg_secondary']};")
 
         # 6. Update List Label
-        # Find the label that says "Critical Security Issues"
         for lbl in self.findChildren(QLabel):
-            if lbl.text() == "Critical Security Issues":
-                lbl.setStyleSheet(f"color: {self.colors['fg']}; margin-top: 10px;")
+            if lbl.objectName() == "section_header":
+                lbl.setStyleSheet(f"color: {self.colors['fg']};")
         
         # 7. Refresh the list items
-        # To be safe, we just clear and let the user re-audit or we could iterate
-        # Iterating is better for UX
         for i in range(self.list_layout.count()):
             item = self.list_layout.itemAt(i)
             if item and item.widget():
@@ -470,7 +537,6 @@ class SecurityDashboardScreen(QWidget):
                         }}
                     """)
                     for lbl in row.findChildren(QLabel):
-                        # Don't touch issue tags which have their own color logic
                         if not hasattr(lbl, "is_tag"): 
                              if lbl.font().bold():
                                  lbl.setStyleSheet(f"color: {self.colors['fg']}; border: none; background: transparent;")
