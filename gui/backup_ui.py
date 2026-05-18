@@ -155,3 +155,41 @@ def gui_import(root_window, fernet, controller=None):
             "warning",
             duration=4000
         )
+
+
+def gui_csv_import(root_window, fernet, controller=None):
+    """Import from Chrome / Firefox / Bitwarden CSV export."""
+    infile, _ = QFileDialog.getOpenFileName(
+        root_window,
+        "Import from Browser / Bitwarden",
+        "",
+        "CSV files (*.csv)"
+    )
+    if not infile:
+        return
+
+    try:
+        from core.csv_import import import_csv
+        count, fmt = import_csv(fernet, infile, fake=getattr(controller, 'fake_mode', False))
+
+        if controller:
+            controller.data_stale = True
+            refresh_list(controller)
+
+        fmt_names = {"chrome": "Chrome", "firefox": "Firefox", "bitwarden": "Bitwarden"}
+        label = fmt_names.get(fmt, fmt.title())
+        show_toast(
+            root_window,
+            f"✅ Imported {count} entries from {label}",
+            "success",
+            duration=3500
+        )
+    except ValueError as e:
+        show_toast(root_window, f"❌ {e}", "warning", duration=5000)
+    except Exception as e:
+        show_toast(
+            root_window,
+            f"❌ CSV import failed: {str(e)[:60]}",
+            "warning",
+            duration=4000
+        )

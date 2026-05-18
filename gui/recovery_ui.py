@@ -9,7 +9,7 @@ from core.otp import generate_recovery_codes
 from core.database import save_recovery_codes, load_security_value
 from core.recovery_pdf import export_recovery_codes_pdf
 from gui.theme import get_theme, get_theme_colors
-from gui.components.buttons import ModernButton
+from gui.components.buttons import ModernButton, ModernCheckbutton
 
 
 def regenerate_recovery_codes(controller):
@@ -232,18 +232,8 @@ class RecoveryCodesDialog(QDialog):
         footer_layout.addLayout(actions_row)
         footer_layout.addSpacing(15)
         
-        self.chk_confirm = QCheckBox("I have printed or saved these codes securely.")
+        self.chk_confirm = ModernCheckbutton(self, text="I have printed or saved these codes securely.")
         self.chk_confirm.setFont(QFont("Segoe UI", 10))
-        self.chk_confirm.setStyleSheet(f"""
-            QCheckBox {{
-                color: {self.colors['fg']};
-                background: transparent;
-            }}
-            QCheckBox::indicator {{
-                width: 18px;
-                height: 18px;
-            }}
-        """)
         self.chk_confirm.toggled.connect(self._check_status)
         footer_layout.addWidget(self.chk_confirm)
         footer_layout.addSpacing(15)
@@ -292,7 +282,7 @@ class RecoveryCodesDialog(QDialog):
         out, _ = QFileDialog.getSaveFileName(
             self,
             "Save Recovery Codes PDF",
-            "",
+            "vault-recovery.pdf",
             "PDF file (*.pdf)"
         )
         if out:
@@ -303,7 +293,7 @@ class RecoveryCodesDialog(QDialog):
                 "Protect Your PDF",
                 "Set a password to encrypt this document:",
                 password=True,
-                ok_label="Encrypt & Download",
+                ok_label="Encrypt && Download",
                 placeholder="Choose a strong password"
             )
             if pdf_pwd:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                              QFrame, QGridLayout, QSizePolicy, QGraphicsDropShadowEffect)
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPropertyAnimation, QEasingCurve, QRectF
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPropertyAnimation, QEasingCurve, QRectF, QPointF
 from PyQt6.QtGui import QFont, QColor, QCursor, QPixmap, QPainter, QLinearGradient, QPainterPath
 
 from core.database import fetch_all_entries
@@ -75,7 +75,8 @@ def get_dashboard_stats(fernet, fake_mode=False):
             old_passwords += 1
 
     reused_count = sum(count for count in password_hashes.values() if count > 1)
-    last_backup = get_last_backup_time()
+    # Decoy vault: backup is intentionally disabled — don't call get_last_backup_time()
+    last_backup = "N/A" if fake_mode else get_last_backup_time()
     return {
         "total_passwords": total_passwords,
         "weak_passwords": weak_passwords,
@@ -121,6 +122,8 @@ def calculate_security_health(total, weak):
 # Stat Card — Premium glassmorphism with per-card accent gradient top-border
 # ─────────────────────────────────────────────────────────────────────────────
 class StatCard(QFrame):
+    clicked = pyqtSignal(str)
+
     def __init__(self, parent=None, card_data=None, theme_colors=None):
         super().__init__(parent)
         self.card_data = card_data
@@ -128,6 +131,7 @@ class StatCard(QFrame):
         self.current_val = 0
         self.target_val = card_data["value"]
         self.is_dark = theme_colors.get('bg') == "#121212"
+        self._count_anim_id = 0  # track animation generation
 
         self._accent = card_data["color"]
         self._accent2 = card_data.get("color2", self._accent)
@@ -136,11 +140,11 @@ class StatCard(QFrame):
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
 
         # Drop shadow
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(22)
-        shadow.setOffset(0, 4)
-        shadow.setColor(QColor(0, 0, 0, 55 if self.is_dark else 25))
-        self.setGraphicsEffect(shadow)
+        self._shadow = QGraphicsDropShadowEffect(self)
+        self._shadow.setBlurRadius(22)
+        self._shadow.setOffset(0, 4)
+        self._shadow.setColor(QColor(0, 0, 0, 55 if self.is_dark else 25))
+        self.setGraphicsEffect(self._shadow)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 28, 24, 24)
@@ -177,6 +181,15 @@ class StatCard(QFrame):
         self.title_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.title_lbl)
 
+        # Shadow animations
+        self._blur_anim = QPropertyAnimation(self._shadow, b"blurRadius")
+        self._blur_anim.setDuration(200)
+        self._blur_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self._offset_anim = QPropertyAnimation(self._shadow, b"yOffset")
+        self._offset_anim.setDuration(200)
+        self._offset_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
     def _apply_style(self, hovered=False):
         is_dark = self.theme_colors.get('bg') == "#121212"
         if is_dark:
@@ -206,19 +219,33 @@ class StatCard(QFrame):
         self.target_val = val_str
         if self.target_val.isdigit():
             self.current_val = 0
-            self._animate_count()
+            self._count_anim_id += 1
+            self._run_count_up(int(self.target_val), self._count_anim_id, 0, 500)
         else:
             self.value_lbl.setText(self.target_val)
             self._update_subtitle()
 
-    def _animate_count(self):
-        target = int(self.target_val)
-        if self.current_val < target:
-            step = max(1, int((target - self.current_val) / 8))
-            self.current_val = min(self.current_val + step, target)
-            self.value_lbl.setText(str(self.current_val))
-            QTimer.singleShot(28, self._animate_count)
-        self._update_subtitle()
+    def _run_count_up(self, target, anim_id, elapsed_ms, duration_ms):
+        """Ease-out count-up: decelerates as it approaches target."""
+        if anim_id != self._count_anim_id:
+            return  # cancelled by a newer animation
+        if target == 0:
+            self.value_lbl.setText("0")
+            self._update_subtitle()
+            return
+        # Ease-out progress: t goes 0→1, output eased
+        t = min(1.0, elapsed_ms / duration_ms)
+        eased = 1.0 - (1.0 - t) ** 3  # cubic ease-out
+        display = int(eased * target)
+        self.value_lbl.setText(str(display))
+        if t < 1.0:
+            interval = 16  # ~60fps
+            QTimer.singleShot(interval, lambda: self._run_count_up(
+                target, anim_id, elapsed_ms + interval, duration_ms
+            ))
+        else:
+            self.value_lbl.setText(str(target))
+            self._update_subtitle()
 
     def _update_subtitle(self):
         if self.card_data.get("empty_msg") and self.target_val == "0":
@@ -232,11 +259,34 @@ class StatCard(QFrame):
 
     def enterEvent(self, event):
         self._apply_style(hovered=True)
+        # Animate shadow lift
+        self._blur_anim.stop()
+        self._blur_anim.setStartValue(int(self._shadow.blurRadius()))
+        self._blur_anim.setEndValue(44)
+        self._blur_anim.start()
+        self._offset_anim.stop()
+        self._offset_anim.setStartValue(int(self._shadow.yOffset()))
+        self._offset_anim.setEndValue(12)
+        self._offset_anim.start()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self._apply_style(hovered=False)
+        # Animate shadow drop
+        self._blur_anim.stop()
+        self._blur_anim.setStartValue(int(self._shadow.blurRadius()))
+        self._blur_anim.setEndValue(22)
+        self._blur_anim.start()
+        self._offset_anim.stop()
+        self._offset_anim.setStartValue(int(self._shadow.yOffset()))
+        self._offset_anim.setEndValue(4)
+        self._offset_anim.start()
         super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.card_data["title"])
+        super().mousePressEvent(event)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -333,7 +383,9 @@ class DashboardScreen(QWidget):
         self.security_health = health
 
         last_backup_str = self.stats["last_backup"]
-        if last_backup_str != "Never":
+        if last_backup_str == "N/A":
+            pass  # Decoy vault — no backup, no warning
+        elif last_backup_str != "Never":
             if "day" in last_backup_str and int(last_backup_str.split(" ")[0]) >= 7:
                 last_backup_str += " ⚠️"
         else:
@@ -349,7 +401,51 @@ class DashboardScreen(QWidget):
             if display_key in self.stat_cards:
                 self.stat_cards[display_key].set_value(str(self.stats.get(key, "0")))
 
+        # Apply dynamic color to "Last Backup" card value
+        if "Last Backup" in self.stat_cards:
+            backup_str = self.stats["last_backup"]
+            backup_color = self._backup_color(backup_str)
+            card = self.stat_cards["Last Backup"]
+            card.value_lbl.setStyleSheet(
+                f"color: {backup_color}; border: none; background: transparent;"
+            )
+
+        # Apply muted color to "Favorites" card when count is 0
+        if "Favorites" in self.stat_cards:
+            fav_count = self.stats.get("favorites", 0)
+            fav_card = self.stat_cards["Favorites"]
+            if fav_count == 0:
+                fav_card.value_lbl.setStyleSheet(
+                    "color: #6b7280; border: none; background: transparent;"
+                )
+            else:
+                fav_card.value_lbl.setStyleSheet(
+                    f"color: {fav_card._accent}; border: none; background: transparent;"
+                )
+
         self.update_recommendation_card(self.stats.get("old_passwords", 0))
+
+    def _backup_color(self, backup_str: str) -> str:
+        """Return color based on Last Backup age: green (≤1d), orange (2-7d), red (>7d/Never)."""
+        s = backup_str.lower()
+        if "n/a" in s:
+            return "#6b7280"   # grey — backup disabled in decoy mode
+        if "never" in s:
+            return "#ef4444"   # red
+        if "sec" in s or "min" in s or "hour" in s:
+            return "#22c55e"   # green — recent
+        if "day" in s:
+            try:
+                days = int(s.split("day")[0].strip().split()[-1])
+                if days <= 1:
+                    return "#22c55e"   # green
+                elif days <= 7:
+                    return "#f59e0b"   # orange
+                else:
+                    return "#ef4444"   # red
+            except Exception:
+                return "#f59e0b"
+        return "#22c55e"  # default green for unknown formats
 
     def _create_ui(self):
         self.main_layout = QVBoxLayout(self)
@@ -449,6 +545,7 @@ class DashboardScreen(QWidget):
         for i, data in enumerate(cards):
             card = StatCard(self, data, self.theme_colors)
             card.setMinimumHeight(160)
+            card.clicked.connect(self._handle_card_click)
             cards_layout.addWidget(card, i // 2, i % 2)
             self.stat_cards[data["title"]] = card
 
@@ -550,3 +647,26 @@ class DashboardScreen(QWidget):
     def _show_old_passwords(self):
         if self.controller:
             self.controller.show_old_passwords_view()
+
+    def _handle_card_click(self, title):
+        if title == "Total Passwords":
+            if self.controller:
+                self.controller.show_vault_view()
+                if "vault" in self.controller.views:
+                    self.controller.views["vault"]._set_active_filter("all")
+        elif title == "Weak Passwords":
+            if self.controller:
+                self.controller.show_vault_view()
+                if "vault" in self.controller.views:
+                    self.controller.views["vault"]._set_active_filter("weak")
+        elif title == "Favorites":
+            if self.controller:
+                self.controller.show_vault_view()
+                if "vault" in self.controller.views:
+                    self.controller.views["vault"]._set_active_filter("favorites")
+        elif title == "Last Backup":
+            if self.controller:
+                self.controller.show_settings()
+        elif "breached" in title.lower() or "security" in title.lower():
+            if self.controller:
+                self.controller.show_security_dashboard()

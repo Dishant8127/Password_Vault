@@ -455,6 +455,23 @@ def delete_entry_db(entry_id, fake: bool = False):
     conn.commit()
     conn.close()
 
+def delete_vault_entries_batch(entry_ids: list, fake: bool = False):
+    """Soft-delete multiple entries in a single transaction"""
+    if not entry_ids: return
+    from datetime import datetime, timezone
+    table = "fake_entries" if fake else "entries"
+    deleted_at = datetime.now(timezone.utc).isoformat()
+    
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    placeholders = ",".join("?" for _ in entry_ids)
+    c.execute(
+        f"UPDATE {table} SET is_deleted = 1, updated_at = ? WHERE id IN ({placeholders})",
+        [deleted_at] + entry_ids
+    )
+    conn.commit()
+    conn.close()
+
 def restore_entry_db(entry_id, fake: bool = False):
     """Restore an entry from the Recycle Bin"""
     table = "fake_entries" if fake else "entries"
@@ -639,6 +656,7 @@ def migrate_decoy_passwords_schema():
 def migrate_entries_schema():
     """
     Ensure entries and fake_entries tables have updated_at AND is_deleted columns.
+    Also creates password_history table if not present.
     """
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -652,6 +670,16 @@ def migrate_entries_schema():
 
         if "is_deleted" not in cols:
             c.execute(f"ALTER TABLE {table} ADD COLUMN is_deleted INTEGER DEFAULT 0")
+
+    # Password history table
+    c.execute("""
+        CREATE TABLE IF NOT EXISTS password_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            entry_id INTEGER NOT NULL,
+            password_enc BLOB NOT NULL,
+            changed_at TEXT NOT NULL
+        )
+    """)
 
     conn.commit()
     conn.close()
@@ -841,6 +869,142 @@ def set_notification_setting(key: str, state: bool):
     )
     conn.commit()
     conn.close()
+
+
+# =========================================================
+# 📜 PASSWORD HISTORY
+# =========================================================
+
+_HISTORY_KEEP = 5  # max entries per password
+
+def save_password_history(fernet, entry_id: int, old_password: str):
+    """
+    Encrypt and store an old password for an entry.
+    Keeps only the latest _HISTORY_KEEP entries.
+    """
+    if not old_password:
+        return
+    from core.crypto import encrypt_entry
+    from datetime import datetime, timezone
+    blob = encrypt_entry(fernet, {"password": old_password})
+    changed_at = datetime.now(timezone.utc).isoformat()
+
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(
+        "INSERT INTO password_history (entry_id, password_enc, changed_at) VALUES (?, ?, ?)",
+        (entry_id, blob, changed_at)
+    )
+    # Prune oldest beyond limit
+    c.execute(
+        """
+        DELETE FROM password_history WHERE id NOT IN (
+            SELECT id FROM password_history WHERE entry_id = ?
+            ORDER BY id DESC LIMIT ?
+        ) AND entry_id = ?
+        """,
+        (entry_id, _HISTORY_KEEP, entry_id)
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_password_history(fernet, entry_id: int) -> list:
+    """
+    Fetch and decrypt password history for an entry.
+    Returns list of dicts with 'password' and 'changed_at'.
+    """
+    from core.crypto import decrypt_entry
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(
+        "SELECT password_enc, changed_at FROM password_history WHERE entry_id = ? ORDER BY id DESC",
+        (entry_id,)
+    )
+    rows = c.fetchall()
+    conn.close()
+
+    history = []
+    for blob, changed_at in rows:
+        try:
+            data = decrypt_entry(fernet, blob)
+            history.append({
+                "password": data.get("password", ""),
+                "changed_at": changed_at,
+            })
+        except Exception:
+            continue
+    return history
+
+
+def clear_password_history(entry_id: int):
+    """Delete all history for an entry (e.g. when entry is deleted)."""
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("DELETE FROM password_history WHERE entry_id = ?", (entry_id,))
+    conn.commit()
+    conn.close()
+
+
+# =========================================================
+# 🏷️ CUSTOM CATEGORIES
+# =========================================================
+
+import json
+
+BUILTIN_CATEGORIES = [
+    "Personal", "Work", "Finance", "Social Media",
+    "Shopping", "Entertainment", "Education", "Other"
+]
+
+
+def get_custom_categories() -> list:
+    """Return user-defined custom category names."""
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("SELECT v FROM meta WHERE k = 'custom_categories'")
+    row = c.fetchone()
+    conn.close()
+    if row and row[0]:
+        try:
+            return json.loads(row[0])
+        except Exception:
+            pass
+    return []
+
+
+def save_custom_categories(cats: list):
+    """Persist user-defined category names."""
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(
+        "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
+        ('custom_categories', json.dumps(cats))
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_all_categories() -> list:
+    """Return built-in + custom categories (deduplicated, order preserved)."""
+    custom = get_custom_categories()
+    seen = set(BUILTIN_CATEGORIES)
+    extra = [c for c in custom if c not in seen]
+    return BUILTIN_CATEGORIES + extra
+
+
+# =========================================================
+# 🔒 LOCK ON MINIMIZE
+# =========================================================
+
+def get_lock_on_minimize() -> bool:
+    """Return whether the vault should lock when minimized."""
+    return get_notification_setting('lock_on_minimize', default=False)
+
+
+def set_lock_on_minimize(state: bool):
+    """Set lock-on-minimize preference."""
+    set_notification_setting('lock_on_minimize', state)
 
 
 def clear_all_sessions():

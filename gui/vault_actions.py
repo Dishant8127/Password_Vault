@@ -90,6 +90,8 @@ def refresh_list(controller):
                 filter_type = "favorites"
             elif hasattr(current_screen, 'old_btn') and current_screen.old_btn.isChecked():
                 filter_type = "old"
+            elif hasattr(current_screen, 'weak_btn') and current_screen.weak_btn.isChecked():
+                filter_type = "weak"
 
         # Strategy 2: Controller has dashboard with vault_list (legacy/alternative)
         if not vault_list and hasattr(controller, 'dashboard') and hasattr(controller.dashboard, 'vault_list'):
@@ -261,6 +263,7 @@ def edit_selected(controller):
     )
 
     dlg = AddEditDialog(controller.root_window, payload, controller.fernet)
+    dlg._entry_id = entry_id  # used by "View History" button
     dlg.exec()
     if dlg.result:
         has_changes = False
@@ -317,6 +320,16 @@ def edit_selected(controller):
                     duration=5000
                 )
         
+        # Save old password to history if it changed
+        old_password = payload.get("password", "")
+        new_password = dlg.result.get("password", "")
+        if old_password and new_password and old_password != new_password and not getattr(controller, 'fake_mode', False):
+            try:
+                from core.database import save_password_history
+                save_password_history(controller.fernet, entry_id, old_password)
+            except Exception:
+                pass
+
         update_entry_db(
             entry_id,
             controller.fernet,
@@ -445,6 +458,12 @@ class EntryDetailsDialog(QDialog):
         
         self.setWindowModality(Qt.WindowModality.ApplicationModal)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
+        
+        from gui.theme import apply_title_bar_theme
+        apply_title_bar_theme(self, self.current_theme == "dark")
+        
+        from gui.modern_dialogs import set_app_icon
+        set_app_icon(self)
         
         self._create_ui()
 
@@ -756,9 +775,9 @@ def copy_password_selected(controller):
     copy_and_clear(payload.get("password", ""))
     show_toast(
         controller.root_window,
-        f"Password copied ({CLIPBOARD_CLEAR_SEC}s)",
+        "Copied! Will clear in 15s",
         "success",
-        duration=2000
+        duration=15000
     )
 
 
@@ -771,7 +790,7 @@ def show_generated(controller):
         copy_and_clear(pwd)
         show_toast(
             controller.root_window,
-            f"✅ Password copied. Clipboard will clear in {CLIPBOARD_CLEAR_SEC}s.",
+            "Copied! Will clear in 15s",
             "success",
-            duration=3000
+            duration=15000
         )

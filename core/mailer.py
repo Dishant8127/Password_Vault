@@ -6,9 +6,44 @@ from datetime import datetime
 import threading
 import logging
 import os
+import base64
+import io
 
 from core.database import get_alert_email, get_smtp_credentials, get_user_name
 from core.app_context import get_resource_path
+
+
+# ── Cached logo (loaded once at first email send) ─────────────────────────────
+_LOGO_BYTES_CACHE = None
+_LOGO_LOADED = False
+
+def _get_logo_bytes() -> bytes:
+    """Return PNG bytes of app logo (80×80). Falls back to empty bytes."""
+    global _LOGO_BYTES_CACHE, _LOGO_LOADED
+    if _LOGO_LOADED:
+        return _LOGO_BYTES_CACHE
+    try:
+        from PIL import Image
+        logo_path = get_resource_path("assets/app_icon_sharp.png")
+        if not os.path.exists(logo_path):
+            logo_path = get_resource_path("assets/app_icon.ico")
+        img = Image.open(logo_path).convert("RGBA").resize((80, 80), Image.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        _LOGO_BYTES_CACHE = buf.getvalue()
+    except Exception:
+        _LOGO_BYTES_CACHE = b""
+    _LOGO_LOADED = True
+    return _LOGO_BYTES_CACHE
+
+
+def _logo_img_html() -> str:
+    """Return an <img> tag with the logo embedded via CID, or empty string if unavailable."""
+    data = _get_logo_bytes()
+    if data:
+        return '<img src="cid:app_logo" width="80" height="80" alt="Password Vault" style="display:block; margin: 0 auto 12px auto; border-radius: 12px;">'
+    return '<div style="font-size: 50px; margin-bottom: 15px;">&#128737;</div>'
+
 
 SMTP_CONFIG = {
     "enabled": False, 
@@ -54,8 +89,15 @@ def _send_async(subject, body, is_html=False, target_email=None, fernet=None, fa
 
         if is_html:
             msg.attach(MIMEText(body, 'html'))
+            # Check if we need to attach the inline logo
+            if 'cid:app_logo' in body:
+                logo_data = _get_logo_bytes()
+                if logo_data:
+                    img = MIMEImage(logo_data)
+                    img.add_header('Content-ID', '<app_logo>')
+                    img.add_header('Content-Disposition', 'inline')
+                    msg.attach(img)
         else:
-
             msg.attach(MIMEText(body, 'plain'))
 
         # ── Retry Loop for Stability ──────────────────────────────
@@ -157,7 +199,7 @@ def send_security_alert(event_type, device_info, ip_address, is_new_device=False
             
             <!-- Header with Brand Gradient (Cyan/Blue) -->
             <div style="background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%); padding: 40px 0; text-align: center;">
-                <div style="font-size: 50px; margin-bottom: 15px;">🛡️</div>
+                {_logo_img_html()}
                 <h1 style="color: #ffffff; margin: 0; font-size: 26px; font-weight: 700; letter-spacing: 0.5px; text-shadow: 0 1px 2px rgba(0,0,0,0.1);">Password_Vault</h1>
             </div>
 
@@ -253,7 +295,7 @@ def send_verification_email(target_email, code, fernet=None):
             
             <!-- Header with Brand Gradient (Cyan/Blue) -->
             <div style="background: linear-gradient(135deg, #06b6d4 0%, #3b82f6 100%); padding: 40px 0; text-align: center;">
-                <div style="font-size: 50px; margin-bottom: 15px;">🛡️</div>
+                {_logo_img_html()}
                 <h1 style="color: #ffffff; margin: 0; font-size: 24px; font-weight: 600; text-shadow: 0 1px 2px rgba(0,0,0,0.1);">Verify Email</h1>
             </div>
 

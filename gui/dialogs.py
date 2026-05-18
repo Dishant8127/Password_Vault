@@ -8,6 +8,7 @@ from PyQt6.QtGui import QFont, QColor, QKeyEvent, QIcon, QClipboard, QCursor
 from core.utils import generate_password, password_strength_score, copy_and_clear, set_app_icon
 from core.config import DEFAULT_PWD_LENGTH, CLIPBOARD_CLEAR_SEC
 from gui.theme import get_theme, get_theme_colors, apply_title_bar_theme
+from core.database import get_all_categories, get_custom_categories, save_custom_categories
 
 from gui.toast import show_toast
 from gui.modern_dialogs import show_error, ModernInputDialog, ModernDialog, ask_string
@@ -47,9 +48,10 @@ class AddEditDialog(QDialog):
         
         screen = QApplication.primaryScreen().geometry()
         w = min(620, int(screen.width() * 0.92))
-        h = min(860, int(screen.height() * 0.95))
+        h = min(720, int(screen.height() * 0.90))
         self.resize(w, h)
-        self.setMinimumSize(w, h)
+        self.setMinimumWidth(w)
+        self.setMaximumHeight(int(screen.height() * 0.95))
         
         set_app_icon(self)
         
@@ -95,7 +97,7 @@ class AddEditDialog(QDialog):
         self._build_generator_group()
         self._build_notes_group()
         
-        self.scroll_layout.addStretch()
+        self.scroll_layout.addStretch(1)
         self.scroll.setWidget(self.scroll_content)
         self.main_layout.addWidget(self.scroll)
         
@@ -203,6 +205,28 @@ class AddEditDialog(QDialog):
         self.toggle_btn.clicked.connect(self.toggle_password)
         pwd_layout.addWidget(self.toggle_btn)
         
+        # History button (edit mode only)
+        if self.payload:
+            self._entry_id = None  # Will be resolved in vault_actions
+            self.history_btn = QPushButton("📜 History")
+            self.history_btn.setFont(QFont("Segoe UI", 9))
+            self.history_btn.setFixedSize(90, 28)
+            self.history_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            self.history_btn.setStyleSheet(f"""
+                QPushButton {{
+                    background: transparent;
+                    color: {self.theme_colors['fg_secondary']};
+                    border: 1px solid {self.theme_colors['border']};
+                    border-radius: 5px;
+                }}
+                QPushButton:hover {{
+                    color: {self.theme_colors['button_bg']};
+                    border-color: {self.theme_colors['button_bg']};
+                }}
+            """)
+            self.history_btn.clicked.connect(self._show_password_history)
+            pwd_layout.addWidget(self.history_btn)
+
         layout.addWidget(self._make_label("Password *"), 3, 0)
         layout.addWidget(pwd_container, 3, 1)
         
@@ -246,7 +270,7 @@ class AddEditDialog(QDialog):
         lbl.setStyleSheet(f"color: {self.theme_colors['fg_secondary']}; background: transparent;")
         
         self.category_combo = QComboBox()
-        categories = ["Personal", "Work", "Finance", "Social Media", "Shopping", "Entertainment", "Education", "Other"]
+        categories = get_all_categories()
         self.category_combo.addItems(categories)
         self.category_combo.setStyleSheet(f"""
             QComboBox {{
@@ -264,7 +288,12 @@ class AddEditDialog(QDialog):
             }}
         """)
         if self.payload and self.payload.get("category"):
-            self.category_combo.setCurrentText(self.payload.get("category"))
+            idx = self.category_combo.findText(self.payload.get("category"))
+            if idx >= 0:
+                self.category_combo.setCurrentIndex(idx)
+            else:
+                self.category_combo.addItem(self.payload.get("category"))
+                self.category_combo.setCurrentText(self.payload.get("category"))
         else:
             self.category_combo.setCurrentText("Personal")
             
@@ -285,6 +314,25 @@ class AddEditDialog(QDialog):
         """)
         self.ai_badge.setVisible(False)
         combo_layout.addWidget(self.ai_badge)
+
+        # Inline "＋" button placed inside combo row (avoids grid column conflict)
+        add_cat_btn = QPushButton("＋")
+        add_cat_btn.setFixedSize(26, 26)
+        add_cat_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        add_cat_btn.setToolTip("Add custom category")
+        add_cat_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent;
+                border: 1px solid {self.theme_colors['border']};
+                color: {self.theme_colors['button_bg']};
+                border-radius: 5px;
+                font-size: 13pt;
+                padding-bottom: 2px;
+            }}
+            QPushButton:hover {{ background: rgba(0,188,212,0.12); }}
+        """)
+        add_cat_btn.clicked.connect(self._add_custom_category)
+        combo_layout.addWidget(add_cat_btn)
         combo_layout.addStretch()
         
         layout.addLayout(combo_layout, 0, 1)
@@ -437,8 +485,29 @@ class AddEditDialog(QDialog):
         self.scroll_layout.addWidget(group)
 
     def _build_notes_group(self):
-        group = QGroupBox("📝 Notes")
-        layout = QVBoxLayout(group)
+        # Header row with title + encryption badge
+        header_row = QHBoxLayout()
+        notes_title = QLabel("📝 Notes")
+        notes_title.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        notes_title.setStyleSheet(f"color: {self.theme_colors['fg']}; background: transparent;")
+        header_row.addWidget(notes_title)
+        enc_badge = QLabel("🔒 Encrypted")
+        enc_badge.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+        enc_badge.setStyleSheet("""
+            background: rgba(0,188,212,0.12); color: #00BCD4;
+            border: 1px solid #00BCD4; border-radius: 4px; padding: 1px 6px;
+        """)
+        enc_badge.setToolTip("Notes are AES-256 encrypted with your master password")
+        header_row.addWidget(enc_badge)
+        header_row.addStretch()
+
+        container = QWidget()
+        container.setStyleSheet("background: transparent;")
+        c_layout = QVBoxLayout(container)
+        c_layout.setContentsMargins(0, 0, 0, 0)
+        c_layout.setSpacing(4)
+        c_layout.addLayout(header_row)
+
         self.notes_txt = QTextEdit()
         self.notes_txt.setFont(QFont("Segoe UI", 10))
         self.notes_txt.setStyleSheet(f"""
@@ -452,8 +521,8 @@ class AddEditDialog(QDialog):
         self.notes_txt.setFixedHeight(80)
         if self.payload and self.payload.get("notes"):
             self.notes_txt.setPlainText(self.payload.get("notes"))
-        layout.addWidget(self.notes_txt)
-        self.scroll_layout.addWidget(group)
+        c_layout.addWidget(self.notes_txt)
+        self.scroll_layout.addWidget(container)
 
     def _build_buttonbox(self):
         btn_layout = QHBoxLayout()
@@ -505,6 +574,37 @@ class AddEditDialog(QDialog):
             self.category_combo.setCurrentText("Personal")
             self.category_combo.blockSignals(False)
             self.ai_badge.setVisible(False)
+
+    def _add_custom_category(self):
+        """Let user add a custom category inline and select it immediately."""
+        name = ask_string(self, "New Category", "Enter a name for your custom category:")
+        if not name:
+            return
+        name = name.strip()
+        if not name:
+            return
+        # Add to DB
+        existing = get_custom_categories()
+        if name not in existing:
+            existing.append(name)
+            save_custom_categories(existing)
+        # Add to combo if not already there
+        if self.category_combo.findText(name) < 0:
+            self.category_combo.addItem(name)
+        self.category_combo.setCurrentText(name)
+        self.user_selected_category = True
+
+    def _show_password_history(self):
+        """Open the password history dialog for this entry."""
+        # entry_id is set externally by vault_actions before opening dialog,
+        # OR we look it up by reading payload's created_at as a fallback.
+        entry_id = getattr(self, '_entry_id', None)
+        if not entry_id:
+            from gui.toast import show_toast
+            show_toast(self, "Save the entry first to view history", "info", duration=2000)
+            return
+        dlg = PasswordHistoryDialog(self, self.fernet, entry_id, self.theme_colors)
+        dlg.exec()
 
     def toggle_password(self):
         self._showing = not self._showing
@@ -558,7 +658,7 @@ class AddEditDialog(QDialog):
             self.pwd_entry.setFocus()
             if PYPERCLIP_AVAILABLE and self.auto_copy.isChecked():
                 copy_and_clear(gen_pwd)
-                show_toast(self, f"✅ Password set & copied ({CLIPBOARD_CLEAR_SEC}s)", "success", duration=2000)
+                show_toast(self, "Copied! Will clear in 15s", "success", duration=15000)
             else:
                 show_toast(self, "✅ Password set", "success", duration=2000)
 
@@ -698,7 +798,8 @@ class DecoySettingsDialog:
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setStyleSheet(f"background-color: {self.dialog.theme_colors['bg_card']}; border: 1px solid {self.dialog.theme_colors['border']}; border-radius: 8px;")
-        self.scroll.setMaximumHeight(250) # Keep it compact
+        self.scroll.setMinimumHeight(60)
+        self.scroll.setMaximumHeight(250) # Cap at 250px
         self.scroll_content = QWidget()
         self.scroll_content.setStyleSheet("background: transparent;")
         self.scroll_layout = QVBoxLayout(self.scroll_content)
@@ -786,6 +887,17 @@ class DecoySettingsDialog:
             
             self.scroll_layout.addWidget(card)
 
+        # Dynamically resize the scroll area based on item count
+        item_height = 52  # approx height per card row (px)
+        spacing = 8       # scroll_layout spacing
+        n = len(self.decoy_passwords)
+        if n == 0:
+            dynamic_h = 60
+        else:
+            dynamic_h = min(250, max(60, n * (item_height + spacing) + 16))
+        self.scroll.setMinimumHeight(dynamic_h)
+        self.scroll.setMaximumHeight(dynamic_h)
+
     def add_pw(self):
         pw = ask_string(
             self.dialog,
@@ -828,3 +940,140 @@ class DecoySettingsDialog:
     def _cancel(self):
         self.result = None
         self.dialog.reject()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+class PasswordHistoryDialog(QDialog):
+    """Premium history viewer — shows last 5 passwords for an entry."""
+
+    def __init__(self, parent, fernet, entry_id: int, theme_colors: dict):
+        super().__init__(parent)
+        self.setWindowTitle("Password History")
+        self.setModal(True)
+        self.resize(500, 400)
+        self.setMinimumWidth(420)
+
+        tc = theme_colors
+        is_dark = tc.get('bg') == "#121212"
+        self.setStyleSheet(f"QDialog {{ background-color: {tc['bg_secondary']}; }}")
+        from gui.theme import apply_title_bar_theme
+        apply_title_bar_theme(self, is_dark)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(10)
+
+        # Title
+        title = QLabel("📜  Password History")
+        title.setFont(QFont("Segoe UI", 15, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {tc['fg']}; background: transparent;")
+        layout.addWidget(title)
+
+        sub = QLabel("Last 5 passwords — click 🔑 to copy")
+        sub.setFont(QFont("Segoe UI", 9))
+        sub.setStyleSheet(f"color: {tc['fg_secondary']}; background: transparent;")
+        layout.addWidget(sub)
+
+        # Divider
+        div = QFrame()
+        div.setFixedHeight(2)
+        div.setStyleSheet("""
+            QFrame { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
+                stop:0 #00b4d8, stop:0.5 #7b4fff, stop:1 transparent); border: none; }
+        """)
+        layout.addWidget(div)
+
+        # Fetch history
+        from core.database import get_password_history
+        history = get_password_history(fernet, entry_id)
+
+        if not history:
+            empty = QLabel("No password history yet.\nHistory is saved when you change a password.")
+            empty.setFont(QFont("Segoe UI", 10))
+            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty.setStyleSheet(f"color: {tc['fg_secondary']}; background: transparent; padding: 30px;")
+            layout.addWidget(empty, 1)
+        else:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setStyleSheet("background: transparent;")
+            content = QWidget()
+            content.setStyleSheet("background: transparent;")
+            c_layout = QVBoxLayout(content)
+            c_layout.setContentsMargins(0, 0, 0, 0)
+            c_layout.setSpacing(8)
+
+            for i, item in enumerate(history):
+                pwd = item["password"]
+                when = item["changed_at"]
+                # Human-readable date
+                try:
+                    from core.utils import utc_to_ist_display
+                    when_str = utc_to_ist_display(when)
+                except Exception:
+                    when_str = when[:19].replace("T", " ")
+
+                card = QFrame()
+                card.setStyleSheet(f"""
+                    QFrame {{
+                        background: {tc['bg_card']};
+                        border: 1.5px solid {'#2a2a3a' if is_dark else '#e8e8f0'};
+                        border-radius: 10px;
+                    }}
+                """)
+                c_row = QHBoxLayout(card)
+                c_row.setContentsMargins(14, 10, 10, 10)
+                c_row.setSpacing(10)
+
+                # Number badge
+                num = QLabel(f"#{i+1}")
+                num.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+                num.setFixedWidth(24)
+                num.setStyleSheet(f"color: {tc['fg_secondary']}; background: transparent;")
+                c_row.addWidget(num)
+
+                # Masked password display
+                masked = QLabel("●" * min(len(pwd), 12))
+                masked.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
+                masked.setStyleSheet(f"color: {tc['fg']}; background: transparent;")
+                masked.setToolTip(pwd)
+                c_row.addWidget(masked, 1)
+
+                # Date
+                date_lbl = QLabel(when_str)
+                date_lbl.setFont(QFont("Segoe UI", 8))
+                date_lbl.setStyleSheet(f"color: {tc['fg_secondary']}; background: transparent;")
+                c_row.addWidget(date_lbl)
+
+                # Copy button
+                copy_btn = QPushButton("🔑")
+                copy_btn.setFixedSize(30, 30)
+                copy_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+                copy_btn.setToolTip("Copy this password")
+                copy_btn.setStyleSheet(f"background: transparent; border: none; font-size: 14pt; color: {tc['button_bg']};")
+                _pwd = pwd
+                _parent = self
+                copy_btn.clicked.connect(lambda _, p=_pwd: [
+                    copy_and_clear(p),
+                    show_toast(_parent, "Copied! Will clear in 15s", "success", duration=15000)
+                ])
+                c_row.addWidget(copy_btn)
+
+                c_layout.addWidget(card)
+
+            c_layout.addStretch()
+            scroll.setWidget(content)
+            layout.addWidget(scroll, 1)
+
+        # Close button
+        close_btn = ModernButton(
+            self, text="Close", command=self.accept,
+            bg_color=tc['button_bg'], hover_color=tc['button_hover'],
+            width=140, height=42
+        )
+        close_btn.setAutoDefault(False)
+        h = QHBoxLayout()
+        h.addStretch()
+        h.addWidget(close_btn)
+        layout.addLayout(h)

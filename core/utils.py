@@ -403,3 +403,47 @@ def is_password_old(date_str: str) -> bool:
         return age_days >= PASSWORD_AGE_LIMIT_DAYS
     except Exception:
         return False
+
+
+def get_password_age_days(date_str: str) -> int:
+    """
+    Get password age in days.
+    """
+    try:
+        if not date_str or not isinstance(date_str, str):
+            return 0
+        if date_str.endswith("Z"):
+            date_str = date_str.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(date_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        return max(0, (now - dt).days)
+    except Exception:
+        return 0
+
+
+def get_duplicate_passwords_map(fernet, fake_mode=False) -> set:
+    """
+    Get set of all duplicate passwords in the vault.
+    """
+    from core.database import fetch_all_entries
+    from core.crypto import decrypt_entry
+    try:
+        from core.decoy import safe_decrypt_fake
+    except ImportError:
+        safe_decrypt_fake = None
+        
+    rows = fetch_all_entries(fake=fake_mode)
+    pwd_counts = {}
+    for r in rows:
+        eid, svc, blob = r
+        try:
+            payload = safe_decrypt_fake(fernet, blob) if fake_mode else decrypt_entry(fernet, blob)
+            pwd = payload.get("password", "")
+            if pwd:
+                pwd_counts[pwd] = pwd_counts.get(pwd, 0) + 1
+        except:
+            pass
+    return {pwd for pwd, count in pwd_counts.items() if count > 1}
+

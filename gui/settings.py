@@ -8,16 +8,18 @@ from gui.theme import get_theme, get_theme_colors
 from gui.components.buttons import ModernButton
 from gui.components.toggle import ToggleSwitch
 from gui.auth_controller import change_master_password, open_decoy_settings
-from gui.modern_dialogs import show_error, ask_yesno
+from gui.modern_dialogs import show_error, ask_yesno, ask_string
 from gui.toast import show_toast
 
 from core.database import (
     get_notification_setting, set_notification_setting,
-    get_alert_email, get_idle_lock_minutes, set_idle_lock_minutes
+    get_alert_email, get_idle_lock_minutes, set_idle_lock_minutes,
+    get_custom_categories, save_custom_categories, BUILTIN_CATEGORIES,
+    get_lock_on_minimize, set_lock_on_minimize
 )
 from gui.otp_controller import enable_otp, disable_otp
 from gui.recovery_ui import regenerate_recovery_codes
-from gui.backup_ui import manual_backup, gui_export, gui_import
+from gui.backup_ui import manual_backup, gui_export, gui_import, gui_csv_import
 from core.config import CLIPBOARD_CLEAR_SEC, BACKUP_DIR
 from gui.fido_controller import enable_fido2, disable_fido2
 from core.database import is_fido2_enabled
@@ -410,8 +412,13 @@ class SettingsCard(QFrame):
         cl.addWidget(lbl)
 
         self.combo = QComboBox()
-        self.combo.addItems(["1 min", "2 min", "5 min", "10 min", "15 min", "30 min"])
-        self.combo.setCurrentText(f"{cur} min" if cur > 0 else "1 min")
+        self.combo.addItems(["1 min", "5 min", "15 min", "30 min", "1 hour"])
+        if cur == 60:
+            self.combo.setCurrentText("1 hour")
+        elif cur > 0:
+            self.combo.setCurrentText(f"{cur} min")
+        else:
+            self.combo.setCurrentText("1 min")
         self.combo.currentTextChanged.connect(self._on_idle_change)
         self.combo.setStyleSheet(f"""
             QComboBox {{
@@ -467,11 +474,14 @@ class SettingsCard(QFrame):
 
     def _on_idle_change(self, val):
         try:
-            minutes = int(val.split()[0])
+            if "hour" in val:
+                minutes = 60
+            else:
+                minutes = int(val.split()[0])
             set_idle_lock_minutes(minutes)
             if self.controller:
                 self.controller.update_idle_timeout(minutes)
-            show_toast(self.root_window, f"Auto-lock set to {minutes} min", "success")
+            show_toast(self.root_window, f"Auto-lock set to {val}", "success")
         except Exception as e:
             print(f"Error setting idle: {e}")
 
@@ -673,6 +683,23 @@ class SettingsScreen(QWidget):
                 description="Automatically lock the vault after a period of inactivity.",
                 is_autolock_card=True
             ))
+            add(card(
+                title="Lock on Minimize",
+                icon="🗕️",
+                description="Instantly lock the vault whenever the app window is minimized.",
+                actions=[{
+                    "type": "toggle",
+                    "state": get_lock_on_minimize(),
+                    "cmd": self._toggle_lock_on_minimize,
+                }]
+            ))
+            add(card(
+                title="🔒 Notes Encryption",
+                icon="",
+                description="All entry notes are AES-256 encrypted. They cannot be read without your master password.",
+                status="Enabled",
+                status_type="success"
+            ))
 
         if not self.fake_mode:
             add(card(
@@ -720,6 +747,16 @@ class SettingsScreen(QWidget):
             actions=[{
                 "text": "Import",
                 "cmd": lambda: gui_import(self.root_window, self.fernet),
+                "type": "secondary"
+            }]
+        ))
+        add(card(
+            title="Import from Browser / Bitwarden",
+            icon="🌐",
+            description="Import passwords from Chrome, Firefox, or Bitwarden CSV export.",
+            actions=[{
+                "text": "Import CSV",
+                "cmd": lambda: gui_csv_import(self.root_window, self.fernet, self.controller),
                 "type": "secondary"
             }]
         ))
@@ -788,6 +825,15 @@ class SettingsScreen(QWidget):
     def set_scroll_position(self, value):
         if hasattr(self, 'scroll'):
             self.scroll.verticalScrollBar().setValue(value)
+
+    def _toggle_lock_on_minimize(self, *_):
+        current = get_lock_on_minimize()
+        set_lock_on_minimize(not current)
+        show_toast(
+            self.root_window,
+            f"Lock on minimize {'enabled' if not current else 'disabled'}",
+            "success", duration=2000
+        )
 
     def _open_extension_folder(self):
         import os

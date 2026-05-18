@@ -1,6 +1,6 @@
 import os
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame
-from PyQt6.QtCore import Qt, pyqtSignal, QSize
+from PyQt6.QtCore import Qt, pyqtSignal, QSize, QPropertyAnimation, QEasingCurve, pyqtProperty
 from PyQt6.QtGui import QFont, QColor, QPixmap, QPainter, QCursor
 from gui.theme import get_theme_colors, get_theme
 
@@ -15,6 +15,7 @@ class SidebarButton(QWidget):
         self.image = image
         self.is_active = is_active
         self.is_hovering = False
+        self._bar_h = 0  # animated indicator bar height
         
         self.setFixedSize(width, height)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -42,12 +43,37 @@ class SidebarButton(QWidget):
         self.text_lbl.setFont(QFont("Segoe UI", 8, QFont.Weight.Medium))
         self.text_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.main_layout.addWidget(self.text_lbl)
+
+        # Setup bar slide-in animation
+        self._bar_anim = QPropertyAnimation(self, b"bar_h")
+        self._bar_anim.setDuration(250)
+        self._bar_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         
         self._update_appearance()
 
+    @pyqtProperty(int)
+    def bar_h(self):
+        return self._bar_h
+
+    @bar_h.setter
+    def bar_h(self, value):
+        self._bar_h = value
+        self.update()
+
     def set_active(self, active):
+        prev = self.is_active
         self.is_active = active
         self._update_appearance()
+        if active and not prev:
+            # Slide the bar in from 0 to full
+            self._bar_anim.stop()
+            self._bar_anim.setStartValue(0)
+            self._bar_anim.setEndValue(self.height() - 16)
+            self._bar_anim.start()
+        elif not active:
+            self._bar_anim.stop()
+            self._bar_h = 0
+            self.update()
         
     def _update_appearance(self):
         bg = self.bg_active if self.is_active else (self.bg_hover if self.is_hovering else self.bg_normal)
@@ -93,7 +119,9 @@ class SidebarButton(QWidget):
             painter.fillRect(self.rect(), glow)
 
         if self.is_active:
-            painter.fillRect(0, 8, 4, self.height() - 16, QColor(self.accent_color))
+            # Draw animated indicator bar
+            bar_top = (self.height() - self._bar_h) // 2
+            painter.fillRect(0, bar_top, 4, self._bar_h, QColor(self.accent_color))
             # Subtle glow behind active indicator
             from PyQt6.QtGui import QLinearGradient
             glow = QLinearGradient(0, 0, self.width(), 0)
@@ -145,16 +173,26 @@ class Sidebar(QFrame):
     def add_logo(self, title="Password_Vault", subtitle="Secure Storage"):
         from core.app_context import get_resource_path
         asset_dir = get_resource_path("assets")
-        icon_path = os.path.join(asset_dir, "icon.png")
-        if not os.path.exists(icon_path):
-            icon_path = os.path.join(asset_dir, "icon.ico")
-            
+        # Prefer the sharp PNG, then ico, then fallback text
+        for fname in ("app_icon_sharp.png", "app_icon.ico", "icon.png", "icon.ico"):
+            candidate = os.path.join(asset_dir, fname)
+            if os.path.exists(candidate):
+                icon_path = candidate
+                break
+        else:
+            icon_path = ""
+
         self.logo_img = None
-        if os.path.exists(icon_path):
-            size = 60 if self.width() < 100 else 48
-            pixmap = QPixmap(icon_path).scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            self.logo_img = pixmap
-            
+        if icon_path:
+            size = 56 if self.width() < 100 else 48
+            pixmap = QPixmap(icon_path).scaled(
+                size, size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+            if not pixmap.isNull():
+                self.logo_img = pixmap
+
         if self.logo_img:
             lbl = QLabel()
             lbl.setPixmap(self.logo_img)
@@ -166,6 +204,7 @@ class Sidebar(QFrame):
             lbl.setStyleSheet(f"color: {self.theme_colors['fg']};")
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.top_layout.addWidget(lbl)
+
 
     def add_nav_btn(self, btn_id, text, command=None, image=None, bottom=False):
         parent_layout = self.bottom_layout if bottom else self.nav_layout

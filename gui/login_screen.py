@@ -214,8 +214,8 @@ class ModernLoginScreen(QWidget):
             card_bg = "rgba(22, 33, 62, 0.82)"
             card_border = "rgba(0, 229, 255, 0.18)"
         else:
-            card_bg = "rgba(255, 255, 255, 0.78)"
-            card_border = "rgba(100, 100, 255, 0.18)"
+            card_bg = "rgba(248, 247, 255, 0.90)"  # Very light purple tint
+            card_border = "rgba(100, 100, 255, 0.25)"
 
         self.card = QFrame()
         self.card.setFixedWidth(560)
@@ -280,7 +280,11 @@ class ModernLoginScreen(QWidget):
 
         # ── Input Field (pill shape) ──────────────────────────────
         entry_bg = self.theme_colors['entry_bg']
-        entry_border_normal = "rgba(100,100,255,0.25)" if not self.is_dark else "rgba(0,229,255,0.2)"
+        if not self.is_dark:
+            entry_bg = "#ffffff"  # Solid white input over tinted card
+            entry_border_normal = "rgba(100,100,200,0.5)"
+        else:
+            entry_border_normal = "rgba(0,229,255,0.2)"
 
         self.entry_frame = QFrame()
         self.entry_frame.setMinimumHeight(56)
@@ -342,11 +346,12 @@ class ModernLoginScreen(QWidget):
         # ── Gradient Unlock Button ────────────────────────────────
         if self.is_fresh_install:
             if self.has_backup:
-                btn_text = "  🔄  Restore & Unlock"
+                btn_text = "   Restore & Unlock"
             else:
-                btn_text = "  ✨  Create New Vault"
+                btn_text = "   Create New Vault"
         else:
-            btn_text = "  🔓  Unlock Vault"
+            btn_text = "   Unlock Vault"
+            
         self.login_btn = GradientUnlockButton(
             self,
             text=btn_text,
@@ -354,6 +359,14 @@ class ModernLoginScreen(QWidget):
             width=420,
             height=52
         )
+        try:
+            from core.app_context import get_resource_path
+            from PyQt6.QtCore import QSize
+            self.login_btn.setIcon(QIcon(get_resource_path("assets/lock.svg")))
+            self.login_btn.setIconSize(QSize(20, 20))
+        except:
+            pass
+            
         card_layout.addWidget(self.login_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
         card_layout.addSpacing(14)
@@ -380,26 +393,39 @@ class ModernLoginScreen(QWidget):
 
         # ── AES Badge ─────────────────────────────────────────────
         badge_frame = QFrame()
-        badge_frame.setStyleSheet("""
-            QFrame {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 rgba(16,42,26,0.9), stop:1 rgba(20,40,60,0.9));
-                border: 1px solid #27ae60;
-                border-radius: 10px;
-            }
-        """)
+        if self.is_dark:
+            badge_style = """
+                QFrame {
+                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                        stop:0 rgba(16,42,26,0.9), stop:1 rgba(20,40,60,0.9));
+                    border: 1px solid #27ae60;
+                    border-radius: 10px;
+                }
+            """
+            badge_text_color = "#2ecc71"
+        else:
+            badge_style = """
+                QFrame {
+                    background: rgba(230, 255, 240, 0.9);
+                    border: 1px solid #27ae60;
+                    border-radius: 10px;
+                }
+            """
+            badge_text_color = "#145c32"
+
+        badge_frame.setStyleSheet(badge_style)
         badge_layout = QHBoxLayout(badge_frame)
         badge_layout.setContentsMargins(14, 6, 14, 6)
         badge_layout.setSpacing(6)
 
         lock_lbl = QLabel("🔒")
         lock_lbl.setFont(QFont("Segoe UI Emoji", 9))
-        lock_lbl.setStyleSheet("border: none; background: transparent; color: #2ecc71;")
+        lock_lbl.setStyleSheet(f"border: none; background: transparent; color: {badge_text_color};")
         badge_layout.addWidget(lock_lbl)
 
         aes_lbl = QLabel("256-bit AES Encrypted  ·  Local Storage  ·  Zero Cloud")
         aes_lbl.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        aes_lbl.setStyleSheet("color: #2ecc71; border: none; background: transparent;")
+        aes_lbl.setStyleSheet(f"color: {badge_text_color}; border: none; background: transparent;")
         badge_layout.addWidget(aes_lbl)
 
         card_layout.addWidget(badge_frame, alignment=Qt.AlignmentFlag.AlignCenter)

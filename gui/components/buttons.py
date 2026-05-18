@@ -138,6 +138,13 @@ class ModernButton(QPushButton):
             QPushButton:hover {{
                 background-color: {self.hover_color};
             }}
+            QPushButton:pressed {{
+                background-color: {self.hover_color};
+                padding-top: 3px;
+                padding-left: 3px;
+                padding-bottom: 0px;
+                padding-right: 0px;
+            }}
             QPushButton:disabled {{
                 background-color: rgba(128, 128, 128, 0.2);
                 color: rgba(128, 128, 128, 0.5);

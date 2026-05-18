@@ -1,11 +1,12 @@
 import sys
 import os
 import ctypes
+import time
 from datetime import datetime, timezone
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                              QLabel, QFrame, QStackedWidget, QApplication)
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QIcon, QFont, QPixmap
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPropertyAnimation, QEasingCurve
+from PyQt6.QtGui import QIcon, QFont, QPixmap, QColor
 
 from gui.auth_controller import change_master_password, lock_vault, open_decoy_settings, reset_idle_timer
 from gui.vault_actions import (
@@ -69,10 +70,14 @@ class VaultGUI(QMainWindow):
             self.setWindowIcon(QIcon(icon_path))
 
         self.idle_ms = get_idle_lock_minutes() * 60 * 1000
+        self.last_activity_time = time.time()
+        self.warning_shown = False
+        
         self.idle_timer = QTimer(self)
-        self.idle_timer.timeout.connect(lambda: lock_vault(self, reason="idle"))
+        self.idle_timer.setInterval(1000) # Check every 1 second
+        self.idle_timer.timeout.connect(self._check_idle_timeout)
         if self.idle_ms > 0:
-            self.idle_timer.start(self.idle_ms)
+            self.idle_timer.start()
             
         QApplication.instance().installEventFilter(self)
 
@@ -80,6 +85,24 @@ class VaultGUI(QMainWindow):
 
         if self.fake_mode:
             ensure_fake_vault_seeded(self.fernet)
+
+        # Fade overlay — a plain QFrame child that sits on top of content_stack.
+        # We use QGraphicsOpacityEffect ONLY on this plain widget (no children,
+        # no nested effects) so there is zero QPainter conflict.
+        from PyQt6.QtWidgets import QGraphicsOpacityEffect
+        self._fade_overlay = QFrame(self.content_stack)
+        self._fade_overlay.setStyleSheet(f"background: {self.colors['bg']}; border: none;")
+        self._fade_overlay.hide()
+        self._fade_overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._overlay_effect = QGraphicsOpacityEffect(self._fade_overlay)
+        self._overlay_effect.setOpacity(1.0)
+        self._fade_overlay.setGraphicsEffect(self._overlay_effect)
+
+        self._fade_anim = QPropertyAnimation(self._overlay_effect, b"opacity")
+        self._fade_anim.setDuration(200)
+        self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._pending_switch = None
+        self._fade_connected = False
 
         # Start background extension server
         from core.extension_server import ExtensionServer
@@ -194,6 +217,55 @@ class VaultGUI(QMainWindow):
             show_toast(self, "❌ Authentication failed. Please try again.", "warning", duration=3000)
             return False
 
+    def _switch_screen(self, view, post_switch=None):
+        """Fade overlay in → switch widget → fade overlay out."""
+        # Resize overlay to match content stack
+        self._fade_overlay.setGeometry(self.content_stack.rect())
+
+        if self._fade_anim.state() == QPropertyAnimation.State.Running:
+            self._fade_anim.stop()
+            if self._pending_switch:
+                _, callback = self._pending_switch
+                self.content_stack.setCurrentWidget(view)
+                if callback:
+                    callback()
+            self._fade_overlay.hide()
+            self._pending_switch = None
+            self._fade_connected = False
+
+        self._pending_switch = (view, post_switch)
+
+        # Show opaque overlay and fade it OUT (revealing new screen)
+        self._fade_overlay.show()
+        self._fade_overlay.raise_()
+
+        # Step 1: Switch immediately (overlay is covering), then fade overlay away
+        self.content_stack.setCurrentWidget(view)
+        if post_switch:
+            post_switch()
+        self._pending_switch = None
+
+        # Fade the overlay from opaque → transparent → hide
+        if self._fade_connected:
+            try:
+                self._fade_anim.finished.disconnect()
+            except TypeError:
+                pass
+        self._fade_anim.finished.connect(self._on_fade_finished)
+        self._fade_connected = True
+        self._fade_anim.setStartValue(1.0)
+        self._fade_anim.setEndValue(0.0)
+        self._fade_anim.setDuration(200)
+        self._fade_anim.start()
+
+    def _on_fade_finished(self):
+        self._fade_overlay.hide()
+        try:
+            self._fade_anim.finished.disconnect()
+        except TypeError:
+            pass
+        self._fade_connected = False
+
     def show_dashboard(self):
         if not self._verify_otp_for_access():
             return
@@ -207,12 +279,14 @@ class VaultGUI(QMainWindow):
                                    on_theme_toggle=self.toggle_theme_mode)
             self.content_stack.addWidget(view)
             self.views["dashboard"] = view
-            
-        self.content_stack.setCurrentWidget(self.views["dashboard"])
+
+        def _post():
+            self._apply_pending_theme("dashboard")
+            if hasattr(self.views["dashboard"], "trigger_refresh"):
+                self.views["dashboard"].trigger_refresh()
+
         self.sidebar.set_active("dashboard")
-        self._apply_pending_theme("dashboard")
-        if hasattr(self.views["dashboard"], "trigger_refresh"):
-            self.views["dashboard"].trigger_refresh()
+        self._switch_screen(self.views["dashboard"], post_switch=_post)
 
 
     def show_security_dashboard(self):
@@ -224,13 +298,14 @@ class VaultGUI(QMainWindow):
             view = SecurityDashboardScreen(self.content_stack, self.fernet, controller=self)
             self.content_stack.addWidget(view)
             self.views["security"] = view
-            
-        self.content_stack.setCurrentWidget(self.views["security"])
+
+        def _post():
+            self._apply_pending_theme("security")
+            if hasattr(self.views["security"], "start_audit") and not self.views["security"].risky_items:
+                self.views["security"].start_audit()
+
         self.sidebar.set_active("security")
-        self._apply_pending_theme("security")
-        # Auto-start audit if empty
-        if hasattr(self.views["security"], "start_audit") and not self.views["security"].risky_items:
-             self.views["security"].start_audit()
+        self._switch_screen(self.views["security"], post_switch=_post)
 
     def show_vault_view(self):
         if not self._verify_otp_for_access():
@@ -241,11 +316,13 @@ class VaultGUI(QMainWindow):
             view = VaultViewScreen(self.content_stack, self.fernet, controller=self)
             self.content_stack.addWidget(view)
             self.views["vault"] = view
-            
-        self.content_stack.setCurrentWidget(self.views["vault"])
+
+        def _post():
+            self._apply_pending_theme("vault")
+            self.views["vault"].refresh_list()
+
         self.sidebar.set_active("vault")
-        self._apply_pending_theme("vault")
-        self.views["vault"].refresh_list()
+        self._switch_screen(self.views["vault"], post_switch=_post)
 
 
     def show_old_passwords_view(self):
@@ -262,21 +339,18 @@ class VaultGUI(QMainWindow):
             return
 
         self.setWindowTitle("Settings")
-        
-        if "settings" in self.views:
-            view = self.views["settings"]
-            if hasattr(view, "refresh"):
-                view.refresh()
-            self.content_stack.setCurrentWidget(view)
-        else:
+        if "settings" not in self.views:
             view = SettingsScreen(self.content_stack, self.fernet, controller=self)
             self.content_stack.addWidget(view)
             self.views["settings"] = view
-            self.content_stack.setCurrentWidget(view)
+
+        def _post():
+            self._apply_pending_theme("settings")
+            if hasattr(self.views["settings"], "refresh"):
+                self.views["settings"].refresh()
 
         self.sidebar.set_active("settings")
-        self._apply_pending_theme("settings")
-
+        self._switch_screen(self.views["settings"], post_switch=_post)
 
 
     def show_recycle_bin(self):
@@ -289,12 +363,14 @@ class VaultGUI(QMainWindow):
                                     fake_mode=self.fake_mode, controller=self)
             self.content_stack.addWidget(view)
             self.views["recycle_bin"] = view
-            
-        self.content_stack.setCurrentWidget(self.views["recycle_bin"])
+
+        def _post():
+            self._apply_pending_theme("recycle_bin")
+            if hasattr(self.views["recycle_bin"], "refresh_list"):
+                self.views["recycle_bin"].refresh_list()
+
         self.sidebar.set_active("recycle_bin")
-        self._apply_pending_theme("recycle_bin")
-        if hasattr(self.views["recycle_bin"], "refresh_list"):
-            self.views["recycle_bin"].refresh_list()
+        self._switch_screen(self.views["recycle_bin"], post_switch=_post)
 
 
     def toggle_theme_mode(self, checked=None):
@@ -303,8 +379,10 @@ class VaultGUI(QMainWindow):
         save_theme_preference(new_theme)
         self.colors = get_theme_colors(new_theme)
         
-        self.setStyleSheet(f"QMainWindow {{ background-color: {self.colors['bg']}; }}")
+        self.setStyleSheet(f"QMainWindow, QWidget#centralWidget {{ background-color: {self.colors['bg']}; }}")
         
+        if hasattr(self, '_fade_overlay'):
+            self._fade_overlay.setStyleSheet(f"background: {self.colors['bg']}; border: none;")
         # Mark all views for update
         for vid in self.views:
             self.pending_theme_updates.add(vid)
@@ -351,20 +429,110 @@ class VaultGUI(QMainWindow):
         else:
             self.close()
 
+    def _check_idle_timeout(self):
+        if self.idle_ms <= 0:
+            return
+        
+        # Don't timeout if vault is already locked
+        if getattr(self, "is_locked", False):
+            return
+            
+        elapsed_sec = time.time() - self.last_activity_time
+        limit_sec = self.idle_ms / 1000.0
+        
+        # Check if we should lock
+        if elapsed_sec >= limit_sec:
+            self.warning_shown = False
+            lock_vault(self, reason="idle")
+            return
+            
+        # Determine warning threshold dynamically
+        if limit_sec <= 60:
+            warning_threshold = 10  # Warn 10 seconds before lock if timeout is 1 min
+        else:
+            warning_threshold = 60  # Warn 60 seconds before lock for all other timeouts
+
+        # Check if we are within warning threshold of locking
+        remaining_sec = limit_sec - elapsed_sec
+        if remaining_sec <= warning_threshold:
+            if not self.warning_shown:
+                self.warning_shown = True
+                from gui.toast import show_toast
+                show_toast(self, f"🔒 Vault will lock in {int(remaining_sec)} seconds due to inactivity", "warning", duration=5000)
+        else:
+            self.warning_shown = False
+
     def update_idle_timeout(self, minutes):
         """Update the inactivity timer with new duration"""
         self.idle_ms = minutes * 60 * 1000
+        self.last_activity_time = time.time()
+        self.warning_shown = False
         if hasattr(self, 'idle_timer'):
             if self.idle_ms > 0:
-                self.idle_timer.start(self.idle_ms)
+                self.idle_timer.start()
             else:
                 self.idle_timer.stop()
 
     def eventFilter(self, obj, event):
         if event.type() in (event.Type.MouseMove, event.Type.MouseButtonPress, event.Type.KeyPress, event.Type.Wheel):
-            if hasattr(self, 'idle_ms') and self.idle_ms > 0 and hasattr(self, 'idle_timer'):
-                self.idle_timer.start(self.idle_ms)
+            self.last_activity_time = time.time()
+            self.warning_shown = False
+
+        if event.type() == event.Type.KeyPress:
+            if not getattr(self, "is_locked", False):
+                from PyQt6.QtCore import Qt
+                key = event.key()
+                modifiers = event.modifiers()
+                ctrl = modifiers == Qt.KeyboardModifier.ControlModifier
+
+                # Ctrl+N: Add New Entry
+                if ctrl and key == Qt.Key.Key_N:
+                    from gui.vault_actions import add_dialog
+                    add_dialog(self)
+                    return True
+
+                # Ctrl+F: Switch to Passwords view and focus search input
+                elif ctrl and key == Qt.Key.Key_F:
+                    self.show_vault_view()
+                    if "vault" in self.views:
+                        self.views["vault"].search_input.setFocus()
+                        self.views["vault"].search_input.selectAll()
+                    return True
+
+                # Ctrl+L: Lock Vault immediately
+                elif ctrl and key == Qt.Key.Key_L:
+                    from gui.auth_controller import lock_vault
+                    lock_vault(self, reason="idle")
+                    return True
+
+                # Escape: Close active modal dialog
+                elif key == Qt.Key.Key_Escape:
+                    from PyQt6.QtWidgets import QDialog
+                    active_dialog = QApplication.activeModalWidget()
+                    if active_dialog and isinstance(active_dialog, QDialog):
+                        active_dialog.reject()
+                        return True
+
         return super().eventFilter(obj, event)
+
+    def changeEvent(self, event):
+        """Lock vault on minimize if setting is enabled."""
+        from PyQt6.QtCore import QEvent
+        if event.type() == QEvent.Type.WindowStateChange:
+            if self.windowState() & Qt.WindowState.WindowMinimized:
+                try:
+                    from core.database import get_lock_on_minimize
+                    if get_lock_on_minimize() and not getattr(self, 'is_locked', False):
+                        self._needs_lock_on_restore = True
+                except Exception:
+                    pass
+            elif not (self.windowState() & Qt.WindowState.WindowMinimized):
+                if getattr(self, '_needs_lock_on_restore', False):
+                    self._needs_lock_on_restore = False
+                    from gui.auth_controller import lock_vault
+                    lock_vault(self, reason="idle")
+        super().changeEvent(event)
+
     def closeEvent(self, event):
         try:
             from core.audit import log_event

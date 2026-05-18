@@ -10,7 +10,7 @@ ASSET_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets")
 
 _MAX_TOASTS   = 4
 _TOAST_WIDTH  = 340
-_TOAST_HEIGHT = 68
+_TOAST_HEIGHT = 80
 _MARGIN       = 20
 _GAP          = 10
 
@@ -138,7 +138,7 @@ class _ToastWidget(QWidget):
             elif "lock" in ml:
                 self.image_file = "icon_lock.png"
 
-        self.setFixedSize(_TOAST_WIDTH, _TOAST_HEIGHT)
+        self.resize(_TOAST_WIDTH, _TOAST_HEIGHT)
         self._build_ui()
 
         # Enforce max limit
@@ -157,6 +157,14 @@ class _ToastWidget(QWidget):
         self._bar_timer.setInterval(30)
         self._bar_timer.timeout.connect(self._tick_bar)
         self._bar_timer.start()
+
+        # If it is a copy clipboard toast, run a 1-second countdown
+        if "will clear in" in self.message.lower():
+            self._seconds_remaining = 15
+            self._countdown_timer = QTimer(self)
+            self._countdown_timer.setInterval(1000)
+            self._countdown_timer.timeout.connect(self._tick_countdown)
+            self._countdown_timer.start()
 
         QTimer.singleShot(self.duration, self._slide_out)
 
@@ -211,11 +219,11 @@ class _ToastWidget(QWidget):
         row.addWidget(icon_lbl)
 
         # Message label
-        msg = QLabel(self.message)
-        msg.setFont(QFont("Segoe UI", 10, QFont.Weight.Medium))
-        msg.setStyleSheet(f"color: {th['text']}; background: transparent;")
-        msg.setWordWrap(True)
-        row.addWidget(msg, 1)
+        self._msg_lbl = QLabel(self.message)
+        self._msg_lbl.setFont(QFont("Segoe UI", 10, QFont.Weight.Medium))
+        self._msg_lbl.setStyleSheet(f"color: {th['text']}; background: transparent;")
+        self._msg_lbl.setWordWrap(True)
+        row.addWidget(self._msg_lbl, 1)
 
         # Stack badge
         self._badge = _Badge(len(_ToastWidget._active_toasts), th["badge_bg"])
@@ -251,6 +259,14 @@ class _ToastWidget(QWidget):
             self._progress.setValue(val)
         except RuntimeError:
             pass
+
+    def _tick_countdown(self):
+        if hasattr(self, "_seconds_remaining"):
+            self._seconds_remaining -= 1
+            if self._seconds_remaining >= 0:
+                self._msg_lbl.setText(f"Password copied! Will clear in {self._seconds_remaining}s")
+            else:
+                self._countdown_timer.stop()
 
     # ── Badge sync ────────────────────────────────────────────────────────────
     @classmethod

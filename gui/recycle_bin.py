@@ -19,6 +19,32 @@ except ImportError:
     safe_decrypt_fake = None
 
 
+# ── Smart title helper — preserves brand capitalisation ──────────────────────
+_BRAND_MAP = {
+    "instagram": "Instagram", "linkedin": "LinkedIn", "youtube": "YouTube",
+    "github": "GitHub", "gitlab": "GitLab", "paypal": "PayPal",
+    "whatsapp": "WhatsApp", "ios": "iOS", "macos": "macOS",
+    "icloud": "iCloud", "netflix": "Netflix", "spotify": "Spotify",
+    "facebook": "Facebook", "twitter": "Twitter", "tiktok": "TikTok",
+    "amazon": "Amazon", "gmail": "Gmail", "outlook": "Outlook",
+    "discord": "Discord", "slack": "Slack", "reddit": "Reddit",
+    "snapchat": "Snapchat", "twitch": "Twitch", "dropbox": "Dropbox",
+    "microsoft": "Microsoft", "google": "Google", "apple": "Apple",
+    "pinterest": "Pinterest", "tumblr": "Tumblr", "shopify": "Shopify",
+}
+
+
+def _smart_title(name: str) -> str:
+    """Capitalise service names without mangling mixed-case brands like LinkedIn."""
+    if not name:
+        return name
+    lower = name.strip().lower()
+    if lower in _BRAND_MAP:
+        return _BRAND_MAP[lower]
+    # Capitalise only the very first letter; leave the rest untouched
+    s = name.strip()
+    return s[0].upper() + s[1:] if len(s) > 1 else s.upper()
+
 def _outline_btn(parent, text, command, color, width=120, height=34):
     """Outlined button — transparent bg, colored border & text."""
     btn = QPushButton(text, parent)
@@ -75,7 +101,7 @@ class RecycleBinRow(QFrame):
         info.setSpacing(3)
 
         # Capitalize service name
-        svc_display = service.strip().title() if service else "Unknown"
+        svc_display = _smart_title(service.strip()) if service else "Unknown"
         title_lbl = QLabel(svc_display)
         title_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         title_lbl.setStyleSheet(
@@ -112,15 +138,18 @@ class RecycleBinRow(QFrame):
         if days_left <= 1:
             urgency_color = "#ef4444"   # Red
             days_text = "⚠️ Deleting tomorrow!"
-        elif days_left <= 7:
-            urgency_color = "#f59e0b"   # Orange
+        elif days_left <= 6:
+            urgency_color = "#ef4444"   # Red
             days_text = f"⚠️ Only {days_left} days left!"
+        elif days_left <= 22:
+            urgency_color = "#f59e0b"   # Orange
+            days_text = f"Permanently deleted in {days_left} days"
         else:
             urgency_color = theme_colors['fg_secondary']
             days_text = f"Permanently deleted in {days_left} days"
 
         warn_lbl = QLabel(days_text)
-        warn_lbl.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold if days_left <= 7 else QFont.Weight.Normal))
+        warn_lbl.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold if days_left <= 6 else QFont.Weight.Normal))
         warn_lbl.setStyleSheet(
             f"color: {urgency_color}; border: none; background: transparent;"
         )
@@ -159,7 +188,7 @@ class RecycleBinRow(QFrame):
         bar.setValue(progress_pct)
         bar.setFixedHeight(4)
         bar.setTextVisible(False)
-        bar_color = "#ef4444" if days_left <= 1 else "#f59e0b" if days_left <= 7 else "#00b4d8"
+        bar_color = "#ef4444" if days_left <= 6 else "#f59e0b" if days_left <= 22 else "#00b4d8"
         bar.setStyleSheet(f"""
             QProgressBar {{
                 background: {'#2a2a3a' if self.is_dark else '#e8e8f0'};
@@ -439,7 +468,7 @@ class RecycleBinScreen(QWidget):
         confirm = ask_yesno(
             self.root_window,
             "Permanent Delete",
-            f"Are you sure you want to permanently delete '{service_name.title()}'?\n\nThis cannot be undone.",
+            f"Are you sure you want to permanently delete '{_smart_title(service_name)}'?\n\nThis cannot be undone.",
             yes_label="Delete Forever",
             no_label="Cancel",
             accent_type="warning"

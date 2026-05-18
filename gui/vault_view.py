@@ -98,6 +98,9 @@ class VaultViewScreen(QWidget):
         self.old_btn = self._filter_chip("⏳ Old Passwords", self._toggle_old)
         filter_layout.addWidget(self.old_btn)
 
+        self.weak_btn = self._filter_chip("⚠️ Weak", self._toggle_weak)
+        filter_layout.addWidget(self.weak_btn)
+
         filter_layout.addSpacing(12)
 
         # Category combo
@@ -187,7 +190,63 @@ class VaultViewScreen(QWidget):
             pass
         self.vault_list.rowDoubleClicked.connect(lambda eid: view_selected(self.controller))
         self.vault_list.deleteRequested.connect(lambda eid: delete_selected(self.controller))
+        self.vault_list.checkedItemsChanged.connect(self._on_checked_items_changed)
         self.main_layout.addWidget(self.vault_list, 1)
+
+        # ── Bulk Action Panel ─────────────────────────────────────
+        self.bulk_panel = QFrame()
+        self.bulk_panel.setFixedHeight(54)
+        self._bulk_panel_style()
+        self.bulk_panel.hide()
+        
+        bulk_layout = QHBoxLayout(self.bulk_panel)
+        bulk_layout.setContentsMargins(18, 0, 18, 0)
+        bulk_layout.setSpacing(14)
+        
+        self.bulk_count_lbl = QLabel("0 Items Selected")
+        self.bulk_count_lbl.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        self.bulk_count_lbl.setStyleSheet("color: #ffffff; border: none; background: transparent;")
+        bulk_layout.addWidget(self.bulk_count_lbl)
+        
+        bulk_layout.addStretch()
+        
+        self.bulk_del_btn = QPushButton("🗑️ Delete Selected")
+        self.bulk_del_btn.setFixedSize(140, 34)
+        self.bulk_del_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.bulk_del_btn.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        self.bulk_del_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #ef4444;
+                color: #ffffff;
+                border: none;
+                border-radius: 6px;
+            }
+            QPushButton:hover {
+                background-color: #dc2626;
+            }
+        """)
+        self.bulk_del_btn.clicked.connect(self._on_bulk_delete)
+        bulk_layout.addWidget(self.bulk_del_btn)
+        
+        self.bulk_exp_btn = QPushButton("📥 Export Selected")
+        self.bulk_exp_btn.setFixedSize(140, 34)
+        self.bulk_exp_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.bulk_exp_btn.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        self.bulk_exp_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #00b4d8;
+                color: #ffffff;
+                border: none;
+                border-radius: 6px;
+            }
+            QPushButton:hover {
+                background-color: #0096c7;
+            }
+        """)
+        self.bulk_exp_btn.clicked.connect(self._on_bulk_export)
+        bulk_layout.addWidget(self.bulk_exp_btn)
+        
+        self.main_layout.addWidget(self.bulk_panel)
 
         # ── Footer status ─────────────────────────────────────────
         self.main_layout.addSpacing(6)
@@ -317,12 +376,53 @@ class VaultViewScreen(QWidget):
 
     def _toggle_favorites(self):
         active = self.fav_btn.isChecked()
+        if active:
+            self.old_btn.setChecked(False)
+            self.old_btn.setText("⏳  Old Passwords")
+            self.old_btn.setStyleSheet(self._chip_style(False))
+            self.weak_btn.setChecked(False)
+            self.weak_btn.setText("⚠️ Weak")
+            self.weak_btn.setStyleSheet(self._chip_style(False))
         self.fav_btn.setText("⭐  Favorites Only" if active else "☆  Favorites")
         self._on_filter_change()
 
     def _toggle_old(self):
         active = self.old_btn.isChecked()
+        if active:
+            self.fav_btn.setChecked(False)
+            self.fav_btn.setText("☆  Favorites")
+            self.fav_btn.setStyleSheet(self._chip_style(False))
+            self.weak_btn.setChecked(False)
+            self.weak_btn.setText("⚠️ Weak")
+            self.weak_btn.setStyleSheet(self._chip_style(False))
         self.old_btn.setText("⚠  Old Only" if active else "⏳  Old Passwords")
+        self._on_filter_change()
+
+    def _toggle_weak(self):
+        active = self.weak_btn.isChecked()
+        if active:
+            self.fav_btn.setChecked(False)
+            self.fav_btn.setText("☆  Favorites")
+            self.fav_btn.setStyleSheet(self._chip_style(False))
+            self.old_btn.setChecked(False)
+            self.old_btn.setText("⏳  Old Passwords")
+            self.old_btn.setStyleSheet(self._chip_style(False))
+        self.weak_btn.setText("⚠️ Weak Only" if active else "⚠️ Weak")
+        self._on_filter_change()
+
+    def _set_active_filter(self, filter_name):
+        self.fav_btn.setChecked(filter_name == "favorites")
+        self.fav_btn.setStyleSheet(self._chip_style(filter_name == "favorites"))
+        self.fav_btn.setText("⭐  Favorites Only" if filter_name == "favorites" else "☆  Favorites")
+
+        self.old_btn.setChecked(filter_name == "old")
+        self.old_btn.setStyleSheet(self._chip_style(filter_name == "old"))
+        self.old_btn.setText("⚠  Old Only" if filter_name == "old" else "⏳  Old Passwords")
+
+        self.weak_btn.setChecked(filter_name == "weak")
+        self.weak_btn.setStyleSheet(self._chip_style(filter_name == "weak"))
+        self.weak_btn.setText("⚠️ Weak Only" if filter_name == "weak" else "⚠️ Weak")
+
         self._on_filter_change()
 
     def _on_filter_change(self):
@@ -363,6 +463,8 @@ class VaultViewScreen(QWidget):
 
         self.fav_btn.setStyleSheet(self._chip_style(self.fav_btn.isChecked()))
         self.old_btn.setStyleSheet(self._chip_style(self.old_btn.isChecked()))
+        if hasattr(self, 'weak_btn'):
+            self.weak_btn.setStyleSheet(self._chip_style(self.weak_btn.isChecked()))
 
         # Re-style action buttons
         self.add_btn.bg_color = self.colors['button_bg']
@@ -393,3 +495,84 @@ class VaultViewScreen(QWidget):
 
         if hasattr(self.vault_list, "apply_theme"):
             self.vault_list.apply_theme(theme)
+            
+        if hasattr(self, 'bulk_panel'):
+            self._bulk_panel_style()
+
+    def _bulk_panel_style(self):
+        bg = "#1f1f2e" if self.is_dark else "#f3f4f6"
+        border = "#00b4d8"
+        self.bulk_panel.setStyleSheet(f"""
+            QFrame {{
+                background-color: {bg};
+                border: 2px solid {border};
+                border-radius: 10px;
+            }}
+        """)
+
+    def _on_checked_items_changed(self, checked_ids):
+        count = len(checked_ids)
+        if count > 0:
+            self.bulk_count_lbl.setText(f"🗳️  {count} Item{'s' if count > 1 else ''} Selected")
+            self.bulk_panel.show()
+        else:
+            self.bulk_panel.hide()
+
+    def _on_bulk_delete(self):
+        checked_ids = list(self.vault_list.checked_ids)
+        if not checked_ids:
+            return
+        
+        from gui.modern_dialogs import ask_yesno
+        confirm = ask_yesno(
+            self.window(),
+            "Confirm Bulk Delete",
+            f"Are you sure you want to move {len(checked_ids)} selected item{'s' if len(checked_ids) > 1 else ''} to the Recycle Bin?",
+            yes_label="Delete All",
+            no_label="Cancel",
+            accent_type="danger"
+        )
+        if confirm:
+            from core.database import delete_vault_entries_batch
+            delete_vault_entries_batch(checked_ids, self.vault_list.fake_mode)
+            
+            self.vault_list.checked_ids.clear()
+            self.vault_list.checkedItemsChanged.emit([])
+            
+            self.refresh_list()
+            from gui.toast import show_toast
+            show_toast(self.window(), f"🗑️ Selected items moved to Recycle Bin", "info")
+
+    def _on_bulk_export(self):
+        checked_ids = list(self.vault_list.checked_ids)
+        if not checked_ids:
+            return
+
+        from PyQt6.QtWidgets import QFileDialog
+        import os
+        
+        out_file, _ = QFileDialog.getSaveFileName(
+            self.window(),
+            "Export Selected Passwords",
+            os.path.expanduser("~/Desktop/Passwords_Export_Selected.vault"),
+            "Vault Files (*.vault)"
+        )
+        if not out_file:
+            return
+
+        try:
+            from core.backup import export_encrypted_selected_entries
+            export_encrypted_selected_entries(
+                self.fernet, checked_ids, out_file,
+                fake=self.vault_list.fake_mode
+            )
+            
+            self.vault_list.checked_ids.clear()
+            self.vault_list.checkedItemsChanged.emit([])
+            
+            self.refresh_list()
+            from gui.toast import show_toast
+            show_toast(self.window(), f"📥 Successfully exported {len(checked_ids)} selected items!", "success")
+        except Exception as e:
+            from gui.toast import show_toast
+            show_toast(self.window(), f"❌ Export failed: {str(e)}", "error")

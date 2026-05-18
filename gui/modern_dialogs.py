@@ -1,7 +1,7 @@
 import os
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
-                             QPushButton, QLineEdit, QWidget, QApplication, QFrame)
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QEvent, QSize
+                             QPushButton, QLineEdit, QWidget, QApplication, QFrame, QProgressBar)
+from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QEvent, QSize, QPropertyAnimation, QEasingCurve
 from PyQt6.QtGui import QFont, QColor, QKeyEvent, QIcon, QClipboard, QCursor
 
 from gui.theme import get_theme, get_theme_colors, apply_title_bar_theme
@@ -118,9 +118,10 @@ class ModernInputDialog(ModernDialog):
         self.allow_empty = allow_empty
         self.validation_match = validation_match
         self.confirm_password = confirm_password
+        self.show_strength = show_strength
         
         if danger:
-            self.setWindowTitle(f"🚨 {title}")
+            self.setWindowTitle(title)
             self.setStyleSheet(f"QDialog {{ background-color: #e74c3c; }}")
             self.container_layout.setContentsMargins(2, 2, 2, 2)
             inner = QWidget()
@@ -188,6 +189,24 @@ class ModernInputDialog(ModernDialog):
             input_layout.addWidget(self.input_toggle)
         
         self.main_layout.addWidget(input_container)
+
+        if show_strength:
+            self.strength_bar = QProgressBar()
+            self.strength_bar.setFixedHeight(8)
+            self.strength_bar.setTextVisible(False)
+            self.strength_bar.setRange(0, 100)
+
+            # Smooth animated fill
+            self._strength_anim = QPropertyAnimation(self.strength_bar, b"value")
+            self._strength_anim.setDuration(300)
+            self._strength_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            
+            self.strength_lbl = QLabel("Strength: Weak (0%)")
+            self.strength_lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            self.strength_lbl.setStyleSheet("color: #e74c3c; background: transparent;")
+            
+            self.main_layout.addWidget(self.strength_lbl)
+            self.main_layout.addWidget(self.strength_bar)
         
         self.error_label = QLabel()
         self.error_label.setFont(QFont("Segoe UI", 9))
@@ -278,6 +297,20 @@ class ModernInputDialog(ModernDialog):
             
         self._validate()
 
+    def _strength_bar_style(self, color):
+        bg = "#2a2a3a" if self.theme_colors.get('bg') == "#121212" else "#e5e7eb"
+        return f"""
+            QProgressBar {{
+                background-color: {bg};
+                border: none;
+                border-radius: 4px;
+            }}
+            QProgressBar::chunk {{
+                background-color: {color};
+                border-radius: 4px;
+            }}
+        """
+
     def _validate(self):
         val = self.input_entry.text()
         
@@ -288,6 +321,43 @@ class ModernInputDialog(ModernDialog):
             
         if self.validation_match and val != self.validation_match:
             is_valid = False
+
+        if getattr(self, "show_strength", False):
+            from core.utils import password_strength_score
+            def _on_strength_change(val):
+                score = password_strength_score(val) if val else 0
+                # Hide everything when field is empty
+                if not val:
+                    self.strength_bar.setValue(0)
+                    self.strength_lbl.hide()
+                    self.strength_bar.hide()
+                    return
+                self.strength_bar.show()
+                self.strength_lbl.show()
+                self._strength_anim.stop()
+                self._strength_anim.setStartValue(self.strength_bar.value())
+                self._strength_anim.setEndValue(score)
+                self._strength_anim.start()
+                if score < 50:
+                    self.strength_lbl.setText(f"Strength: Weak ({score}%)")
+                    self.strength_lbl.setStyleSheet("color: #ef4444; background: transparent;")
+                    self.strength_bar.setStyleSheet("QProgressBar::chunk { background: #ef4444; border-radius: 4px; }")
+                elif score < 80:
+                    self.strength_lbl.setText(f"Strength: Medium ({score}%)")
+                    self.strength_lbl.setStyleSheet("color: #f59e0b; background: transparent;")
+                    self.strength_bar.setStyleSheet("QProgressBar::chunk { background: #f59e0b; border-radius: 4px; }")
+                else:
+                    self.strength_lbl.setText(f"Strength: Strong ({score}%)")
+                    self.strength_lbl.setStyleSheet("color: #22c55e; background: transparent;")
+                    self.strength_bar.setStyleSheet("QProgressBar::chunk { background: #22c55e; border-radius: 4px; }")
+            _on_strength_change(val)
+                
+            if len(val) < 12:
+                is_valid = False
+                self.error_label.setText("Master Password must be at least 12 characters.")
+                self.error_label.show()
+            else:
+                self.error_label.hide()
             
         if self.confirm_password:
             conf = self.conf_entry.text()
@@ -523,19 +593,19 @@ class ModernMessageDialog(ModernDialog):
         self.container_layout.setContentsMargins(24, 16, 24, 20)
         self.container_layout.setSpacing(10)
         
-        icon_text = "ℹ"
+        icon_text = "\u2139\ufe0f"  # ℹ️  proper info emoji
         icon_color = self.theme_colors['button_bg']
         if type == "error":
-            icon_text = "❌"
+            icon_text = "\u274c"  # ❌
             icon_color = "#e74c3c"
         elif type == "warning":
-            icon_text = "⚠"
+            icon_text = "\u26a0\ufe0f"  # ⚠️
             icon_color = "#f39c12"
         elif type == "success":
-            icon_text = "✓"
+            icon_text = "\u2705"  # ✅  green checkmark
             icon_color = "#27ae60"
         elif type == "security":
-            icon_text = "🛡️"
+            icon_text = "\U0001f6e1\ufe0f"  # 🛡️
             icon_color = "#3498db" 
             
         icon_lbl = QLabel(icon_text)

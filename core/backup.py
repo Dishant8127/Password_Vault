@@ -186,6 +186,63 @@ def export_encrypted_file(fernet, out_file):
     secure_file_permissions(out_file)
     return out_file
 
+def export_encrypted_selected_entries(fernet, entry_ids, out_file, fake=False):
+    """
+    Export ONLY the selected encrypted entries to a user-selected file.
+    """
+    if not entry_ids: return
+    table = "fake_entries" if fake else "entries"
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    placeholders = ",".join("?" for _ in entry_ids)
+    c.execute(f"SELECT id, service, data, is_deleted, updated_at FROM {table} WHERE id IN ({placeholders})", entry_ids)
+    rows = c.fetchall()
+    conn.close()
+
+    export_list = []
+    for id_, service, blob, is_deleted, updated_at in rows:
+        export_list.append({
+            "id": id_,
+            "service": service,
+            "data_b64": base64.b64encode(blob).decode("ascii"),
+            "is_deleted": is_deleted,
+            "updated_at": updated_at
+        })
+
+    security_blob = get_full_security_export()
+
+    payload = json.dumps(
+        {
+            "exported_at": datetime.utcnow().isoformat() + "Z",
+            "entries": export_list,
+            "security_export": security_blob
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":")
+    ).encode("utf-8")
+
+    token = fernet.encrypt(payload)
+    salt = load_salt()
+
+    wrapper = {
+        "salt_b64": base64.b64encode(salt).decode("ascii"),
+        "token_b64": base64.b64encode(token).decode("ascii")
+    }
+
+    with open(out_file, "wb") as fh:
+        fh.write(
+            json.dumps(
+                wrapper,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":")
+            ).encode("utf-8")
+        )
+
+    secure_file_permissions(out_file)
+    return out_file
+
 
 # =========================================================
 # 📥 MANUAL IMPORT (SAFE)

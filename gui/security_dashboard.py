@@ -42,9 +42,9 @@ class HealthScoreRing(QWidget):
         painter.setPen(pen_bg)
         painter.drawArc(rect, 0, 360 * 16)
         
-        if self._animated_score >= 90: color = QColor("#2ecc71")
-        elif self._animated_score >= 70: color = QColor("#f39c12")
-        else: color = QColor("#e74c3c")
+        if self._animated_score >= 80:   color = QColor("#22c55e")   # green at 80%+
+        elif self._animated_score >= 60: color = QColor("#f39c12")   # orange 60-79%
+        else:                            color = QColor("#e74c3c")   # red below 60%
         
         pen_fg = QPen(color, 12, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
         painter.setPen(pen_fg)
@@ -272,23 +272,29 @@ class SecurityDashboardScreen(QWidget):
 
     def _run_audit_logic(self):
         try:
-            rows = fetch_all_entries(fake=False)
+            fake_mode = self.controller.fake_mode if self.controller else False
+            rows = fetch_all_entries(fake=fake_mode)
             total = len(rows)
             self.audit_progress.emit(0, total)
             
             stats = {"total": total, "breached": 0, "weak": 0, "reused": 0}
             passwords_seen = {} # pwd -> list of service names
             
+            try:
+                from core.decoy import safe_decrypt_fake
+            except ImportError:
+                safe_decrypt_fake = None
+
             for i, (id_, service, blob) in enumerate(rows):
                 try:
-                    payload = decrypt_entry(self.fernet, blob)
+                    payload = safe_decrypt_fake(self.fernet, blob) if fake_mode and safe_decrypt_fake else decrypt_entry(self.fernet, blob)
                     pwd = payload.get("password", "")
                     
                     issues = []
                     
                     # 1. Check Strength
                     score = password_strength_score(pwd)
-                    if score < 50:
+                    if score < 70:
                         stats["weak"] += 1
                         issues.append(("weak", f"Weak Password (Score: {score}/100)"))
                     
@@ -354,6 +360,16 @@ class SecurityDashboardScreen(QWidget):
             lbl = card.findChild(QLabel, "value")
             lbl.setText(str(value))
             lbl.setStyleSheet(f"color: {color}; border: none; background: transparent;")
+            
+            # Dynamic card border
+            border_color = color if not is_good else self.colors['border']
+            card.setStyleSheet(f"""
+                QFrame {{
+                    background-color: {self.colors['bg_card']};
+                    border: 1.5px solid {border_color};
+                    border-radius: 12px;
+                }}
+            """)
 
         # Total is always cyan
         self.card_total.findChild(QLabel, "value").setText(str(stats["total"]))
@@ -450,7 +466,9 @@ class SecurityDashboardScreen(QWidget):
         self.audit_btn.setText("🛡️ Start Full Security Audit")
         self.progress_container.hide()
         
-        if self.list_layout.count() <= 1:
+        issues_count = self.list_layout.count() - 1 # excluding stretch/spacer
+        
+        if issues_count == 0:
             # Add a Celebration State
             celebration_container = QWidget()
             celebration_layout = QVBoxLayout(celebration_container)
@@ -475,6 +493,31 @@ class SecurityDashboardScreen(QWidget):
             celebration_layout.addWidget(sub_lbl)
             
             self.list_layout.insertWidget(0, celebration_container)
+        else:
+            # Add a summary alert card at the top of the issues list to fill the gap nicely
+            summary_card = QFrame()
+            summary_card.setStyleSheet(f"""
+                QFrame {{
+                    background-color: rgba(231, 76, 60, 0.1);
+                    border: 1px solid #e74c3c;
+                    border-radius: 8px;
+                }}
+            """)
+            summary_layout = QHBoxLayout(summary_card)
+            summary_layout.setContentsMargins(15, 12, 15, 12)
+            
+            icon_lbl = QLabel("⚠️")
+            icon_lbl.setFont(QFont("Segoe UI", 12))
+            icon_lbl.setStyleSheet("border: none; background: transparent;")
+            summary_layout.addWidget(icon_lbl)
+            
+            text_lbl = QLabel(f"Audit Complete: Found {issues_count} critical security issue{'s' if issues_count > 1 else ''} that require attention.")
+            text_lbl.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+            text_lbl.setStyleSheet("color: #e74c3c; border: none; background: transparent;")
+            summary_layout.addWidget(text_lbl)
+            summary_layout.addStretch()
+            
+            self.list_layout.insertWidget(0, summary_card)
 
     def apply_theme(self, theme_name):
         self.colors = get_theme_colors(theme_name)
@@ -492,10 +535,26 @@ class SecurityDashboardScreen(QWidget):
             
         # 4. Update Stat Cards
         for card in [self.card_total, self.card_breached, self.card_weak, self.card_reused]:
+            val_lbl = card.findChild(QLabel, "value")
+            if val_lbl:
+                try:
+                    val = int(val_lbl.text())
+                except:
+                    val = 0
+                
+                if card == self.card_total:
+                    border_color = self.colors['border']
+                elif card == self.card_weak:
+                    border_color = "#f39c12" if val > 0 else self.colors['border']
+                else: # breached/reused
+                    border_color = "#e74c3c" if val > 0 else self.colors['border']
+            else:
+                border_color = self.colors['border']
+                
             card.setStyleSheet(f"""
                 QFrame {{
                     background-color: {self.colors['bg_card']};
-                    border: 1px solid {self.colors['border']};
+                    border: 1.5px solid {border_color};
                     border-radius: 12px;
                 }}
             """)
