@@ -138,8 +138,16 @@ def export_recovery_codes_pdf(codes, out_path, pdf_password):
         icon_path = os.path.join("assets", "app_icon_sharp.png")
 
     if os.path.exists(icon_path):
-        c.drawImage(icon_path, inner_x, cursor_y - 12,
-                    width=40, height=40, mask='auto', preserveAspectRatio=True)
+        try:
+            from PIL import Image
+            from reportlab.lib.utils import ImageReader
+            img = Image.open(icon_path)
+            img.thumbnail((128, 128), Image.Resampling.LANCZOS)
+            c.drawImage(ImageReader(img), inner_x, cursor_y - 12,
+                        width=40, height=40, mask='auto', preserveAspectRatio=True)
+        except Exception:
+            c.drawImage(icon_path, inner_x, cursor_y - 12,
+                        width=40, height=40, mask='auto', preserveAspectRatio=True)
         title_x = inner_x + 52
     else:
         # Draw shield placeholder
@@ -324,7 +332,7 @@ def export_recovery_codes_pdf(codes, out_path, pdf_password):
     writer = PdfWriter()
     for page in reader.pages:
         writer.add_page(page)
-    writer.encrypt(pdf_password)
+    writer.encrypt(pdf_password, algorithm="AES-128")
     with open(out_path, "wb") as f:
         writer.write(f)
     os.remove(temp_path)

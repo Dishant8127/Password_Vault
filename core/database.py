@@ -986,11 +986,15 @@ def save_custom_categories(cats: list):
 
 
 def get_all_categories() -> list:
-    """Return built-in + custom categories (deduplicated, order preserved)."""
+    """Return built-in + custom categories, with 'Other' always at the end."""
     custom = get_custom_categories()
     seen = set(BUILTIN_CATEGORIES)
     extra = [c for c in custom if c not in seen]
-    return BUILTIN_CATEGORIES + extra
+    all_cats = BUILTIN_CATEGORIES + extra
+    if "Other" in all_cats:
+        all_cats.remove("Other")
+        all_cats.append("Other")
+    return all_cats
 
 
 # =========================================================

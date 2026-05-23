@@ -326,13 +326,22 @@ def main():
         except Exception:
             pass
             
-        # Show main container (login) FIRST to prevent app exit if quitOnLastWindowClosed is True
-        main_container.showMaximized()
+        from gui.theme import get_theme, get_theme_colors
+        bg_color = get_theme_colors(get_theme())['bg']
+        main_container.setStyleSheet(f"QMainWindow {{ background-color: {bg_color}; }}")
+        
         ModernLoginScreen(main_container, handle_login, is_fresh_install=is_fresh_install, has_backup=False)
         
+        # Show main container (login) BEFORE closing the vault to prevent app exit
+        main_container.showMaximized()
+        QApplication.processEvents()  # Force paint to happen immediately
+        
         if current_vault_gui:
-            current_vault_gui.close()
+            vault_to_close = current_vault_gui
             current_vault_gui = None
+            # Keep old window alive for 150ms behind the new one to prevent desktop flashing
+            QTimer.singleShot(100, vault_to_close.hide)
+            QTimer.singleShot(150, vault_to_close.close)
             
         QTimer.singleShot(50, main_container.activateWindow)
 

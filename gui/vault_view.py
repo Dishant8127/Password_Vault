@@ -106,10 +106,9 @@ class VaultViewScreen(QWidget):
         # Category combo
         self.category_combo = QComboBox()
         self.category_combo.setFixedHeight(36)
-        self.category_combo.addItems([
-            "All", "Personal", "Work", "Finance", "Social Media",
-            "Shopping", "Entertainment", "Education", "Other"
-        ])
+        from core.database import get_all_categories
+        cats = ["All"] + get_all_categories()
+        self.category_combo.addItems(cats)
         self.category_combo.setStyleSheet(self._combo_style())
         self.category_combo.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.category_combo.currentTextChanged.connect(self._on_filter_change)
@@ -443,6 +442,21 @@ class VaultViewScreen(QWidget):
             self.vault_list.set_sort(sort_by)
 
     def refresh_list(self):
+        try:
+            from core.database import get_all_categories
+            cats = ["All"] + get_all_categories()
+            self.category_combo.blockSignals(True)
+            current = self.category_combo.currentText()
+            self.category_combo.clear()
+            self.category_combo.addItems(cats)
+            if current in cats:
+                self.category_combo.setCurrentText(current)
+            else:
+                self.category_combo.setCurrentText("All")
+            self.category_combo.blockSignals(False)
+        except Exception:
+            pass
+            
         if self.controller:
             refresh_list(self.controller)
 
