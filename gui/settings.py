@@ -21,8 +21,6 @@ from gui.otp_controller import enable_otp, disable_otp
 from gui.recovery_ui import regenerate_recovery_codes
 from gui.backup_ui import manual_backup, gui_export, gui_import, gui_csv_import
 from core.config import CLIPBOARD_CLEAR_SEC, BACKUP_DIR
-from gui.fido_controller import enable_fido2, disable_fido2
-from core.database import is_fido2_enabled
 
 
 def _section_header(text, theme_colors):
@@ -79,14 +77,13 @@ class SettingsCard(QFrame):
     def __init__(self, parent=None, title="", icon="", description="",
                  actions=None, status=None, status_type=None,
                  is_notification_card=False, is_otp_card=False,
-                 is_fido2_card=False, is_autolock_card=False, theme_colors=None,
+                 is_autolock_card=False, theme_colors=None,
                  controller=None, root_window=None, fernet=None):
         super().__init__(parent)
         self.theme_colors = theme_colors
         self.controller = controller
         self.is_notification_card = is_notification_card
         self.is_otp_card = is_otp_card
-        self.is_fido2_card = is_fido2_card
         self.is_autolock_card = is_autolock_card
         self.root_window = root_window
         self.fernet = fernet
@@ -188,8 +185,6 @@ class SettingsCard(QFrame):
             self._setup_notification_actions()
         if is_otp_card:
             self._setup_otp_actions()
-        if is_fido2_card:
-            self._setup_fido2_actions()
         if is_autolock_card:
             self._setup_autolock_actions()
 
@@ -215,8 +210,6 @@ class SettingsCard(QFrame):
             self._update_notification_state()
         if self.is_otp_card:
             self._update_otp_state()
-        if self.is_fido2_card:
-            self._update_fido2_state()
         if self.is_autolock_card:
             self._update_autolock_state()
 
@@ -325,52 +318,6 @@ class SettingsCard(QFrame):
             enable_otp(self.root_window, self.fernet, self.controller)
         if self.controller and (self.controller.otp_enabled != before):
             self.refresh()
-
-    # ── FIDO2 ───────────────────────────────────────────────────────
-    def _setup_fido2_actions(self):
-        enabled = getattr(self.controller, 'fido2_enabled', is_fido2_enabled())
-        
-        self.fido2_container = QWidget()
-        self.fido2_container.setStyleSheet("background: transparent; border: none;")
-        self.fido2_vbox = QVBoxLayout(self.fido2_container)
-        self.fido2_vbox.setContentsMargins(0, 0, 0, 0)
-        self.fido2_vbox.setSpacing(8)
-        self.fido2_vbox.setAlignment(Qt.AlignmentFlag.AlignRight)
-        
-        self._rebuild_fido2_button(enabled)
-        
-        self.action_layout.addWidget(
-            self.fido2_container, alignment=Qt.AlignmentFlag.AlignRight
-        )
-
-    def _rebuild_fido2_button(self, enabled):
-        for i in reversed(range(self.fido2_vbox.count())): 
-            self.fido2_vbox.itemAt(i).widget().setParent(None)
-
-        if enabled:
-            self.fido2_btn = _ghost_outline_btn(
-                self, "Remove Key", self._handle_fido2_toggle,
-                color="#ef4444", width=160, height=34
-            )
-        else:
-            self.fido2_btn = ModernButton(
-                self, text="Register Key", command=self._handle_fido2_toggle,
-                bg_color="#00BCD4", hover_color="#00ACC1", fg_color="#ffffff",
-                width=160, height=34, font_size=9
-            )
-        
-        self.fido2_vbox.addWidget(self.fido2_btn, alignment=Qt.AlignmentFlag.AlignRight)
-
-    def _update_fido2_state(self):
-        enabled = getattr(self.controller, 'fido2_enabled', is_fido2_enabled())
-        self._rebuild_fido2_button(enabled)
-
-    def _handle_fido2_toggle(self):
-        before = getattr(self.controller, 'fido2_enabled', is_fido2_enabled())
-        if before:
-            disable_fido2(self.root_window, fernet=self.fernet, controller=self.controller)
-        else:
-            enable_fido2(self.root_window, fernet=self.fernet, controller=self.controller)
 
     # ── Auto Lock ─────────────────────────────────────────────────
     def _setup_autolock_actions(self):
@@ -665,12 +612,6 @@ class SettingsScreen(QWidget):
         ))
 
         if not self.fake_mode:
-            add(card(
-                title="Hardware Security Key",
-                icon="🛡️",
-                description="Use a FIDO2 physical key (e.g. YubiKey) for high-end security.",
-                is_fido2_card=True
-            ))
             add(card(
                 title="Two-Factor Authentication",
                 icon="🔐",

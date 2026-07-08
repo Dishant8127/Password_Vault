@@ -19,12 +19,10 @@ from core.database import (
     verify_and_consume_recovery_code,
     count_recovery_codes,
     clear_all_sessions,
-    set_force_reset_flag,
-    load_fido2_credential
+    set_force_reset_flag
 )
 
 from core.otp import verify_otp
-from core.fido2_auth import verify_fido2_credential
 
 from core.backup import auto_export_backup, rotate_backups
 
@@ -127,32 +125,9 @@ def lock_vault(controller, reason="startup"):
             return _show_idle_lock_dialog_internal()
 
         enc_otp = load_security_value("otp_secret")
-        fido_data = load_fido2_credential(controller.fernet)
 
-        if (fido_data or enc_otp) and not getattr(controller, 'fake_mode', False):
-            # 1. Try FIDO2 if enabled
-            if fido_data:
-                try:
-                    win_id = int(controller.root_window.winId())
-                except:
-                    win_id = None
-                try:
-                    if verify_fido2_credential(fido_data, win_id):
-                        controller.used_recovery_login = False
-                        if hasattr(controller, 'otp_verified_in_session'):
-                            controller.otp_verified_in_session = True
-                        reset_idle_timer(controller)
-                        return True
-                except Exception:
-                    pass
-                
-                # If FIDO2 failed or was cancelled, and there's no OTP, we must fail.
-                if not enc_otp:
-                    show_toast(controller.root_window, "❌ Hardware Key verification failed.", "error", duration=3000)
-                    controller.logout()
-                    return False
-
-            # 2. Try OTP if enabled (or if FIDO2 failed and OTP is available as fallback)
+        if enc_otp and not getattr(controller, 'fake_mode', False):
+            # 2. Try OTP if enabled
             try:
                 data = decrypt_entry(controller.fernet, enc_otp)
                 otp_secret = data.get("otp_secret")
@@ -457,28 +432,6 @@ def verify_user_identity(controller, action_name="continue"):
     if dlg_cur.result != controller.master_password:
         show_toast(controller.root_window, "❌ Incorrect master password", toast_type="warning", duration=3000)
         return False
-
-    # 2. FIDO2 Verification
-    fido_data = load_fido2_credential(controller.fernet)
-    if fido_data:
-        try:
-            win_id = int(controller.root_window.winId())
-        except:
-            win_id = None
-        try:
-            if verify_fido2_credential(fido_data, win_id):
-                return True
-            else:
-                # If FIDO2 failed, check if OTP is available for fallback
-                enc_otp = load_security_value("otp_secret")
-                if not enc_otp:
-                    show_toast(controller.root_window, "❌ Hardware Key verification failed.", toast_type="error", duration=3000)
-                    return False
-        except Exception:
-            enc_otp = load_security_value("otp_secret")
-            if not enc_otp:
-                show_toast(controller.root_window, "❌ Hardware Key verification failed.", toast_type="error", duration=3000)
-                return False
 
     # 3. 2FA (OTP) Verification (Fallback or Primary)
     enc_otp = load_security_value("otp_secret")

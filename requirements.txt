@@ -8,4 +8,8 @@ reportlab
 pypdf
 pyinstaller
 PyQt6
-fido2
+google-api-python-client
+google-auth-oauthlib
+google-auth-httplib2
+fastapi
+uvicorn

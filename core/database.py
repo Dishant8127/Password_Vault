@@ -1226,38 +1226,3 @@ def set_smtp_credentials(user, password, fernet):
     conn.commit()
     conn.close()
 
-# =========================================================
-# 🔑 FIDO2 (HARDWARE SECURITY KEYS)
-# =========================================================
-
-def save_fido2_credential(fernet, credential_data_bytes: bytes):
-    import base64
-    from core.crypto import encrypt_entry
-    # Serialize to base64 string for JSON compatibility
-    b64_data = base64.b64encode(credential_data_bytes).decode('utf-8')
-    enc = encrypt_entry(fernet, {"fido2_credential": b64_data})
-    save_security_value("fido2_credential", enc)
-
-def load_fido2_credential(fernet) -> bytes:
-    import base64
-    from core.crypto import decrypt_entry
-    enc = load_security_value("fido2_credential")
-    if not enc:
-        return None
-    try:
-        data = decrypt_entry(fernet, enc)
-        b64_data = data.get("fido2_credential")
-        if b64_data:
-            return base64.b64decode(b64_data)
-        return None
-    except Exception:
-        return None
-
-def delete_fido2_credential():
-    delete_security_key("fido2_credential")
-
-def is_fido2_enabled() -> bool:
-    try:
-        return load_security_value("fido2_credential") is not None
-    except:
-        return False
