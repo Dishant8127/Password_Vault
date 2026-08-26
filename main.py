@@ -138,8 +138,8 @@ def main():
             )
         _conn.commit()
         _conn.close()
-    except Exception:
-        pass
+    except Exception as _fix_err:
+        logger.warning(f"Recycle bin date reset skipped: {_fix_err}")
 
     
     from gui.login_screen import ModernLoginScreen

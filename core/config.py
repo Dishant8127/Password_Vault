@@ -34,7 +34,7 @@ PANIC_PASSWORD = "SAFEEXIT!!"
 BACKUP_KEEP = 14                  
 
 # ---- Anti-debug ----
-ANTI_DEBUG_ENABLED = False         
+ANTI_DEBUG_ENABLED = True         
 
 
 # =========================================================

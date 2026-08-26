@@ -42,24 +42,24 @@ from gui.toast import show_toast
 # AUTO LOCK / IDLE TIMER
 # -----------------------------------------------------
 def reset_idle_timer(controller, event=None):
+    """
+    Reset idle timer by updating last activity timestamp.
+    VaultGUI's 1-second interval timer (_check_idle_timeout) handles
+    warning display and actual locking — we only need to update the
+    timestamp so it knows the user is active.
+    """
     if getattr(controller, "fake_mode", False):
+        # Stop the timer for decoy mode (no auto-lock needed)
         if hasattr(controller, 'idle_timer') and controller.idle_timer:
             controller.idle_timer.stop()
             controller.idle_timer = None
         return
 
-    # event checking would be tricky here in Qt unless we pass specific info.
-    # We will assume this is called on valid user activity.
-    
-    if hasattr(controller, 'idle_timer') and controller.idle_timer:
-        controller.idle_timer.stop()
-    else:
-        controller.idle_timer = QTimer()
-        controller.idle_timer.setSingleShot(True)
-        controller.idle_timer.timeout.connect(lambda: lock_vault(controller, reason="idle"))
-
-    if getattr(controller, 'idle_ms', 0) > 0:
-        controller.idle_timer.start(controller.idle_ms)
+    # Simply update the activity timestamp — VaultGUI._check_idle_timeout
+    # runs every 1 second and will handle warning/lock logic using this.
+    import time as _time
+    controller.last_activity_time = _time.time()
+    controller.warning_shown = False
 
 
 # -----------------------------------------------------
@@ -296,6 +296,19 @@ def change_master_password(root_window, fernet, controller):
                 "UPDATE entries SET data = ? WHERE id = ?",
                 (encrypt_entry(new_f, payload), id_)
             )
+
+        # Also re-encrypt fake_entries (decoy vault)
+        try:
+            c.execute("SELECT id, data FROM fake_entries")
+            fake_rows = c.fetchall()
+            for id_, blob in fake_rows:
+                payload = decrypt_entry(old_f, blob)
+                c.execute(
+                    "UPDATE fake_entries SET data = ? WHERE id = ?",
+                    (encrypt_entry(new_f, payload), id_)
+                )
+        except Exception:
+            pass
 
         c.execute("SELECT v FROM security WHERE k = 'otp_secret'")
         row = c.fetchone()

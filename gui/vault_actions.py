@@ -738,7 +738,11 @@ def view_selected(controller):
         return
         
     blob = row[0]
-    payload = decrypt_entry(controller.fernet, blob)
+    payload = (
+        safe_decrypt_fake(controller.fernet, blob)
+        if getattr(controller, "fake_mode", False) and safe_decrypt_fake
+        else decrypt_entry(controller.fernet, blob)
+    )
 
     from gui.theme import get_theme, get_theme_colors
     current_theme = get_theme()

@@ -1026,6 +1026,11 @@ def set_force_reset_flag(state: bool):
     Set flag to force master password reset on next login.
     """
     conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute(
+        "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
+        ("force_pw_reset", str(state).lower())
+    )
     conn.commit()
     conn.close()
 
