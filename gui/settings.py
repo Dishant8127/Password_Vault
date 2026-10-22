@@ -1,4 +1,5 @@
 import os
+import sys
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                              QFrame, QScrollArea, QComboBox, QPushButton)
 from PyQt6.QtCore import Qt, QTimer
