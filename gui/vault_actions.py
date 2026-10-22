@@ -40,6 +40,7 @@ from core.config import (
 )
 
 from core.backup import auto_export_backup, rotate_backups
+from core.app_context import logger
 from gui.dialogs import AddEditDialog
 from gui.auth_controller import reset_idle_timer
 import hashlib
@@ -172,19 +173,23 @@ def run_backup_silent(controller):
     """
     Run backup in a background thread to prevent UI freeze.
     Skips if a backup is already running (debounce for rapid actions).
+
+    `controller` may be a controller object (its .fernet is used) or a raw
+    Fernet key, so screens without a controller can trigger a backup too.
     """
     global _backup_running
     if _backup_running:
         return
     _backup_running = True
+    fernet = getattr(controller, "fernet", controller)
 
     def _target():
         global _backup_running
         try:
-            auto_export_backup(controller.fernet)
+            auto_export_backup(fernet)
             rotate_backups(BACKUP_DIR, BACKUP_KEEP)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Automatic backup failed: {e}")
         finally:
             _backup_running = False
 

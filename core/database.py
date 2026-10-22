@@ -11,7 +11,7 @@ import os
 import platform
 from pathlib import Path
 
-from core.config import DB_FILE, SALT_KEY
+from core.config import DB_FILE, SALT_KEY, APP_DIR
 from core.crypto import encrypt_entry
 import hashlib
 
@@ -22,9 +22,17 @@ import hashlib
 
 import subprocess
 
-def secure_file_permissions(path):
+def secure_file_permissions(path, hide=True):
+    """
+    Restrict access to a sensitive file (0600 on POSIX).
+    On Windows `hide=True` additionally sets the Hidden attribute — used for
+    the live vault.db. Backup files pass hide=False so the user can actually
+    see their backups in Explorer.
+    """
     try:
         if platform.system().lower() == "windows":
+            if not hide:
+                return
             startupinfo = subprocess.STARTUPINFO()
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             subprocess.run(
@@ -1117,7 +1125,10 @@ def get_full_security_export():
         'smtp_user', 
         'smtp_password', 
         'email_notifications_enabled',
-        'idle_lock_minutes'
+        'idle_lock_minutes',
+        'lock_on_minimize',
+        'custom_categories',
+        'user_display_name'
     ]
     
     ph = ",".join("?" for _ in keys_to_export)
@@ -1137,16 +1148,69 @@ def get_full_security_export():
             return base64.b64encode(str(val).encode('utf-8')).decode('ascii')
         return base64.b64encode(val).decode('ascii')
 
-    data['meta_table'] = {k: safely_encode(v) for k, v in meta_rows}
+    data['meta_table'] = {k: safely_encode(v) for k, v in meta_rows}    # Light/dark theme lives in a small JSON file next to the DB
+    try:
+        theme_path = os.path.join(APP_DIR, "theme.json")
+        if os.path.exists(theme_path):
+            with open(theme_path) as fh:
+                data['theme'] = json.load(fh)
+    except Exception:
+        pass
 
-    
+    # View preferences (sort order, ...) live in a JSON file next to the DB
+    try:
+        prefs_path = os.path.join(APP_DIR, "user_data.json")
+        if os.path.exists(prefs_path):
+            with open(prefs_path) as fh:
+                data['prefs'] = json.load(fh)
+    except Exception:
+        pass
+
+    # Password history — entry ids are remapped when the backup is applied
+    c.execute("SELECT entry_id, password_enc, changed_at FROM password_history")
+    data['password_history'] = [
+        {'entry_id': e, 'password_enc': base64.b64encode(p).decode('ascii'), 'changed_at': t}
+        for e, p, t in c.fetchall()
+    ]
+
+    # Decoy (dummy) vault
+    c.execute("SELECT service, data, updated_at, is_deleted, category, is_favorite FROM fake_entries")
+    data['fake_entries'] = [
+        {'service': s, 'data_b64': base64.b64encode(d).decode('ascii'), 'updated_at': u,
+         'is_deleted': int(i or 0), 'category': cat or 'All', 'is_favorite': int(f or 0)}
+        for s, d, u, i, cat, f in c.fetchall()
+    ]
+
+    # Decoy login passwords
+    c.execute("SELECT password_hash, password_enc, created_at, active FROM decoy_passwords")
+    data['decoy_passwords'] = [
+        {'password_hash': h, 'password_enc': base64.b64encode(p).decode('ascii'),
+         'created_at': ca, 'active': int(a or 0)}
+        for h, p, ca, a in c.fetchall()
+    ]
+
+    # Security audit trail + login history
+    c.execute("SELECT timestamp, event_type, description, device_hash, ip_address FROM audit_log")
+    data['audit_log'] = [
+        {'timestamp': t, 'event_type': e, 'description': d, 'device_hash': dh, 'ip_address': ip}
+        for t, e, d, dh, ip in c.fetchall()
+    ]
+    c.execute("SELECT user_id, event_type, timestamp, ip_address, device_info, location, is_new_device FROM login_events")
+    data['login_events'] = [
+        {'user_id': u, 'event_type': e, 'timestamp': t, 'ip_address': ip,
+         'device_info': di, 'location': lo, 'is_new_device': int(n or 0)}
+        for u, e, t, ip, di, lo, n in c.fetchall()
+    ]
+
     conn.close()
     return data
 
 
-def restore_security_import(data):
+def restore_security_import(data, entry_id_map=None):
     """
     Restore security settings from backup (b64 encoded).
+    `entry_id_map` maps backup entry ids -> ids created by this restore/import,
+    so password history can be re-attached to the right rows.
     """
     if not data:
         return
@@ -1185,6 +1249,98 @@ def restore_security_import(data):
         for code_hash in recovery_list:
              c.execute("INSERT INTO recovery_codes (code_hash) VALUES (?)", (code_hash,))
         
+    # Theme preference (small JSON file next to the DB)
+    theme = data.get('theme')
+    if isinstance(theme, dict) and theme.get('theme'):
+        try:
+            with open(os.path.join(APP_DIR, "theme.json"), "w") as fh:
+                json.dump(theme, fh)
+        except Exception:
+            pass
+
+    # Password history -> attach to the row ids created by this restore/import
+    for h in (data.get('password_history') or []):
+        new_id = (entry_id_map or {}).get(h.get('entry_id'))
+        if not new_id or not h.get('password_enc'):
+            continue
+        try:
+            c.execute(
+                "INSERT INTO password_history (entry_id, password_enc, changed_at) VALUES (?, ?, ?)",
+                (new_id, base64.b64decode(h['password_enc']), h.get('changed_at'))
+            )
+        except Exception:
+            pass
+
+    # Decoy (dummy) vault
+    for fe in (data.get('fake_entries') or []):
+        if not fe.get('data_b64'):
+            continue
+        try:
+            c.execute(
+                "INSERT INTO fake_entries (service, data, updated_at, is_deleted, category, is_favorite) VALUES (?, ?, ?, ?, ?, ?)",
+                (fe.get('service'), base64.b64decode(fe['data_b64']), fe.get('updated_at'),
+                 int(fe.get('is_deleted') or 0), fe.get('category') or 'All',
+                 int(fe.get('is_favorite') or 0))
+            )
+        except Exception:
+            pass
+
+    # Decoy login passwords (checked by password_hash -> idempotent)
+    for dp in (data.get('decoy_passwords') or []):
+        if not dp.get('password_enc'):
+            continue
+        try:
+            c.execute("SELECT 1 FROM decoy_passwords WHERE password_hash IS ?",
+                      (dp.get('password_hash'),))
+            if c.fetchone():
+                continue
+            c.execute(
+                "INSERT INTO decoy_passwords (password_hash, password_enc, created_at, active) VALUES (?, ?, ?, ?)",
+                (dp.get('password_hash'), base64.b64decode(dp['password_enc']),
+                 dp.get('created_at'), int(dp.get('active') or 1))
+            )
+        except Exception:
+            pass
+
+    # Security audit trail (skip rows already stored -> re-imports don't dupe)
+    for a in (data.get('audit_log') or []):
+        try:
+            c.execute("SELECT 1 FROM audit_log WHERE timestamp IS ? AND event_type IS ? AND description IS ?",
+                      (a.get('timestamp'), a.get('event_type'), a.get('description')))
+            if c.fetchone():
+                continue
+            c.execute(
+                "INSERT INTO audit_log (timestamp, event_type, description, device_hash, ip_address) VALUES (?, ?, ?, ?, ?)",
+                (a.get('timestamp'), a.get('event_type'), a.get('description'),
+                 a.get('device_hash'), a.get('ip_address'))
+            )
+        except Exception:
+            pass
+
+    # Login history (same de-duplication)
+    for le in (data.get('login_events') or []):
+        try:
+            c.execute("SELECT 1 FROM login_events WHERE user_id IS ? AND event_type IS ? AND timestamp IS ?",
+                      (le.get('user_id'), le.get('event_type'), le.get('timestamp')))
+            if c.fetchone():
+                continue
+            c.execute(
+                "INSERT INTO login_events (user_id, event_type, timestamp, ip_address, device_info, location, is_new_device) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (le.get('user_id'), le.get('event_type'), le.get('timestamp'), le.get('ip_address'),
+                 le.get('device_info'), le.get('location'), int(le.get('is_new_device') or 0))
+            )
+        except Exception:
+            pass
+
+    # View preferences (sort order, ...) — small JSON file next to the DB
+    prefs = data.get('prefs')
+    if isinstance(prefs, dict) and prefs:
+        try:
+            with open(os.path.join(APP_DIR, "user_data.json"), "w") as fh:
+                json.dump(prefs, fh)
+        except Exception:
+            pass
+
     conn.commit()
     conn.close()
 

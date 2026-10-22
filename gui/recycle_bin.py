@@ -457,10 +457,21 @@ class RecycleBinScreen(QWidget):
             else:
                 self.empty_btn.setText(f"Empty Recycle Bin ({current_count})")
 
+    def _backup_after_change(self):
+        """Keep the OneDrive backup in sync with any Recycle Bin change."""
+        if self.fake_mode:
+            return
+        try:
+            from gui.vault_actions import run_backup_silent
+            run_backup_silent(self.fernet)
+        except Exception:
+            pass
+
     def restore_item(self, entry_id):
         restore_entry_db(entry_id, fake=self.fake_mode)
         if self.controller:
             self.controller.data_stale = True
+        self._backup_after_change()
         show_toast(self.root_window, "Entry Restored!", "success", 2000)
         self.remove_item_ui(entry_id)
 
@@ -475,6 +486,7 @@ class RecycleBinScreen(QWidget):
         )
         if confirm:
             hard_delete_entry_db(entry_id, fake=self.fake_mode)
+            self._backup_after_change()
             show_toast(self.root_window, "Permanently Deleted", "success", 2000)
             self.remove_item_ui(entry_id)
 
@@ -494,5 +506,6 @@ class RecycleBinScreen(QWidget):
         if confirm:
             for id_, _ in rows:
                 hard_delete_entry_db(id_, fake=self.fake_mode)
+            self._backup_after_change()
             show_toast(self.root_window, "Recycle Bin Emptied", "success", 3000)
             self.refresh_list()

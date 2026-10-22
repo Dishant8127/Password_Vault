@@ -371,16 +371,7 @@ class ModernLoginScreen(QWidget):
 
         card_layout.addSpacing(14)
 
-        if self.is_fresh_install:
-            # Sub-link: let the user manually browse for a backup file
-            restore_lbl = QLabel("Already have a backup? Click here to Browse & Restore")
-            restore_lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-            restore_lbl.setStyleSheet("color: #2ecc71; border: none; background: transparent;")
-            restore_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            restore_lbl.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-            restore_lbl.mousePressEvent = lambda e: self._handle_manual_restore()
-            card_layout.addWidget(restore_lbl)
-        else:
+        if not self.is_fresh_install:
             recovery_lbl = QLabel("Forgot password? Use Recovery Code")
             recovery_lbl.setFont(QFont("Segoe UI", 9))
             recovery_lbl.setStyleSheet("color: #00BCD4; border: none; background: transparent;")
@@ -388,6 +379,18 @@ class ModernLoginScreen(QWidget):
             recovery_lbl.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
             recovery_lbl.mousePressEvent = lambda e: self._handle_recovery()
             card_layout.addWidget(recovery_lbl)
+            card_layout.addSpacing(8)
+
+        # Sub-link: let the user browse for a backup file. Shown even when a
+        # vault already exists (e.g. after a factory reset + new setup), so an
+        # old backup can always be restored.
+        restore_lbl = QLabel("Already have a backup? Click here to Browse & Restore")
+        restore_lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        restore_lbl.setStyleSheet("color: #2ecc71; border: none; background: transparent;")
+        restore_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        restore_lbl.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        restore_lbl.mousePressEvent = lambda e: self._handle_manual_restore()
+        card_layout.addWidget(restore_lbl)
 
         card_layout.addSpacing(28)
 
@@ -603,7 +606,8 @@ class ModernLoginScreen(QWidget):
     def _handle_manual_restore(self):
         from PyQt6.QtWidgets import QFileDialog
         from core.backup import restore_from_vault, Requires2FAError
-        from gui.modern_dialogs import show_info, show_error, ask_otp
+        from core.database import count_vault_entries
+        from gui.modern_dialogs import show_info, show_error, ask_otp, ask_yesno
         from core.config import BACKUP_DIR
         
         file_path, _ = QFileDialog.getOpenFileName(
@@ -617,8 +621,21 @@ class ModernLoginScreen(QWidget):
                 self.pw_entry.setFocus()
                 return
             
+            # A restore over an existing vault replaces its entries (and its
+            # salt), so make sure that is what the user actually wants.
+            clear_existing = count_vault_entries() > 0
+            if clear_existing:
+                if not ask_yesno(
+                    self, "Replace Current Vault?",
+                    "Restoring this backup will permanently replace everything "
+                    "currently in your vault — entries, Recycle Bin, settings "
+                    "and history.\n\nContinue with the restore?",
+                    yes_label="Yes, Restore", no_label="Cancel", accent_type="info"
+                ):
+                    return
+            
             try:
-                count = restore_from_vault(password, file_path)
+                count = restore_from_vault(password, file_path, clear_existing=clear_existing)
                 show_info(self, "Restore Successful", f"Successfully restored {count} entries! ✅", type="success")
                 self.on_success(password)
             except ValueError:
@@ -627,7 +644,7 @@ class ModernLoginScreen(QWidget):
                 otp_code = ask_otp(self, "2FA Required", "This backup is protected by 2FA.\nEnter code:")
                 if otp_code:
                     try:
-                        count = restore_from_vault(password, file_path, otp_code=otp_code)
+                        count = restore_from_vault(password, file_path, clear_existing=clear_existing, otp_code=otp_code)
                         show_info(self, "Restore Successful", f"Successfully restored {count} entries! ✅", type="success")
                         self.on_success(password)
                     except Exception as e:

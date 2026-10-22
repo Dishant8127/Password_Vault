@@ -554,6 +554,12 @@ class VaultViewScreen(QWidget):
             self.vault_list.checkedItemsChanged.emit([])
             
             self.refresh_list()
+
+            # Bulk delete must refresh the backup like single delete does
+            if not self.vault_list.fake_mode:
+                from gui.vault_actions import run_backup_silent
+                run_backup_silent(self.fernet)
+
             from gui.toast import show_toast
             show_toast(self.window(), f"🗑️ Selected items moved to Recycle Bin", "info")
 

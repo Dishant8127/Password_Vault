@@ -13,7 +13,7 @@ from core.backup import (
 from gui.vault_actions import refresh_list
 from gui.toast import show_toast
 from gui.auth_controller import verify_user_identity
-from gui.modern_dialogs import ModernOTPDialog
+from gui.modern_dialogs import ModernOTPDialog, ask_string, ask_yesno
 
 # -----------------------------------------------------
 # BACKUP / RESTORE
@@ -83,8 +83,32 @@ def gui_import(root_window, fernet, controller=None):
     if not infile:
         return
 
+    # The backup file carries its own KDF salt / master password, so ask for
+    # the password it was created with instead of assuming the current vault key.
+    backup_password = ask_string(
+        root_window, "Backup Password",
+        "Enter the master password this backup file was created with:",
+        password=True, allow_empty=False
+    )
+    if not backup_password:
+        return
+
+    # The backup also holds the settings that were active when it was made
+    # (2FA, alert email, SMTP, auto-lock, categories, theme).
+    restore_settings = ask_yesno(
+        root_window, "Restore Settings Too?",
+        "This backup also contains everything else from that time:\n"
+        "settings (2FA, alert email, SMTP, auto-lock, categories, theme),\n"
+        "password history, decoy vault and audit/login history.\n\n"
+        "Restore them as well?",
+        yes_label="Passwords + Settings",
+        no_label="Passwords Only",
+        accent_type="info"
+    )
+
     try:
-        count = import_encrypted_file(fernet, infile)
+        count, skipped = import_encrypted_file(fernet, infile, backup_password=backup_password,
+                                               restore_settings=restore_settings)
         
         if controller:
             controller.data_stale = True
@@ -96,11 +120,14 @@ def gui_import(root_window, fernet, controller=None):
         except:
             pass
             
+        msg = f"✅ Imported {count} new entries"
+        if skipped:
+            msg += f" · {skipped} already in your vault"
         show_toast(
             root_window,
-            f"✅ Imported {count} entries",
+            msg,
             "success",
-            duration=3000
+            duration=4000
         )
     except Requires2FAError:
         otp_dlg = ModernOTPDialog(
@@ -115,7 +142,8 @@ def gui_import(root_window, fernet, controller=None):
             return
             
         try:
-            count = import_encrypted_file(fernet, infile, otp_code=otp)
+            count, skipped = import_encrypted_file(fernet, infile, otp_code=otp, backup_password=backup_password,
+                                                    restore_settings=restore_settings)
             
             if controller:
                 controller.data_stale = True
@@ -127,11 +155,14 @@ def gui_import(root_window, fernet, controller=None):
             except:
                 pass
                 
+            msg = f"✅ Imported {count} new entries"
+            if skipped:
+                msg += f" · {skipped} already in your vault"
             show_toast(
                 root_window,
-                f"✅ Imported {count} entries",
+                msg,
                 "success",
-                duration=3000
+                duration=4000
             )
         except Invalid2FAError:
             show_toast(
@@ -148,6 +179,13 @@ def gui_import(root_window, fernet, controller=None):
                 duration=4000
             )
             
+    except ValueError:
+        show_toast(
+            root_window,
+            "❌ Incorrect master password for this backup",
+            "warning",
+            duration=4000
+        )
     except Exception as e:
         show_toast(
             root_window,

@@ -193,10 +193,20 @@ def main():
             is_first_run = len(rows) == 0
             
             if rows:
-                try:
-                    decrypt_entry(fernet, rows[0][2])
-                except Exception as decrypt_err:
-                    raise ValueError("Invalid password - decryption failed") from decrypt_err
+                # Verify the key against ANY entry. After a restore the oldest
+                # rows can be leftovers encrypted under the previous vault key,
+                # so checking rows[0] alone would reject a correct password.
+                decodable = False
+                for _, _, blob in rows:
+                    try:
+                        decrypt_entry(fernet, blob)
+                        decodable = True
+                        break
+                    except Exception:
+                        continue
+
+                if not decodable:
+                    raise ValueError("Invalid password - decryption failed")
 
             try:
                 from core.prefs import save_last_login
