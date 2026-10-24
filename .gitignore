@@ -1,3 +1,10 @@
 venv
 
 __pycache__
+
+inter_font
+build
+dist
+*.egg-info
+Password_vault_backups
+Password_Vault.spec
