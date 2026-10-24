@@ -288,6 +288,7 @@ class SecurityDashboardScreen(QWidget):
             for i, (id_, service, blob) in enumerate(rows):
                 try:
                     payload = safe_decrypt_fake(self.fernet, blob) if fake_mode and safe_decrypt_fake else decrypt_entry(self.fernet, blob)
+                    service = payload.get("service", "Unknown Service")
                     pwd = payload.get("password", "")
                     
                     issues = []

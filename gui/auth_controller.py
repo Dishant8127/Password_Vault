@@ -19,7 +19,8 @@ from core.database import (
     verify_and_consume_recovery_code,
     count_recovery_codes,
     clear_all_sessions,
-    set_force_reset_flag
+    set_force_reset_flag,
+    get_kdf_iterations,
 )
 
 from core.otp import verify_otp
@@ -274,7 +275,7 @@ def change_master_password(root_window, fernet, controller):
         title="Set New Master Password",
         prompt="Enter your new master password:",
         ok_label="Set New Master Password",
-        warning="Min. 8 characters recommended for better security.",
+        warning="Use a varied 12+ character password or a varied 20+ character passphrase.",
         show_strength=True,
         confirm_password=True
     )
@@ -282,10 +283,11 @@ def change_master_password(root_window, fernet, controller):
 
     if not new_password:
         return
-        
+
+    conn = None
     try:
         salt = load_salt()
-        old_f = build_fernet(derive_key(controller.master_password, salt))
+        old_f = build_fernet(derive_key(controller.master_password, salt, get_kdf_iterations()))
 
         new_salt = os.urandom(16)
         new_f = build_fernet(derive_key(new_password, new_salt))
@@ -302,18 +304,33 @@ def change_master_password(root_window, fernet, controller):
                 (encrypt_entry(new_f, payload), id_)
             )
 
-        # Also re-encrypt fake_entries (decoy vault)
-        try:
-            c.execute("SELECT id, data FROM fake_entries")
-            fake_rows = c.fetchall()
-            for id_, blob in fake_rows:
-                payload = decrypt_entry(old_f, blob)
-                c.execute(
-                    "UPDATE fake_entries SET data = ? WHERE id = ?",
-                    (encrypt_entry(new_f, payload), id_)
-                )
-        except Exception:
-            pass
+        # Password history uses the master key too; migrate it before the new
+        # salt and verifier are committed.
+        c.execute("SELECT id, password_enc FROM password_history")
+        for history_id, history_blob in c.fetchall():
+            history_payload = decrypt_entry(old_f, history_blob)
+            c.execute(
+                "UPDATE password_history SET password_enc = ? WHERE id = ?",
+                (encrypt_entry(new_f, history_payload), history_id)
+            )
+
+        # Fake entries use a key derived from the vault salt too. Re-key them
+        # with their own old/new decoy Fernet so changing the real password
+        # doesn't make the decoy vault unreadable.
+        from core.decoy import build_decoy_fernet
+        old_fake_f = build_decoy_fernet("fake_vault", salt)
+        new_fake_f = build_decoy_fernet("fake_vault", new_salt)
+        c.execute("SELECT id, data FROM fake_entries")
+        for fake_id, fake_blob in c.fetchall():
+            try:
+                fake_payload = decrypt_entry(old_fake_f, fake_blob)
+            except Exception:
+                # Older builds may have written these rows under the real key.
+                fake_payload = decrypt_entry(old_f, fake_blob)
+            c.execute(
+                "UPDATE fake_entries SET data = ? WHERE id = ?",
+                (encrypt_entry(new_fake_f, fake_payload), fake_id)
+            )
 
         c.execute("SELECT v FROM security WHERE k = 'otp_secret'")
         row = c.fetchone()
@@ -370,12 +387,18 @@ def change_master_password(root_window, fernet, controller):
             "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
             ("kdf_salt", new_salt)
         )
+        from core.config import KDF_ITERATIONS
+        c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_iterations', ?)",
+                  (str(KDF_ITERATIONS),))
 
         conn.commit()
         conn.close()
+        conn = None
 
         controller.master_password = new_password
         controller.fernet = new_f
+        from core.database import set_kdf_iterations
+        set_kdf_iterations(KDF_ITERATIONS)
 
         auto_export_backup(controller.fernet)
         rotate_backups(BACKUP_DIR, BACKUP_KEEP)
@@ -385,6 +408,12 @@ def change_master_password(root_window, fernet, controller):
         show_toast(root_window, "✅ Master password changed successfully", "success", duration=3000)
 
     except Exception as e:
+        if conn is not None:
+            try:
+                conn.rollback()
+                conn.close()
+            except Exception:
+                pass
         show_toast(root_window, "❌ Something went wrong. Please try again.", "warning", duration=4000)
 
 # -----------------------------------------------------

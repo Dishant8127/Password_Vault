@@ -1,24 +1,43 @@
-import sys
-import os
-import sqlite3
+"""Interactively update SMTP credentials without keeping them in source code."""
+import getpass
 
-# Add root
-sys.path.append(os.path.abspath(os.path.dirname(__file__)))
+from core.crypto import build_fernet, derive_key
+from core.database import (
+    get_kdf_iterations,
+    has_master_password_verifier,
+    load_salt,
+    set_smtp_credentials,
+    verify_master_password,
+)
 
-from core.database import set_smtp_credentials, DB_FILE
 
-def update_smtp_user():
-    print("📧 Updating SMTP User...")
-    
-    user = "***REMOVED***"
-    # Re-using the password provided earlier
-    password = "***REMOVED***"
-    
+def update_smtp_credentials():
+    if not has_master_password_verifier():
+        print("Open the vault and sign in once before updating SMTP credentials.")
+        return 1
+
+    user = input("SMTP account email: ").strip()
+    smtp_password = getpass.getpass("SMTP app password: ")
+    master_password = getpass.getpass("Vault master password: ")
+    if not user or not smtp_password or not master_password:
+        print("All fields are required.")
+        return 1
+
     try:
-        set_smtp_credentials(user, password)
-        print(f"✅ Updated User to: {user}")
-    except Exception as e:
-        print(f"❌ Failed to save credentials: {e}")
+        fernet = build_fernet(
+            derive_key(master_password, load_salt(), get_kdf_iterations())
+        )
+        if not verify_master_password(fernet):
+            print("Master password verification failed; credentials were not changed.")
+            return 1
+        set_smtp_credentials(user, smtp_password, fernet)
+    except Exception as exc:
+        print(f"Could not update SMTP credentials ({type(exc).__name__}).")
+        return 1
+
+    print("SMTP credentials saved encrypted in the vault.")
+    return 0
+
 
 if __name__ == "__main__":
-    update_smtp_user()
+    raise SystemExit(update_smtp_credentials())

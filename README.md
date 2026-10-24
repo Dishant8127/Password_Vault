@@ -12,8 +12,9 @@ Password Vault is a Windows desktop password manager built with Python and PyQt6
 ## Security implementation
 
 - Fernet provides authenticated encryption for vault entry blobs.
-- The encryption key is derived from the master password with PBKDF2-HMAC-SHA256 using 200,000 iterations and a random per-vault salt (`core/config.py`, `core/crypto.py`).
-- Some searchable/display metadata and local audit records are stored outside the encrypted entry blobs. The database file is not wholly encrypted.
+- New vaults derive the encryption key with PBKDF2-HMAC-SHA256 using 600,000 iterations and a random per-vault salt. Existing vaults keep their recorded KDF setting until the master password is changed, so older vaults remain unlockable.
+- Entry names, categories, favorites, and other entry content are read from encrypted blobs; their legacy plaintext copies are cleared after a successful unlock. Operational timestamps, deletion markers, and generic audit event details remain in SQLite, so the database file is not wholly encrypted.
+- Decoy password verifiers use per-password salts and PBKDF2. Legacy SHA-256 verifiers are upgraded after a successful real-vault unlock.
 - Decoy access logs record the event and source but not the password. On startup, values left in the old plaintext log column are cleared.
 
 ## Build

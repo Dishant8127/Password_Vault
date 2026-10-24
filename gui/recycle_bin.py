@@ -366,7 +366,7 @@ class RecycleBinScreen(QWidget):
                 item.widget().deleteLater()
 
         self.rows_widgets = {}
-        self.all_rows_data = fetch_deleted_entries(fake=self.fake_mode)
+        self.all_rows_data = fetch_deleted_entries(fake=self.fake_mode, fernet=self.fernet)
         self.displayed_count = 0
         self._is_rendering = False
 
@@ -491,7 +491,7 @@ class RecycleBinScreen(QWidget):
             self.remove_item_ui(entry_id)
 
     def empty_bin(self):
-        rows = fetch_deleted_entries(fake=self.fake_mode)
+        rows = fetch_deleted_entries(fake=self.fake_mode, fernet=self.fernet)
         if not rows:
             return
         count = len(rows)

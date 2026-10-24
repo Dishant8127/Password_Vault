@@ -24,12 +24,25 @@ from core.database import (
 )
 
 from core.crypto import derive_key, decrypt_entry, encrypt_entry
+from core.database import get_kdf_iterations
 from core.config import BACKUP_DIR, SALT_KEY, BACKUP_KEEP, DB_FILE
 
 class Requires2FAError(Exception):
     pass
 class Invalid2FAError(Exception):
     pass
+
+
+def _wrapper_kdf_iterations(wrapper):
+    # Bounds prevent a tampered backup header from requesting an impractical
+    # amount of work while preserving all supported legacy/new values.
+    try:
+        iterations = int(wrapper.get("kdf_iterations", 200_000))
+    except (TypeError, ValueError):
+        raise ValueError("Invalid backup KDF parameters")
+    if not 100_000 <= iterations <= 2_000_000:
+        raise ValueError("Unsupported backup KDF parameters")
+    return iterations
 
 def _atomic_write(path, out_bytes):
     """
@@ -68,6 +81,10 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
     export_list = []
 
     for id_, service, blob, is_deleted, updated_at in rows:
+        try:
+            service = decrypt_entry(fernet, blob).get("service", "")
+        except Exception:
+            service = ""
         export_list.append({
             "id": id_,
             "service": service,
@@ -94,6 +111,7 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
     salt = load_salt()
     wrapper = {
         "salt_b64": base64.b64encode(salt).decode("ascii"),
+        "kdf_iterations": get_kdf_iterations(),
         "token_b64": base64.b64encode(token).decode("ascii")
     }
 
@@ -155,6 +173,10 @@ def export_encrypted_file(fernet, out_file):
     export_list = []
 
     for id_, service, blob, is_deleted, updated_at in rows:
+        try:
+            service = decrypt_entry(fernet, blob).get("service", "")
+        except Exception:
+            service = ""
         export_list.append({
             "id": id_,
             "service": service,
@@ -181,6 +203,7 @@ def export_encrypted_file(fernet, out_file):
 
     wrapper = {
         "salt_b64": base64.b64encode(salt).decode("ascii"),
+        "kdf_iterations": get_kdf_iterations(),
         "token_b64": base64.b64encode(token).decode("ascii")
     }
 
@@ -212,6 +235,10 @@ def export_encrypted_selected_entries(fernet, entry_ids, out_file, fake=False):
 
     export_list = []
     for id_, service, blob, is_deleted, updated_at in rows:
+        try:
+            service = decrypt_entry(fernet, blob).get("service", "")
+        except Exception:
+            service = ""
         export_list.append({
             "id": id_,
             "service": service,
@@ -238,6 +265,7 @@ def export_encrypted_selected_entries(fernet, entry_ids, out_file, fake=False):
 
     wrapper = {
         "salt_b64": base64.b64encode(salt).decode("ascii"),
+        "kdf_iterations": get_kdf_iterations(),
         "token_b64": base64.b64encode(token).decode("ascii")
     }
 
@@ -381,7 +409,7 @@ def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, 
     if wrapper.get("salt_b64"):
         file_salt = base64.b64decode(wrapper["salt_b64"])
         if backup_password:
-            fernet = Fernet(derive_key(backup_password, file_salt))
+            fernet = Fernet(derive_key(backup_password, file_salt, _wrapper_kdf_iterations(wrapper)))
 
     try:
         raw = fernet.decrypt(token)
@@ -499,7 +527,7 @@ def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, 
 
         c.execute(
             "INSERT INTO entries (service, data, updated_at, category, is_favorite, is_deleted) VALUES (?, ?, ?, ?, ?, ?)",
-            (name, blob, updated_at, category, is_favorite, is_deleted)
+            ("", blob, updated_at, "All", 0, is_deleted)
         )
         entry_id_map[item.get("id")] = c.lastrowid
         imported += 1
@@ -558,7 +586,8 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
     salt = base64.b64decode(wrapper["salt_b64"])
     token = base64.b64decode(wrapper["token_b64"])
 
-    key = derive_key(master_password, salt)
+    iterations = _wrapper_kdf_iterations(wrapper)
+    key = derive_key(master_password, salt, iterations)
     fernet = Fernet(key)
 
     try:
@@ -651,6 +680,8 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
         "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
         (SALT_KEY, salt)
     )
+    c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_iterations', ?)",
+              (str(iterations),))
 
     entry_id_map = {}
 
@@ -678,7 +709,7 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
 
         c.execute(
             "INSERT INTO entries (service, data, updated_at, category, is_favorite, is_deleted) VALUES (?, ?, ?, ?, ?, ?)",
-            (name, blob, updated_at, category, is_favorite, is_deleted)
+            ("", blob, updated_at, "All", 0, is_deleted)
         )
         entry_id_map[item.get("id")] = c.lastrowid
 

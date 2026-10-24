@@ -79,7 +79,6 @@ def log_login_event(event_type="LOGIN", fernet=None, failed_callback=None):
         device = get_device_info()
         location = "Local Device"
 
-        d_hash = get_device_hash(device)
         is_new = 0
 
         with sqlite3.connect(DB_FILE) as conn:
@@ -89,7 +88,7 @@ def log_login_event(event_type="LOGIN", fernet=None, failed_callback=None):
                 INSERT INTO login_events 
                 (user_id, event_type, timestamp, ip_address, device_info, location, is_new_device)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (user_id, event_type, timestamp, ip, device, location, is_new))
+            """, (user_id, event_type, timestamp, None, None, None, is_new))
             
             conn.commit()
 
@@ -122,13 +121,10 @@ def log_event(event_type, description, user="System"):
         try:
             with sqlite3.connect(DB_FILE) as conn:
                 cursor = conn.cursor()
-                device_info = f"{platform.node()} ({platform.system()} {platform.release()})"
-                device_hash = get_device_hash(device_info)
-                
                 cursor.execute("""
                     INSERT INTO audit_log (event_type, description, device_hash, ip_address)
                     VALUES (?, ?, ?, ?)
-                """, (event_type, description, device_hash, "127.0.0.1"))
+                """, (event_type, description, None, None))
                 conn.commit()
         except Exception as e:
             print(f"Audit Log Error: {e}")

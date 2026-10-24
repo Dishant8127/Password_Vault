@@ -17,9 +17,10 @@ from PyQt6.QtGui import QIcon
 from PyQt6.QtCore import Qt, QTimer
 
 from core.app_context import logger, get_resource_path
-from core.config import DB_FILE, MAX_WRONG_ATTEMPTS
+from core.config import DB_FILE, MAX_WRONG_ATTEMPTS, LOGIN_LOCKOUT_SECONDS
 from core.database import (
     init_db,
+    migrate_old_db_if_any,
     load_salt,
     fetch_all_entries,
     fetch_entries_for_backup,
@@ -28,6 +29,8 @@ from core.database import (
     verify_master_password,
     migrate_decoy_passwords_schema,
     migrate_vault_columns,
+    get_kdf_iterations, set_kdf_iterations,
+    get_login_lockout_remaining, clear_failed_login_attempts, increment_failed_login_attempts,
     backfill_vault_columns,
     auto_purge_expired_deleted,
 )
@@ -108,8 +111,14 @@ def main():
         }}
     """)
 
+    # Detect/move legacy working-directory DB before deciding whether this is
+    # a fresh installation; otherwise its KDF could be overwritten as new.
+    migrate_old_db_if_any()
     is_fresh_install = not os.path.exists(DB_FILE)
     init_db()
+    if is_fresh_install:
+        from core.config import KDF_ITERATIONS
+        set_kdf_iterations(KDF_ITERATIONS)
     migrate_decoy_passwords_schema()
     migrate_vault_columns()
     
@@ -150,23 +159,19 @@ def main():
     if not app_icon.isNull():
         main_container.setWindowIcon(app_icon)
 
-    salt = load_salt()
-    wrong_attempts = 0
     current_vault_gui = None
 
     def handle_login(password):
-        nonlocal wrong_attempts, current_vault_gui
+        nonlocal current_vault_gui
         
         # =================================================
         # 🎭 2. DECOY CHECK
         # =================================================
         if check_decoy_password(password):
-             print("🎭 DECOY PASSWORD DETECTED")
-             
              from core.decoy import log_decoy_access
              log_decoy_access(source="login_screen")
              
-             fake_fernet = build_decoy_fernet("fake_vault", salt)
+             fake_fernet = build_decoy_fernet("fake_vault", load_salt())
              backfill_vault_columns(fake_fernet, fake=True)
 
              current_vault_gui = VaultGUI(
@@ -179,13 +184,19 @@ def main():
              main_container.hide()
              return
 
+        remaining = get_login_lockout_remaining()
+        if remaining:
+            target = main_container.centralWidget() or main_container
+            show_toast(target, f"Login temporarily locked. Try again in {remaining}s.", toast_type="error", duration=4000)
+            return
+
         # =================================================
         # 🔐 3. REAL MASTER PASSWORD
         # =================================================
         try:
             # IMPORTANT: Reload salt from DB in case it was just restored
             current_salt = load_salt()
-            key = derive_key(password, current_salt)
+            key = derive_key(password, current_salt, get_kdf_iterations())
             fernet = build_fernet(key)
 
             # Validate a saved verifier when available. Legacy vaults did not
@@ -214,6 +225,7 @@ def main():
             # Initialize a verifier after successful legacy validation, or for
             # a genuinely empty vault created by this login.
             init_verifier(fernet)
+            clear_failed_login_attempts()
             # Upgrade legacy decoy records that predate indexed password hashes.
             backfill_decoy_password_hashes(fernet)
             rows = fetch_all_entries(fake=False)
@@ -301,20 +313,19 @@ def main():
             return
 
         except ValueError:
-            wrong_attempts += 1
+            wrong_attempts = increment_failed_login_attempts()
             target = main_container.centralWidget() or main_container
             if wrong_attempts >= MAX_WRONG_ATTEMPTS:
-                show_error(
-                    target,
-                    "Locked",
-                    "Too many wrong attempts.\nApplication will close."
-                )
-                app.quit()
+                show_toast(target, "Login temporarily locked. Restart the app after 60 seconds.", toast_type="error", duration=5000)
+                if hasattr(target, 'pw_entry'):
+                    target.pw_entry.clear()
+                    target.pw_entry.setEnabled(False)
+                    QTimer.singleShot(LOGIN_LOCKOUT_SECONDS * 1000, lambda: target.pw_entry.setEnabled(True))
                 return
             else:
                 show_toast(
                     target, 
-                    f"❌ Wrong password. ({MAX_WRONG_ATTEMPTS - wrong_attempts} attempts left)", 
+                f"❌ Wrong password. ({MAX_WRONG_ATTEMPTS - wrong_attempts} attempts left)",
                     toast_type="error", 
                     duration=3000
                 )
@@ -379,6 +390,7 @@ def main():
     if is_fresh_install and _has_backup:
              # ── Automatic Restore Flow ──────────────────────────
              def start_restore():
+                 nonlocal login_screen
                  msg = (
                      "Welcome back! 🎉\n\n"
                      "We detected a vault backup on your OneDrive.\n"
@@ -425,11 +437,11 @@ def main():
                      login_screen.on_success = handle_restore_login
                  else:
                      # User said NO, start fresh
-                     login_screen.login_btn.setText("  ✨  Setup & Unlock")
-                     login_screen.sub_lbl.setText("New Vault Setup Mode")
-                     login_screen.pw_lbl.setText("Set Your New Master Password")
-                     # Ensure we use standard handle_login
-                     login_screen.on_success = handle_login
+                     login_screen = ModernLoginScreen(
+                         main_container, handle_login,
+                         is_fresh_install=True, has_backup=False
+                     )
+                     QTimer.singleShot(50, main_container.showMaximized)
              
              QTimer.singleShot(1000, start_restore)
 

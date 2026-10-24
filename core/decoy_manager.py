@@ -11,9 +11,30 @@ from core.database import DB_FILE
 from core.crypto import encrypt_entry, decrypt_entry
 
 import hashlib
+import hmac
+import os
+import base64
+from core.config import KDF_ITERATIONS
 
 def _hash_pw(pw: str) -> str:
-    return hashlib.sha256(pw.encode()).hexdigest()
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, KDF_ITERATIONS)
+    return f"pbkdf2${KDF_ITERATIONS}${base64.b64encode(salt).decode()}${base64.b64encode(digest).decode()}"
+
+
+def _verify_hash(password, encoded):
+    try:
+        scheme, iterations, salt, expected = encoded.split("$", 3)
+        if scheme != "pbkdf2":
+            return False
+        iterations = int(iterations)
+        if not 100_000 <= iterations <= 2_000_000:
+            return False
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
+                                     base64.b64decode(salt), iterations)
+        return hmac.compare_digest(actual, base64.b64decode(expected))
+    except (ValueError, TypeError):
+        return False
 
 
 
@@ -105,18 +126,14 @@ def deactivate_decoy_password(fernet, password: str):
     conn.close()
 
 def is_decoy_password_hash(password: str) -> bool:
-    pw_hash = _hash_pw(password)
-
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    c.execute(
-        "SELECT 1 FROM decoy_passwords WHERE password_hash = ? AND active = 1",
-        (pw_hash,)
-    )
-    row = c.fetchone()
+    c.execute("SELECT id, password_hash FROM decoy_passwords WHERE active = 1")
+    rows = c.fetchall()
     conn.close()
-
-    return row is not None
+    legacy = hashlib.sha256(password.encode()).hexdigest()
+    return any((hmac.compare_digest(encoded, legacy) if encoded and len(encoded) == 64 else
+                _verify_hash(password, encoded or "")) for _, encoded in rows)
 
 
 def backfill_decoy_password_hashes(fernet):
@@ -126,9 +143,10 @@ def backfill_decoy_password_hashes(fernet):
     """
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
+    c.execute("PRAGMA secure_delete = ON")
 
     c.execute(
-        "SELECT id, password_enc FROM decoy_passwords WHERE password_hash IS NULL"
+        "SELECT id, password_enc FROM decoy_passwords WHERE password_hash IS NULL OR length(password_hash)=64"
     )
     rows = c.fetchall()
 
@@ -154,17 +172,6 @@ def backfill_decoy_password_hashes(fernet):
 def check_decoy_password(password: str) -> bool:
     """
     Check if password matches any active decoy password.
-    Uses SHA256 hash lookup (no decryption needed).
+    Supports legacy SHA256 hashes during upgrade and verifies salted PBKDF2 hashes.
     """
-    pw_hash = _hash_pw(password)
-    
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute(
-        "SELECT COUNT(*) FROM decoy_passwords WHERE password_hash = ? AND active = 1",
-        (pw_hash,)
-    )
-    count = c.fetchone()[0]
-    conn.close()
-    
-    return count > 0
+    return is_decoy_password_hash(password)

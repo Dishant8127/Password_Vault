@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives import hashes
 from cryptography.fernet import Fernet
 
-from core.config import KDF_ITERATIONS
+from core.config import KDF_ITERATIONS, MIN_KDF_ITERATIONS, MAX_KDF_ITERATIONS
 
 
 # =========================================================
@@ -34,13 +34,17 @@ def _zero_bytes(b: bytearray) -> None:
 # 🔑 KEY DERIVATION
 # =========================================================
 
-def derive_key(password: str, salt: bytes) -> bytes:
+def derive_key(password: str, salt: bytes, iterations: int = None) -> bytes:
     """
     Derive encryption key from master password.
     Multi-laptop safe (NO hardware binding).
 
     Uses PBKDF2-HMAC-SHA256.
     """
+    iterations = KDF_ITERATIONS if iterations is None else int(iterations)
+    if not MIN_KDF_ITERATIONS <= iterations <= MAX_KDF_ITERATIONS:
+        raise ValueError("Unsupported PBKDF2 iteration count")
+
     pwd_buf = bytearray(password.encode("utf-8"))
 
     try:
@@ -48,7 +52,7 @@ def derive_key(password: str, salt: bytes) -> bytes:
             algorithm=hashes.SHA256(),
             length=32,
             salt=salt,
-            iterations=KDF_ITERATIONS,
+            iterations=iterations,
         )
         key = base64.urlsafe_b64encode(kdf.derive(bytes(pwd_buf)))
     finally:

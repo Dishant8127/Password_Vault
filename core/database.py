@@ -10,8 +10,10 @@ import os
 import platform
 from pathlib import Path
 
-from core.config import DB_FILE, SALT_KEY, APP_DIR
-from core.crypto import encrypt_entry
+from core.config import (DB_FILE, SALT_KEY, APP_DIR, LEGACY_KDF_ITERATIONS,
+                         KDF_ITERATIONS, MIN_KDF_ITERATIONS, MAX_KDF_ITERATIONS,
+                         MAX_WRONG_ATTEMPTS, LOGIN_LOCKOUT_SECONDS)
+from core.crypto import encrypt_entry, decrypt_entry
 import hashlib
 
 
@@ -81,27 +83,15 @@ def migrate_vault_columns():
         pass
 
 def backfill_vault_columns(fernet, fake: bool = False):
-    """Backfills category and is_favorite from decrypted blobs (one-time migration or verification)"""
+    """Remove service/category/favorite values left in plaintext by old releases."""
     try:
-        from core.crypto import decrypt_entry
         table = "fake_entries" if fake else "entries"
         
         conn = sqlite3.connect(DB_FILE)
         c = conn.cursor()
+        c.execute("PRAGMA secure_delete = ON")
         
-        # Only fetch rows where backfill might be needed
-        c.execute(f"SELECT id, data FROM {table}")
-        rows = c.fetchall()
-        
-        for id_, blob in rows:
-            try:
-                payload = decrypt_entry(fernet, blob)
-                category = payload.get("category", "All")
-                is_favorite = 1 if payload.get("favorite", False) else 0
-                
-                c.execute(f"UPDATE {table} SET category = ?, is_favorite = ? WHERE id = ?", (category, is_favorite, id_))
-            except Exception:
-                continue
+        c.execute(f"UPDATE {table} SET service = '', category = 'All', is_favorite = 0")
                 
         conn.commit()
         conn.close()
@@ -177,6 +167,9 @@ def init_db():
             "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
             (SALT_KEY, salt)
         )
+
+    c.execute("INSERT OR IGNORE INTO meta (k, v) VALUES ('kdf_iterations', ?)",
+              (str(LEGACY_KDF_ITERATIONS),))
     
     c.execute("""
         CREATE TABLE IF NOT EXISTS decoy_passwords (
@@ -200,6 +193,7 @@ def init_db():
     # those values on startup while retaining the event metadata.
     c.execute("PRAGMA secure_delete = ON")
     c.execute("UPDATE decoy_access_log SET used_password = NULL WHERE used_password IS NOT NULL")
+    c.execute("UPDATE audit_log SET device_hash = NULL, ip_address = NULL WHERE device_hash IS NOT NULL OR ip_address IS NOT NULL")
 
     c.execute("""
         CREATE TABLE IF NOT EXISTS security (
@@ -247,6 +241,7 @@ def init_db():
             is_new_device INTEGER DEFAULT 0
         )
     """)
+    c.execute("UPDATE login_events SET ip_address = NULL, device_info = NULL, location = NULL")
 
 
 
@@ -257,6 +252,78 @@ def init_db():
     secure_file_permissions(DB_FILE)
     migrate_decoy_passwords_schema()
     migrate_entries_schema()
+
+
+def get_kdf_iterations():
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        row = conn.execute("SELECT v FROM meta WHERE k='kdf_iterations'").fetchone()
+    finally:
+        conn.close()
+    try:
+        iterations = int(row[0]) if row else KDF_ITERATIONS
+    except (TypeError, ValueError):
+        raise ValueError("Invalid stored PBKDF2 iteration count") from None
+    if not MIN_KDF_ITERATIONS <= iterations <= MAX_KDF_ITERATIONS:
+        raise ValueError("Unsupported stored PBKDF2 iteration count")
+    return iterations
+
+
+def set_kdf_iterations(iterations):
+    try:
+        iterations = int(iterations)
+    except (TypeError, ValueError):
+        raise ValueError("Invalid PBKDF2 iteration count") from None
+    if not MIN_KDF_ITERATIONS <= iterations <= MAX_KDF_ITERATIONS:
+        raise ValueError("Unsupported PBKDF2 iteration count")
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_iterations', ?)",
+                     (str(iterations),))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_login_lockout_remaining():
+    from datetime import datetime, timezone
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        row = conn.execute("SELECT v FROM meta WHERE k='login_lock_until'").fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return 0
+    try:
+        return max(0, int(float(row[0]) - datetime.now(timezone.utc).timestamp()))
+    except (TypeError, ValueError):
+        return 0
+
+
+def increment_failed_login_attempts():
+    from datetime import datetime, timezone
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        row = conn.execute("SELECT v FROM meta WHERE k='login_failures'").fetchone()
+        count = int(row[0]) + 1 if row else 1
+        conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('login_failures', ?)", (str(count),))
+        if count >= MAX_WRONG_ATTEMPTS:
+            until = datetime.now(timezone.utc).timestamp() + LOGIN_LOCKOUT_SECONDS
+            conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('login_lock_until', ?)", (str(until),))
+            conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('login_failures', '0')")
+        conn.commit()
+    finally:
+        conn.close()
+    return count
+
+
+def clear_failed_login_attempts():
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        conn.execute("DELETE FROM meta WHERE k IN ('login_failures', 'login_lock_until')")
+        conn.commit()
+    finally:
+        conn.close()
 
 
 
@@ -302,22 +369,30 @@ def fetch_entries_for_backup(fake: bool = False):
     conn.close()
     return rows
 
-def fetch_deleted_entries(fake: bool = False):
+def fetch_deleted_entries(fake: bool = False, fernet=None):
     """Fetch minimal metadata for entries currently in the Recycle Bin"""
     table = "fake_entries" if fake else "entries"
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     # Fetch only ID and Service Name (instant even for thousands of rows)
-    c.execute(f"SELECT id, service FROM {table} WHERE is_deleted = 1 ORDER BY id DESC")
+    c.execute(f"SELECT id, data FROM {table} WHERE is_deleted = 1 ORDER BY id DESC")
     rows = c.fetchall()
     conn.close()
-    return rows
+    if fernet is None:
+        return [(row_id, "Deleted entry") for row_id, _ in rows]
+    result = []
+    for row_id, blob in rows:
+        try:
+            result.append((row_id, decrypt_entry(fernet, blob).get("service", "Deleted entry")))
+        except Exception:
+            result.append((row_id, "Unavailable entry"))
+    return result
 
-def fetch_vault_entries_paged(fake: bool = False, limit=20, offset=0, search_query=None, category="All", filter_type="all", sort_by="recent"):
+def fetch_vault_entries_paged(fake: bool = False, limit=20, offset=0, search_query=None, category="All", filter_type="all", sort_by="recent", fernet=None):
     """
-    High-performance paged fetch for the main vault list.
-    Handles searching, category filtering, favorite filtering, and sorting in SQL.
+    Fetch vault list metadata after decrypting entries so service/category/favorite
+    values never need to be stored in plaintext columns.
     sort_by: "recent" | "alpha_asc" | "alpha_desc"
     """
     table = "fake_entries" if fake else "entries"
@@ -325,70 +400,56 @@ def fetch_vault_entries_paged(fake: bool = False, limit=20, offset=0, search_que
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     
-    query = f"SELECT id, service FROM {table} WHERE is_deleted = 0"
-    params = []
+    query = f"SELECT id, updated_at, data, is_deleted FROM {table} WHERE is_deleted = 0 OR is_deleted IS NULL"
     
-    # 1. Search Filter (SQL LIKE is much faster than Python filter)
-    if search_query and search_query.strip():
-        query += " AND service LIKE ?"
-        params.append(f"%{search_query.strip()}%")
-        
-    # 2. Category Filter
-    if category and category != "All":
-        query += " AND category = ?"
-        params.append(category)
-        
-    # 3. Special Filters (Favorites, Old) + Sort
-    if filter_type == "favorites":
-        query += " AND is_favorite = 1"
-    elif filter_type == "old":
-        # Only show entries older than 90 days
-        query += " AND datetime(updated_at) < datetime('now', '-90 days')"
-    
-    # 4. Sorting
-    if sort_by == "alpha_asc":
-        query += " ORDER BY service COLLATE NOCASE ASC"
-    elif sort_by == "alpha_desc":
-        query += " ORDER BY service COLLATE NOCASE DESC"
-    elif filter_type == "old":
-        query += " ORDER BY updated_at ASC"
-    else:
-        # Default: newest first
-        query += " ORDER BY id DESC"
-        
-    # 5. Pagination
-    query += " LIMIT ? OFFSET ?"
-    params.extend([limit, offset])
-    
-    c.execute(query, params)
+    query += " ORDER BY id DESC"
+    c.execute(query)
     rows = c.fetchall()
     conn.close()
-    return rows
+    result = []
+    from datetime import datetime, timezone, timedelta
+    cutoff = datetime.now(timezone.utc) - timedelta(days=90)
+    needle = (search_query or "").strip().casefold()
+    for row_id, updated, blob, _ in rows:
+        try:
+            payload = decrypt_entry(fernet, blob) if fernet else {}
+        except Exception:
+            continue
+        service = payload.get("service", "")
+        if needle and needle not in service.casefold() and needle not in str(payload.get("login", "")).casefold():
+            continue
+        if category and category != "All" and payload.get("category", "All") != category:
+            continue
+        if filter_type == "favorites" and not payload.get("favorite", False):
+            continue
+        if filter_type == "old":
+            try:
+                stamp = datetime.fromisoformat((updated or "").replace("Z", "+00:00"))
+                if stamp.tzinfo is None: stamp = stamp.replace(tzinfo=timezone.utc)
+                if stamp >= cutoff: continue
+            except Exception:
+                continue
+        result.append((row_id, service))
+    if sort_by == "alpha_asc": result.sort(key=lambda row: row[1].casefold())
+    elif sort_by == "alpha_desc": result.sort(key=lambda row: row[1].casefold(), reverse=True)
+    return result[offset:offset + limit]
 
-def count_vault_entries(fake: bool = False, search_query=None, category="All", filter_type="all"):
+def count_vault_entries(fake: bool = False, search_query=None, category="All", filter_type="all", fernet=None):
     """Get total count for current filters (needed for scroll bar logic)"""
     table = "fake_entries" if fake else "entries"
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    
-    query = f"SELECT COUNT(*) FROM {table} WHERE is_deleted = 0"
-    params = []
-    
-    if search_query and search_query.strip():
-        query += " AND service LIKE ?"
-        params.append(f"%{search_query.strip()}%")
-    if category and category != "All":
-        query += " AND category = ?"
-        params.append(category)
-    if filter_type == "favorites":
-        query += " AND is_favorite = 1"
-    elif filter_type == "old":
-        query += " AND datetime(updated_at) < datetime('now', '-90 days')"
-        
-    c.execute(query, params)
-    count = c.fetchone()[0]
+    if fernet is None and not search_query and category == "All" and filter_type == "all":
+        c.execute(f"SELECT COUNT(*) FROM {table} WHERE is_deleted = 0 OR is_deleted IS NULL")
+        count = c.fetchone()[0]
+        conn.close()
+        return count
+    c.execute(f"SELECT id FROM {table} WHERE is_deleted = 0 OR is_deleted IS NULL")
+    ids = [row[0] for row in c.fetchall()]
     conn.close()
-    return count
+    return len(fetch_vault_entries_paged(fake, limit=len(ids), offset=0,
+        search_query=search_query, category=category, filter_type=filter_type,
+        sort_by="recent", fernet=fernet))
 
 def fetch_entry_details(entry_ids: list[int], fake: bool = False):
     """Fetch full details (data blob and timestamp) for specific entries (on-demand)"""
@@ -414,10 +475,10 @@ def add_entry_db(fernet, payload, fake: bool = False):
     blob = encrypt_entry(fernet, payload)
     table = "fake_entries" if fake else "entries"
 
-    service_name = payload.get("service", "")
+    service_name = ""
     updated_at = payload.get("updated_at", "")
-    category = payload.get("category", "All")
-    is_favorite = 1 if payload.get("favorite", False) else 0
+    category = "All"
+    is_favorite = 0
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -435,10 +496,10 @@ def update_entry_db(entry_id, fernet, payload, fake: bool = False):
     blob = encrypt_entry(fernet, payload)
     table = "fake_entries" if fake else "entries"
     
-    service_name = payload.get("service", "")
+    service_name = ""
     updated_at = payload.get("updated_at", "")
-    category = payload.get("category", "All")
-    is_favorite = 1 if payload.get("favorite", False) else 0
+    category = "All"
+    is_favorite = 0
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -1276,9 +1337,8 @@ def restore_security_import(data, entry_id_map=None):
         try:
             c.execute(
                 "INSERT INTO fake_entries (service, data, updated_at, is_deleted, category, is_favorite) VALUES (?, ?, ?, ?, ?, ?)",
-                (fe.get('service'), base64.b64decode(fe['data_b64']), fe.get('updated_at'),
-                 int(fe.get('is_deleted') or 0), fe.get('category') or 'All',
-                 int(fe.get('is_favorite') or 0))
+                ("", base64.b64decode(fe['data_b64']), fe.get('updated_at'),
+                 int(fe.get('is_deleted') or 0), 'All', 0)
             )
         except Exception:
             pass
@@ -1309,8 +1369,7 @@ def restore_security_import(data, entry_id_map=None):
                 continue
             c.execute(
                 "INSERT INTO audit_log (timestamp, event_type, description, device_hash, ip_address) VALUES (?, ?, ?, ?, ?)",
-                (a.get('timestamp'), a.get('event_type'), a.get('description'),
-                 a.get('device_hash'), a.get('ip_address'))
+                (a.get('timestamp'), a.get('event_type'), a.get('description'), None, None)
             )
         except Exception:
             pass
@@ -1324,8 +1383,8 @@ def restore_security_import(data, entry_id_map=None):
                 continue
             c.execute(
                 "INSERT INTO login_events (user_id, event_type, timestamp, ip_address, device_info, location, is_new_device) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (le.get('user_id'), le.get('event_type'), le.get('timestamp'), le.get('ip_address'),
-                 le.get('device_info'), le.get('location'), int(le.get('is_new_device') or 0))
+                (le.get('user_id'), le.get('event_type'), le.get('timestamp'), None,
+                 None, None, int(le.get('is_new_device') or 0))
             )
         except Exception:
             pass

@@ -781,7 +781,7 @@ class VaultList(QWidget):
                 search_query=None,
                 category=self.category,
                 filter_type="all" if self.filter_type == "weak" else self.filter_type,
-                sort_by=self.sort_by
+                sort_by=self.sort_by, fernet=self.fernet
             )
             candidate_ids = [r[0] for r in rows]
             if not candidate_ids:
@@ -814,8 +814,7 @@ class VaultList(QWidget):
                         if not (matches_service or matches_login):
                             continue
                             
-                    matching_row = next(r for r in rows if r[0] == eid)
-                    filtered_metadata.append({"id": eid, "service": matching_row[1], "favorite": payload.get("favorite", False)})
+                    filtered_metadata.append({"id": eid, "service": service_name, "favorite": payload.get("favorite", False)})
                     
                     score = password_strength_score(pwd)
                     emoji, text = get_strength_display(score)
@@ -838,13 +837,13 @@ class VaultList(QWidget):
             self._metadata = filtered_metadata
             self.total_count = len(self._metadata)
         else:
-            self.total_count = count_vault_entries(self.fake_mode, self.search_query, self.category, self.filter_type)
+            self.total_count = count_vault_entries(self.fake_mode, self.search_query, self.category, self.filter_type, self.fernet)
             rows = fetch_vault_entries_paged(
                 self.fake_mode, limit=5000, offset=0,
                 search_query=self.search_query,
                 category=self.category,
                 filter_type=self.filter_type,
-                sort_by=self.sort_by
+                sort_by=self.sort_by, fernet=self.fernet
             )
             self._metadata = [{"id": r[0], "service": r[1], "favorite": False} for r in rows]
 

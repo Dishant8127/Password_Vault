@@ -274,6 +274,13 @@ def password_strength_score(pw: str) -> int:
     return min(100, int((score / 6) * 100))
 
 
+def is_master_password_acceptable(pw: str) -> bool:
+    """Require a varied 12+ character password or a varied 20+ character phrase."""
+    if len(pw) < 12 or len(set(pw)) < 8:
+        return False
+    return len(pw) >= 20 or password_strength_score(pw) >= 80
+
+
 # =========================================================
 # 🕒 TIME UTILITIES (UTC → IST)
 # =========================================================

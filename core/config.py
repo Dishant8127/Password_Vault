@@ -12,7 +12,10 @@ from pathlib import Path
 # =========================================================
 
 # ---- Cryptography ----
-KDF_ITERATIONS = 200_000          
+KDF_ITERATIONS = 600_000
+LEGACY_KDF_ITERATIONS = 200_000
+MIN_KDF_ITERATIONS = 100_000
+MAX_KDF_ITERATIONS = 2_000_000
 SALT_KEY = "kdf_salt"             
 
 # ---- Password / Clipboard ----
@@ -25,6 +28,7 @@ IDLE_LOCK_MINUTES = 5
 
 # ---- Brute-force protection ----
 MAX_WRONG_ATTEMPTS = 3            
+LOGIN_LOCKOUT_SECONDS = 60
 
 # ---- Decoy vault ----
 

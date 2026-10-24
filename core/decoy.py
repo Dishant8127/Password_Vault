@@ -21,6 +21,7 @@ from core.crypto import (
     build_fernet,
     decrypt_entry,
 )
+from core.config import LEGACY_KDF_ITERATIONS
 
 
 # =========================================================
@@ -32,7 +33,7 @@ def build_decoy_fernet(label: str, salt: bytes):
     Independent of decoy passwords.
     """
     key_material = f"DECOY_VAULT::{label}"
-    key = derive_key(key_material, salt)
+    key = derive_key(key_material, salt, LEGACY_KDF_ITERATIONS)
     return build_fernet(key)
 
 

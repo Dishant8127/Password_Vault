@@ -257,7 +257,7 @@ class RecentPasswordsWidget(QWidget):
             rows = fetch_vault_entries_paged(
                 self.fake_mode, limit=5, offset=0,
                 search_query=None, category="All",
-                filter_type="all", sort_by="recent"
+                filter_type="all", sort_by="recent", fernet=self.fernet
             )
             if not rows:
                 for card in self._cards:

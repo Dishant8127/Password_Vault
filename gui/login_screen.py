@@ -327,6 +327,19 @@ class ModernLoginScreen(QWidget):
         card_layout.addWidget(self.entry_frame)
         self.pw_entry.installEventFilter(self)
 
+        self.confirm_entry = None
+        if self.is_fresh_install and not self.has_backup:
+            self.confirm_entry = QLineEdit()
+            self.confirm_entry.setEchoMode(QLineEdit.EchoMode.Password)
+            self.confirm_entry.setPlaceholderText("Confirm Master Password")
+            self.confirm_entry.setMinimumHeight(48)
+            self.confirm_entry.setStyleSheet(
+                f"QLineEdit {{ background: {entry_bg}; color: {self.theme_colors['entry_fg']}; "
+                "border: 1px solid #777; border-radius: 20px; padding: 8px 18px; }}"
+            )
+            card_layout.addWidget(self.confirm_entry)
+            self.confirm_entry.returnPressed.connect(self._handle_login)
+
         # ── Status / Caps warning ─────────────────────────────────
         self.status_label = QLabel("")
         self.status_label.setFont(QFont("Segoe UI", 9))
@@ -592,6 +605,17 @@ class ModernLoginScreen(QWidget):
 
     def _handle_login(self):
         password = self.pw_entry.text()
+        if self.confirm_entry is not None:
+            from core.utils import is_master_password_acceptable
+            if not is_master_password_acceptable(password):
+                self.status_label.setText(
+                    "Use a varied 12+ character password or a varied 20+ character passphrase."
+                )
+                return
+            if password != self.confirm_entry.text():
+                self.status_label.setText("The passwords do not match.")
+                self.confirm_entry.setFocus()
+                return
         if password:
             self.on_success(password)
 
@@ -606,7 +630,7 @@ class ModernLoginScreen(QWidget):
     def _handle_manual_restore(self):
         from PyQt6.QtWidgets import QFileDialog
         from core.backup import restore_from_vault, Requires2FAError
-        from core.database import count_vault_entries
+        from core.database import fetch_entries_for_backup
         from gui.modern_dialogs import show_info, show_error, ask_otp, ask_yesno
         from core.config import BACKUP_DIR
         
@@ -623,7 +647,12 @@ class ModernLoginScreen(QWidget):
             
             # A restore over an existing vault replaces its entries (and its
             # salt), so make sure that is what the user actually wants.
-            clear_existing = count_vault_entries() > 0
+            # Include Recycle Bin entries too: restore changes the salt, so
+            # any existing encrypted row must be replaced or re-keyed.
+            clear_existing = (
+                not self.is_fresh_install
+                or bool(fetch_entries_for_backup(fake=False))
+            )
             if clear_existing:
                 if not ask_yesno(
                     self, "Replace Current Vault?",

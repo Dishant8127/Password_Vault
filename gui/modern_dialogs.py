@@ -323,7 +323,7 @@ class ModernInputDialog(ModernDialog):
             is_valid = False
 
         if getattr(self, "show_strength", False):
-            from core.utils import password_strength_score
+            from core.utils import password_strength_score, is_master_password_acceptable
             def _on_strength_change(val):
                 score = password_strength_score(val) if val else 0
                 # Hide everything when field is empty
@@ -352,9 +352,11 @@ class ModernInputDialog(ModernDialog):
                     self.strength_bar.setStyleSheet("QProgressBar::chunk { background: #22c55e; border-radius: 4px; }")
             _on_strength_change(val)
                 
-            if len(val) < 12:
+            if not is_master_password_acceptable(val):
                 is_valid = False
-                self.error_label.setText("Master Password must be at least 12 characters.")
+                self.error_label.setText(
+                    "Use varied 12+ characters, or a varied 20+ character passphrase."
+                )
                 self.error_label.show()
             else:
                 self.error_label.hide()
