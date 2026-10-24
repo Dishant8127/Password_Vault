@@ -51,20 +51,23 @@ def generate_qr_png(username: str, issuer: str, secret: str, fg="black", bg="whi
     return buf.getvalue()
 
 
+# 32 symbols, no look-alikes (0/O, 1/I) -> 5 bits per character.
+RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+RECOVERY_GROUPS = 2
+RECOVERY_GROUP_LEN = 5          # 10 characters = 50 bits of entropy
+
+
 def generate_recovery_codes(count=5):
     """
-    Generate human-readable recovery codes.
-    Example: X7A9-KP2M
+    Generate human-readable recovery codes (50 bits each).
+    Example: X7A9K-P2MQ4
     """
     codes = []
-    alphabet = string.ascii_uppercase + string.digits
-
     for _ in range(count):
-        code = (
-            "".join(secrets.choice(alphabet) for _ in range(4))
-            + "-"
-            + "".join(secrets.choice(alphabet) for _ in range(4))
-        )
-        codes.append(code)
+        groups = [
+            "".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(RECOVERY_GROUP_LEN))
+            for _ in range(RECOVERY_GROUPS)
+        ]
+        codes.append("-".join(groups))
 
     return codes

@@ -22,6 +22,7 @@ from core.database import (
     get_full_security_export,
     restore_security_import,
     restore_security_preferences,
+    find_matching_recovery_hash,
     get_otp_lockout_remaining,
     increment_failed_otp_attempts,
     clear_failed_otp_attempts,
@@ -458,9 +459,8 @@ def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, 
                 is_valid_totp = False
              
         if not is_valid_totp:
-            input_hash = hashlib.sha256(otp_code.encode()).hexdigest()
             backup_recovery_hashes = security_export.get('recovery_codes', [])
-            if input_hash not in backup_recovery_hashes:
+            if find_matching_recovery_hash(otp_code, backup_recovery_hashes) is None:
                 increment_failed_otp_attempts()
                 if not decrypted_ok:
                     raise Invalid2FAError("Backup 2FA Data Corrupt & Invalid Recovery Code")
@@ -643,9 +643,9 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
                 is_valid_totp = False
              
         if not is_valid_totp:
-            input_hash = hashlib.sha256(otp_code.encode()).hexdigest()
-            if input_hash in backup_recovery_hashes:
-                used_recovery_hash = input_hash
+            matched_hash = find_matching_recovery_hash(otp_code, backup_recovery_hashes)
+            if matched_hash is not None:
+                used_recovery_hash = matched_hash
             else:
                 increment_failed_otp_attempts()
                 if not decrypted_ok:

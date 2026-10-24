@@ -416,7 +416,11 @@ def change_master_password(root_window, fernet, controller):
                 duration=6000,
             )
         else:
-            show_toast(root_window, "✅ Master password changed successfully", "success", duration=3000)
+            show_toast(
+                root_window,
+                "✅ Master password changed. Older backup files still open with your PREVIOUS "
+                "password - delete them (and cloud version history) if it was exposed.",
+                "success", duration=7000)
 
     except Exception:
         if conn is not None:

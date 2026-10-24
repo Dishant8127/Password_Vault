@@ -29,6 +29,7 @@ IDLE_LOCK_MINUTES = 5
 # ---- Brute-force protection ----
 MAX_WRONG_ATTEMPTS = 3            
 LOGIN_LOCKOUT_SECONDS = 60
+MAX_LOGIN_LOCKOUT_SECONDS = 3600   # escalation cap (1 hour)
 MAX_OTP_ATTEMPTS = 3
 OTP_LOCKOUT_SECONDS = 300
 

@@ -1,4 +1,6 @@
 import smtplib
+import ssl
+import html as _html
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.mime.image import MIMEImage
@@ -60,6 +62,11 @@ def is_email_configured(fernet=None):
 
 def _build_security_alert_html(greeting, headline, device_info, ip_address,
                                 timestamp, is_new_device):
+    greeting    = _html.escape(str(greeting))
+    headline    = _html.escape(str(headline))
+    device_info = _html.escape(str(device_info))
+    ip_address  = _html.escape(str(ip_address))
+    timestamp   = _html.escape(str(timestamp))
     badge_text  = "⚠ Suspicious Activity" if is_new_device else "ℹ Login Notification"
     badge_color = "#DC2626"               if is_new_device else "#4F46E5"
     badge_bg    = "#FEF2F2"               if is_new_device else "#EEF2FF"
@@ -180,6 +187,7 @@ def _build_security_alert_html(greeting, headline, device_info, ip_address,
 
 
 def _build_verification_html(code):
+    code = _html.escape(str(code))
     year = datetime.now().year
     return f"""<!DOCTYPE html>
 <html>
@@ -247,6 +255,27 @@ def _build_verification_html(code):
 
 
 # ── Async sender ──────────────────────────────────────────────────────────────
+def _open_smtp_connection(context):
+    """
+    Open a TLS-protected SMTP connection with certificate + hostname
+    verification. The STARTTLS fallback uses the same verified context and
+    smtplib raises if the server does not offer STARTTLS, so an attacker can
+    not strip TLS and capture the login.
+    """
+    try:
+        return smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=12, context=context)
+    except (OSError, smtplib.SMTPException):
+        server = smtplib.SMTP("smtp.gmail.com", 587, timeout=12)
+        try:
+            server.ehlo()
+            server.starttls(context=context)
+            server.ehlo()
+        except Exception:
+            server.close()
+            raise
+        return server
+
+
 def _send_async(subject, body, is_html=False, target_email=None,
                 fernet=None, failed_callback=None):
     smtp_user, smtp_pass = get_smtp_credentials(fernet)
@@ -281,16 +310,18 @@ def _send_async(subject, body, is_html=False, target_email=None,
 
         max_retries = 2
         last_err    = None
+        tls_context = ssl.create_default_context()
         for attempt in range(max_retries):
             try:
+                server = _open_smtp_connection(tls_context)
                 try:
-                    server = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=12)
-                except Exception:
-                    server = smtplib.SMTP("smtp.gmail.com", 587, timeout=12)
-                    server.starttls()
-                server.login(smtp_user.strip(), smtp_pass.replace(" ", "").strip())
-                server.send_message(msg)
-                server.quit()
+                    server.login(smtp_user.strip(), smtp_pass.replace(" ", "").strip())
+                    server.send_message(msg)
+                finally:
+                    try:
+                        server.quit()
+                    except Exception:
+                        pass
                 return
             except smtplib.SMTPAuthenticationError as e:
                 last_err = e
@@ -345,7 +376,6 @@ def send_security_alert(event_type, device_info, ip_address,
 
 def send_verification_email(target_email, code, fernet=None):
     if not is_email_configured(fernet):
-        print("Email disabled. Code:", code)
         return
 
     subject   = "Verify Your Email — Password Vault"

@@ -50,7 +50,7 @@ from core.decoy_manager import (
     load_decoy_passwords,
     backfill_decoy_password_hashes
 )
-from core.audit import log_login_event
+from core.audit import log_login_event, log_event
 from core.database import get_force_reset_flag
 
 from gui.dialogs import MasterPasswordDialog
@@ -170,6 +170,7 @@ def main():
         if check_decoy_password(password):
              from core.decoy import log_decoy_access
              log_decoy_access(source="login_screen")
+             log_event("DECOY_LOGIN", "Decoy vault opened from the login screen")
              
              fake_fernet = build_decoy_fernet("fake_vault", load_salt())
              backfill_vault_columns(fake_fernet, fake=True)
@@ -225,6 +226,7 @@ def main():
             # a genuinely empty vault created by this login.
             init_verifier(fernet)
             clear_failed_login_attempts()
+            log_event("LOGIN_OK", "Master password accepted")
             # Upgrade legacy decoy records that predate indexed password hashes.
             backfill_decoy_password_hashes(fernet)
             rows = fetch_all_entries(fake=False)
@@ -285,6 +287,19 @@ def main():
                 fernet = temp_ctrl.fernet
 
             backfill_vault_columns(fernet, fake=False)
+
+            def _legacy_kdf_notice():
+                try:
+                    from core.config import KDF_ITERATIONS as _TARGET
+                    if get_kdf_iterations() < _TARGET and current_vault_gui is not None:
+                        log_event("KDF_LEGACY", "Vault still uses the legacy key-derivation cost")
+                        show_toast(
+                            current_vault_gui,
+                            "Security tip: change your master password once (Settings) "
+                            "to upgrade this vault to the stronger key-derivation setting.",
+                            toast_type="warning", duration=8000)
+                except Exception:
+                    pass
             
             if is_first_run:
                 def on_onboarding_complete():
@@ -306,17 +321,21 @@ def main():
                 )
                 current_vault_gui.showMaximized()
                 main_container.hide()
+                QTimer.singleShot(1500, _legacy_kdf_notice)
             return
 
         except ValueError:
             wrong_attempts = increment_failed_login_attempts()
+            log_event("LOGIN_FAILED", f"Wrong master password (consecutive failure {wrong_attempts})")
             target = main_container.centralWidget() or main_container
             if wrong_attempts >= MAX_WRONG_ATTEMPTS:
-                show_toast(target, "Login temporarily locked. Restart the app after 60 seconds.", toast_type="error", duration=5000)
+                lock_secs = max(get_login_lockout_remaining(), LOGIN_LOCKOUT_SECONDS)
+                log_event("LOGIN_LOCKOUT", f"Login locked for {lock_secs}s after repeated failures")
+                show_toast(target, f"Login temporarily locked for {lock_secs} seconds.", toast_type="error", duration=5000)
                 if hasattr(target, 'pw_entry'):
                     target.pw_entry.clear()
                     target.pw_entry.setEnabled(False)
-                    QTimer.singleShot(LOGIN_LOCKOUT_SECONDS * 1000, lambda: target.pw_entry.setEnabled(True))
+                    QTimer.singleShot(lock_secs * 1000, lambda: target.pw_entry.setEnabled(True))
                 return
             else:
                 show_toast(
@@ -334,11 +353,12 @@ def main():
 
         except Exception as e:
             target = main_container.centralWidget() or main_container
-            error_msg = str(e)
+            # Details go to the log only; never show raw exception text.
+            logger.error("Unexpected login error: %s", type(e).__name__, exc_info=True)
             show_error(
                 target,
                 "Login Error",
-                f"An unexpected error occurred during login:\n{error_msg}\n\nPlease try again or contact support."
+                "An unexpected error occurred during login. Please try again."
             )
             # Re-init login screen in same container
             ModernLoginScreen(main_container, handle_login)

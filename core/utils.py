@@ -274,11 +274,53 @@ def password_strength_score(pw: str) -> int:
     return min(100, int((score / 6) * 100))
 
 
+_COMMON_FRAGMENTS = (
+    "password", "passwort", "passw0rd", "qwerty", "qwertz", "azerty", "asdfgh", "zxcvbn",
+    "letmein", "welcome", "admin", "iloveyou", "monkey", "dragon", "master", "login",
+    "vault", "secret", "changeme", "football", "baseball", "sunshine", "princess",
+    "trustno1", "superman", "batman", "shadow", "abc123", "123456", "654321", "111111",
+    "000000", "123123", "112233", "654321", "1q2w3e", "pass1234", "india", "krishna",
+)
+_LEET = str.maketrans({"0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t",
+                       "@": "a", "$": "s", "!": "i"})
+
+
+def _has_sequential_run(pw: str, run: int = 4) -> bool:
+    """True for runs like 1234 / abcd / 4321 / dcba (case-insensitive)."""
+    s = pw.lower()
+    for i in range(len(s) - run + 1):
+        chunk = s[i:i + run]
+        diffs = {ord(chunk[j + 1]) - ord(chunk[j]) for j in range(run - 1)}
+        if diffs in ({1}, {-1}) and all(ch.isalnum() for ch in chunk):
+            return True
+    return False
+
+
+def _is_repeated_pattern(pw: str) -> bool:
+    n = len(pw)
+    return any(n % size == 0 and pw[:size] * (n // size) == pw for size in range(1, n // 2 + 1))
+
+
 def is_master_password_acceptable(pw: str) -> bool:
-    """Require a varied 12+ character password or a varied 20+ character phrase."""
+    """
+    Require a varied 12+ character password or a varied 20+ character phrase,
+    and reject passwords built from well-known words, keyboard walks,
+    sequential runs (1234 / abcd) or a repeated chunk.
+    """
     if len(pw) < 12 or len(set(pw)) < 8:
         return False
-    return len(pw) >= 20 or password_strength_score(pw) >= 80
+    if _is_repeated_pattern(pw):
+        return False
+    if len(pw) >= 20:
+        # Long passphrases may legitimately contain ordinary words.
+        return True
+    lowered = pw.lower()
+    leet = lowered.translate(_LEET)
+    if any(frag in lowered or frag in leet for frag in _COMMON_FRAGMENTS):
+        return False
+    if _has_sequential_run(pw):
+        return False
+    return password_strength_score(pw) >= 80
 
 
 # =========================================================

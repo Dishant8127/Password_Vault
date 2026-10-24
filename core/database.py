@@ -14,9 +14,11 @@ from pathlib import Path
 from core.config import (DB_FILE, SALT_KEY, APP_DIR, LEGACY_KDF_ITERATIONS,
                          KDF_ITERATIONS, MIN_KDF_ITERATIONS, MAX_KDF_ITERATIONS,
                          MAX_WRONG_ATTEMPTS, LOGIN_LOCKOUT_SECONDS,
-                         MAX_OTP_ATTEMPTS, OTP_LOCKOUT_SECONDS)
+                         MAX_OTP_ATTEMPTS, OTP_LOCKOUT_SECONDS, MAX_LOGIN_LOCKOUT_SECONDS)
 from core.crypto import encrypt_entry, decrypt_entry
 import hashlib
+import hmac
+import base64 as _b64
 
 
 # =========================================================
@@ -352,7 +354,16 @@ def increment_failed_login_attempts():
         count = int(row[0]) + 1 if row else 1
         conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('login_failures', ?)", (str(count),))
         if count >= MAX_WRONG_ATTEMPTS:
-            until = datetime.now(timezone.utc).timestamp() + LOGIN_LOCKOUT_SECONDS
+            # Escalating lockout: 60s, 120s, 240s ... capped at 1 hour. The
+            # round counter is only reset by a successful login.
+            lrow = conn.execute("SELECT v FROM meta WHERE k='login_lockouts'").fetchone()
+            try:
+                rounds = int(lrow[0]) + 1 if lrow else 1
+            except (TypeError, ValueError):
+                rounds = 1
+            duration = min(LOGIN_LOCKOUT_SECONDS * (2 ** (rounds - 1)), MAX_LOGIN_LOCKOUT_SECONDS)
+            until = datetime.now(timezone.utc).timestamp() + duration
+            conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('login_lockouts', ?)", (str(rounds),))
             conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('login_lock_until', ?)", (str(until),))
             conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('login_failures', '0')")
         conn.commit()
@@ -364,7 +375,7 @@ def increment_failed_login_attempts():
 def clear_failed_login_attempts():
     conn = sqlite3.connect(DB_FILE)
     try:
-        conn.execute("DELETE FROM meta WHERE k IN ('login_failures', 'login_lock_until')")
+        conn.execute("DELETE FROM meta WHERE k IN ('login_failures', 'login_lock_until', 'login_lockouts')")
         conn.commit()
     finally:
         conn.close()
@@ -870,20 +881,66 @@ def force_clear_all_otp():
     conn.close()
 
 
+_RC_SCHEME = "rc1"
+_RC_ITERATIONS = 100_000
+
+
+def _normalize_recovery_code(code) -> str:
+    return (code or "").strip().upper()
+
+
+def hash_recovery_code(code: str, salt: bytes = None, iterations: int = _RC_ITERATIONS) -> str:
+    """Salted PBKDF2 hash:  rc1$<iterations>$<salt_b64>$<digest_b64>."""
+    salt = os.urandom(16) if salt is None else salt
+    digest = hashlib.pbkdf2_hmac("sha256", _normalize_recovery_code(code).encode("utf-8"), salt, iterations)
+    return f"{_RC_SCHEME}${iterations}${_b64.b64encode(salt).decode()}${_b64.b64encode(digest).decode()}"
+
+
+def recovery_code_matches(code: str, stored: str) -> bool:
+    """
+    Constant-time check against a stored hash. Understands the new salted
+    format and the legacy unsalted SHA-256 hex format (old vaults/backups).
+    """
+    if not code or not stored:
+        return False
+    try:
+        if len(stored) == 64 and "$" not in stored:          # legacy
+            legacy = hashlib.sha256(code.encode()).hexdigest()
+            legacy_norm = hashlib.sha256(_normalize_recovery_code(code).encode()).hexdigest()
+            return hmac.compare_digest(stored, legacy) or hmac.compare_digest(stored, legacy_norm)
+        scheme, iterations, salt, expected = stored.split("$", 3)
+        if scheme != _RC_SCHEME:
+            return False
+        iterations = int(iterations)
+        if not 50_000 <= iterations <= 2_000_000:
+            return False
+        actual = hashlib.pbkdf2_hmac("sha256", _normalize_recovery_code(code).encode("utf-8"),
+                                     _b64.b64decode(salt), iterations)
+        return hmac.compare_digest(actual, _b64.b64decode(expected))
+    except (ValueError, TypeError):
+        return False
+
+
+def find_matching_recovery_hash(code: str, stored_hashes):
+    """Return the stored hash that `code` matches, or None."""
+    for stored in stored_hashes or []:
+        if recovery_code_matches(code, stored):
+            return stored
+    return None
+
+
 def save_recovery_codes(codes: list[str]):
     """
-    Store hashed recovery codes (overwrite old ones).
+    Store salted+slow hashes of recovery codes (overwrite old ones).
     """
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute("DELETE FROM recovery_codes")
 
-
     for code in codes:
-        h = hashlib.sha256(code.encode()).hexdigest()
         c.execute(
             "INSERT INTO recovery_codes (code_hash) VALUES (?)",
-            (h,)
+            (hash_recovery_code(code),)
         )
 
     conn.commit()
@@ -892,29 +949,20 @@ def save_recovery_codes(codes: list[str]):
 
 def verify_and_consume_recovery_code(code: str) -> bool:
     """
-    Verify recovery code and delete it if valid.
+    Verify recovery code and delete it if valid (single use).
     """
-    h = hashlib.sha256(code.encode()).hexdigest()
-
     conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute(
-        "SELECT 1 FROM recovery_codes WHERE code_hash = ?",
-        (h,)
-    )
-    row = c.fetchone()
-
-    if row:
-        c.execute(
-            "DELETE FROM recovery_codes WHERE code_hash = ?",
-            (h,)
-        )
+    try:
+        c = conn.cursor()
+        c.execute("SELECT code_hash FROM recovery_codes")
+        match = find_matching_recovery_hash(code, [r[0] for r in c.fetchall()])
+        if match is None:
+            return False
+        c.execute("DELETE FROM recovery_codes WHERE code_hash = ?", (match,))
         conn.commit()
-        conn.close()
         return True
-
-    conn.close()
-    return False
+    finally:
+        conn.close()
 
 
 def count_recovery_codes() -> int:
@@ -1242,6 +1290,21 @@ def set_user_name(name: str):
 
 import base64
 
+# Only these settings may travel inside a backup. Anything else (lockout
+# state, KDF parameters, verifier, force-reset flag ...) is rejected on restore.
+EXPORTED_META_KEYS = (
+    'alert_email',
+    'smtp_user',
+    'smtp_password',
+    'email_notifications_enabled',
+    'idle_lock_minutes',
+    'lock_on_minimize',
+    'custom_categories',
+    'user_display_name',
+)
+ALLOWED_SECURITY_KEYS = ('otp_secret',)
+
+
 def get_full_security_export():
     """
     Export all security settings (OTP, SMTP, Alerts) for backup.
@@ -1256,16 +1319,7 @@ def get_full_security_export():
     sec_rows = c.fetchall()
     data['security_table'] = {k: base64.b64encode(v).decode('ascii') if v else None for k, v in sec_rows}
     
-    keys_to_export = [
-        'alert_email', 
-        'smtp_user', 
-        'smtp_password', 
-        'email_notifications_enabled',
-        'idle_lock_minutes',
-        'lock_on_minimize',
-        'custom_categories',
-        'user_display_name'
-    ]
+    keys_to_export = list(EXPORTED_META_KEYS)
     
     ph = ",".join("?" for _ in keys_to_export)
     c.execute(f"SELECT k, v FROM meta WHERE k IN ({ph})", keys_to_export)
@@ -1359,6 +1413,10 @@ def restore_security_import(data, entry_id_map=None, conn=None, commit=True,
     
     sec_data = data.get('security_table', {})
     for k, v_b64 in sec_data.items():
+        if k not in ALLOWED_SECURITY_KEYS:
+            if strict:
+                raise ValueError("Backup contains an unsupported security record")
+            continue
         if v_b64:
             try:
                 blob = base64.b64decode(v_b64, validate=True)
@@ -1370,6 +1428,10 @@ def restore_security_import(data, entry_id_map=None, conn=None, commit=True,
     meta_data = data.get('meta_table', {})
 
     for k, v_b64 in meta_data.items():
+        if k not in EXPORTED_META_KEYS:
+            if strict:
+                raise ValueError("Backup contains an unsupported setting")
+            continue
         if v_b64:
             try:
                 blob = base64.b64decode(v_b64, validate=True)
