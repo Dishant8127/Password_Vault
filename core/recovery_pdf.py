@@ -67,10 +67,22 @@ def _draw_shield(c, cx, cy, size=24):
 
 
 def export_recovery_codes_pdf(codes, out_path, pdf_password):
-    """Create a premium dark-themed password-protected PDF for recovery codes."""
+    """Create an AES-256 encrypted recovery-code PDF via private temp files."""
+    if not pdf_password:
+        raise ValueError("A PDF password is required")
 
     fd, temp_path = tempfile.mkstemp(suffix=".pdf")
     os.close(fd)
+    try:
+        _write_recovery_codes_pdf(codes, out_path, pdf_password, temp_path)
+    finally:
+        try:
+            os.remove(temp_path)
+        except FileNotFoundError:
+            pass
+
+
+def _write_recovery_codes_pdf(codes, out_path, pdf_password, temp_path):
 
     c = canvas.Canvas(temp_path, pagesize=A4)
     c.setTitle("Password Vault — Recovery Codes")
@@ -328,11 +340,20 @@ def export_recovery_codes_pdf(codes, out_path, pdf_password):
     c.save()
 
     # ── Encrypt PDF ───────────────────────────────────────────────────────────
-    reader = PdfReader(temp_path)
-    writer = PdfWriter()
-    for page in reader.pages:
-        writer.add_page(page)
-    writer.encrypt(pdf_password, algorithm="AES-128")
-    with open(out_path, "wb") as f:
-        writer.write(f)
-    os.remove(temp_path)
+    output_dir = os.path.dirname(os.path.abspath(out_path))
+    fd, encrypted_temp_path = tempfile.mkstemp(suffix=".pdf", dir=output_dir)
+    os.close(fd)
+    try:
+        reader = PdfReader(temp_path)
+        writer = PdfWriter()
+        for page in reader.pages:
+            writer.add_page(page)
+        writer.encrypt(pdf_password, algorithm="AES-256")
+        with open(encrypted_temp_path, "wb") as output_file:
+            writer.write(output_file)
+        os.replace(encrypted_temp_path, out_path)
+    finally:
+        try:
+            os.remove(encrypted_temp_path)
+        except FileNotFoundError:
+            pass

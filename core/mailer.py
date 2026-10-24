@@ -303,16 +303,11 @@ def _send_async(subject, body, is_html=False, target_email=None,
             raise last_err
 
     except Exception as e:
-        import traceback
-        try:
-            with open("email_error.log", "w", encoding="utf-8") as f:
-                f.write(f"Email Failed: {type(e)}\n{e}\n{traceback.format_exc()}")
-        except Exception:
-            pass
         if failed_callback:
-            err_msg = str(e)
-            if "535" in err_msg:
-                err_msg = "Bad SMTP Credentials (Auth Failed)"
+            if isinstance(e, smtplib.SMTPAuthenticationError):
+                err_msg = "SMTP authentication failed. Check the saved credentials."
+            else:
+                err_msg = "Could not send the security email. Check network and SMTP settings."
             failed_callback(err_msg)
 
 

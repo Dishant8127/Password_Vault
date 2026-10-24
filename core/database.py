@@ -8,6 +8,7 @@ Database layer for SimpleVault
 import sqlite3
 import os
 import platform
+import getpass
 from pathlib import Path
 
 from core.config import (DB_FILE, SALT_KEY, APP_DIR, LEGACY_KDF_ITERATIONS,
@@ -23,6 +24,37 @@ import hashlib
 
 import subprocess
 
+def _restrict_windows_acl(path, is_directory=False):
+    """Limit a vault path to the current account and Windows SYSTEM."""
+    username = os.environ.get("USERNAME") or getpass.getuser()
+    domain = os.environ.get("USERDOMAIN")
+    account = f"{domain}\\{username}" if domain else username
+    rights = "(OI)(CI)F" if is_directory else "F"
+    try:
+        result = subprocess.run(
+            [
+                "icacls", path, "/inheritance:r", "/grant:r",
+                f"{account}:{rights}", f"*S-1-5-18:{rights}",
+            ],
+            capture_output=True,
+            text=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        return result.returncode == 0
+    except Exception:
+        return False
+
+
+def secure_app_directory_permissions():
+    """Protect the dedicated app-data directory and inherited child files."""
+    try:
+        if platform.system().lower() == "windows":
+            return _restrict_windows_acl(APP_DIR, is_directory=True)
+        os.chmod(APP_DIR, 0o700)
+        return True
+    except Exception:
+        return False
+
 def secure_file_permissions(path, hide=True):
     """
     Restrict access to a sensitive file (0600 on POSIX).
@@ -32,6 +64,7 @@ def secure_file_permissions(path, hide=True):
     """
     try:
         if platform.system().lower() == "windows":
+            _restrict_windows_acl(path)
             if not hide:
                 return
             startupinfo = subprocess.STARTUPINFO()
@@ -112,6 +145,7 @@ def init_db():
     - salt exists
     """
     migrate_old_db_if_any()
+    secure_app_directory_permissions()
     first = not os.path.exists(DB_FILE)
 
     conn = sqlite3.connect(DB_FILE)
