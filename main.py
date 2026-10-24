@@ -175,8 +175,7 @@ def main():
              backfill_vault_columns(fake_fernet, fake=True)
 
              current_vault_gui = VaultGUI(
-                 fake_fernet, 
-                 password, 
+                 fake_fernet,
                  fake_mode=True, 
                  on_logout=handle_logout
              )
@@ -268,13 +267,12 @@ def main():
                 )
                 
                 class TempController:
-                    def __init__(self, r, f, p):
+                    def __init__(self, r, f):
                         self.root_window = r
                         self.fernet = f
-                        self.master_password = p
                         self.fake_mode = False
                 
-                temp_ctrl = TempController(target, fernet, password)
+                temp_ctrl = TempController(target, fernet)
                 change_master_password(target, fernet, temp_ctrl)
                 
                 if get_force_reset_flag():
@@ -283,7 +281,7 @@ def main():
                     ModernLoginScreen(main_container, handle_login, is_fresh_install=is_fresh_install)
                     return
                 
-                password = temp_ctrl.master_password
+                password = None
                 fernet = temp_ctrl.fernet
 
             backfill_vault_columns(fernet, fake=False)
@@ -293,7 +291,6 @@ def main():
                     nonlocal current_vault_gui
                     current_vault_gui = VaultGUI(
                         fernet,
-                        password,
                         fake_mode=False,
                         on_logout=handle_logout
                     )
@@ -304,7 +301,6 @@ def main():
             else:
                 current_vault_gui = VaultGUI(
                     fernet,
-                    password,
                     fake_mode=False,
                     on_logout=handle_logout
                 )

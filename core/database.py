@@ -13,7 +13,8 @@ from pathlib import Path
 
 from core.config import (DB_FILE, SALT_KEY, APP_DIR, LEGACY_KDF_ITERATIONS,
                          KDF_ITERATIONS, MIN_KDF_ITERATIONS, MAX_KDF_ITERATIONS,
-                         MAX_WRONG_ATTEMPTS, LOGIN_LOCKOUT_SECONDS)
+                         MAX_WRONG_ATTEMPTS, LOGIN_LOCKOUT_SECONDS,
+                         MAX_OTP_ATTEMPTS, OTP_LOCKOUT_SECONDS)
 from core.crypto import encrypt_entry, decrypt_entry
 import hashlib
 
@@ -64,20 +65,27 @@ def secure_file_permissions(path, hide=True):
     """
     try:
         if platform.system().lower() == "windows":
-            _restrict_windows_acl(path)
+            if not _restrict_windows_acl(path):
+                return False
             if not hide:
-                return
-            startupinfo = subprocess.STARTUPINFO()
-            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-            subprocess.run(
-                ['attrib', '+h', path], 
-                creationflags=subprocess.CREATE_NO_WINDOW,
-                capture_output=True
-            )
+                return True
+            try:
+                subprocess.run(
+                    ['attrib', '+h', path],
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                    capture_output=True
+                )
+            except OSError:
+                pass
+            # Hidden is only an Explorer display preference; the ACL above is
+            # the confidentiality control, so an attrib failure is not a
+            # permissions failure.
+            return True
         else:
             os.chmod(path, 0o600)
+            return (os.stat(path).st_mode & 0o077) == 0
     except Exception:
-        pass
+        return False
 
 
 # =========================================================
@@ -145,7 +153,8 @@ def init_db():
     - salt exists
     """
     migrate_old_db_if_any()
-    secure_app_directory_permissions()
+    if not secure_app_directory_permissions():
+        raise PermissionError("Could not restrict access to the vault data directory")
     first = not os.path.exists(DB_FILE)
 
     conn = sqlite3.connect(DB_FILE)
@@ -283,7 +292,8 @@ def init_db():
 
     conn.commit()
     conn.close()
-    secure_file_permissions(DB_FILE)
+    if not secure_file_permissions(DB_FILE):
+        raise PermissionError("Could not restrict access to the vault database")
     migrate_decoy_passwords_schema()
     migrate_entries_schema()
 
@@ -358,6 +368,39 @@ def clear_failed_login_attempts():
         conn.commit()
     finally:
         conn.close()
+
+
+def get_otp_lockout_remaining():
+    from datetime import datetime, timezone
+    with sqlite3.connect(DB_FILE) as conn:
+        row = conn.execute("SELECT v FROM meta WHERE k='otp_lock_until'").fetchone()
+    if not row:
+        return 0
+    try:
+        return max(0, int(float(row[0]) - datetime.now(timezone.utc).timestamp()))
+    except (TypeError, ValueError):
+        return 0
+
+
+def increment_failed_otp_attempts():
+    from datetime import datetime, timezone
+    with sqlite3.connect(DB_FILE) as conn:
+        row = conn.execute("SELECT v FROM meta WHERE k='otp_failures'").fetchone()
+        try:
+            count = int(row[0]) + 1 if row else 1
+        except (TypeError, ValueError):
+            count = 1
+        conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('otp_failures', ?)", (str(count),))
+        if count >= MAX_OTP_ATTEMPTS:
+            until = datetime.now(timezone.utc).timestamp() + OTP_LOCKOUT_SECONDS
+            conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('otp_lock_until', ?)", (str(until),))
+            conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('otp_failures', '0')")
+    return count
+
+
+def clear_failed_otp_attempts():
+    with sqlite3.connect(DB_FILE) as conn:
+        conn.execute("DELETE FROM meta WHERE k IN ('otp_failures', 'otp_lock_until')")
 
 
 
@@ -1299,7 +1342,8 @@ def get_full_security_export():
     return data
 
 
-def restore_security_import(data, entry_id_map=None):
+def restore_security_import(data, entry_id_map=None, conn=None, commit=True,
+                            strict=False, restore_files=True):
     """
     Restore security settings from backup (b64 encoded).
     `entry_id_map` maps backup entry ids -> ids created by this restore/import,
@@ -1308,24 +1352,27 @@ def restore_security_import(data, entry_id_map=None):
     if not data:
         return
 
-    conn = sqlite3.connect(DB_FILE)
+    owns_connection = conn is None
+    if owns_connection:
+        conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     
     sec_data = data.get('security_table', {})
     for k, v_b64 in sec_data.items():
         if v_b64:
             try:
-                blob = base64.b64decode(v_b64)
+                blob = base64.b64decode(v_b64, validate=True)
                 c.execute("INSERT OR REPLACE INTO security (k, v) VALUES (?, ?)", (k, blob))
-            except:
-                pass
+            except Exception:
+                if strict:
+                    raise
         
     meta_data = data.get('meta_table', {})
 
     for k, v_b64 in meta_data.items():
         if v_b64:
             try:
-                blob = base64.b64decode(v_b64)
+                blob = base64.b64decode(v_b64, validate=True)
                 
                 try:
                     val_str = blob.decode('utf-8')
@@ -1333,23 +1380,25 @@ def restore_security_import(data, entry_id_map=None):
                 except UnicodeDecodeError:
                     c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (k, blob))
 
-            except:
-                pass
+            except Exception:
+                if strict:
+                    raise
     
     recovery_list = data.get('recovery_codes', [])
-    if recovery_list:
+    if recovery_list is not None:
         c.execute("DELETE FROM recovery_codes")
         for code_hash in recovery_list:
              c.execute("INSERT INTO recovery_codes (code_hash) VALUES (?)", (code_hash,))
         
     # Theme preference (small JSON file next to the DB)
     theme = data.get('theme')
-    if isinstance(theme, dict) and theme.get('theme'):
+    if restore_files and isinstance(theme, dict) and theme.get('theme'):
         try:
             with open(os.path.join(APP_DIR, "theme.json"), "w") as fh:
                 json.dump(theme, fh)
         except Exception:
-            pass
+            if strict:
+                raise
 
     # Password history -> attach to the row ids created by this restore/import
     for h in (data.get('password_history') or []):
@@ -1359,10 +1408,11 @@ def restore_security_import(data, entry_id_map=None):
         try:
             c.execute(
                 "INSERT INTO password_history (entry_id, password_enc, changed_at) VALUES (?, ?, ?)",
-                (new_id, base64.b64decode(h['password_enc']), h.get('changed_at'))
+                (new_id, base64.b64decode(h['password_enc'], validate=True), h.get('changed_at'))
             )
         except Exception:
-            pass
+            if strict:
+                raise
 
     # Decoy (dummy) vault
     for fe in (data.get('fake_entries') or []):
@@ -1371,11 +1421,12 @@ def restore_security_import(data, entry_id_map=None):
         try:
             c.execute(
                 "INSERT INTO fake_entries (service, data, updated_at, is_deleted, category, is_favorite) VALUES (?, ?, ?, ?, ?, ?)",
-                ("", base64.b64decode(fe['data_b64']), fe.get('updated_at'),
+                ("", base64.b64decode(fe['data_b64'], validate=True), fe.get('updated_at'),
                  int(fe.get('is_deleted') or 0), 'All', 0)
             )
         except Exception:
-            pass
+            if strict:
+                raise
 
     # Decoy login passwords (checked by password_hash -> idempotent)
     for dp in (data.get('decoy_passwords') or []):
@@ -1388,11 +1439,12 @@ def restore_security_import(data, entry_id_map=None):
                 continue
             c.execute(
                 "INSERT INTO decoy_passwords (password_hash, password_enc, created_at, active) VALUES (?, ?, ?, ?)",
-                (dp.get('password_hash'), base64.b64decode(dp['password_enc']),
+                (dp.get('password_hash'), base64.b64decode(dp['password_enc'], validate=True),
                  dp.get('created_at'), int(dp.get('active') or 1))
             )
         except Exception:
-            pass
+            if strict:
+                raise
 
     # Security audit trail (skip rows already stored -> re-imports don't dupe)
     for a in (data.get('audit_log') or []):
@@ -1406,7 +1458,8 @@ def restore_security_import(data, entry_id_map=None):
                 (a.get('timestamp'), a.get('event_type'), a.get('description'), None, None)
             )
         except Exception:
-            pass
+            if strict:
+                raise
 
     # Login history (same de-duplication)
     for le in (data.get('login_events') or []):
@@ -1421,19 +1474,37 @@ def restore_security_import(data, entry_id_map=None):
                  None, None, int(le.get('is_new_device') or 0))
             )
         except Exception:
-            pass
+            if strict:
+                raise
 
     # View preferences (sort order, ...) — small JSON file next to the DB
     prefs = data.get('prefs')
-    if isinstance(prefs, dict) and prefs:
+    if restore_files and isinstance(prefs, dict) and prefs:
         try:
             with open(os.path.join(APP_DIR, "user_data.json"), "w") as fh:
                 json.dump(prefs, fh)
         except Exception:
-            pass
+            if strict:
+                raise
 
-    conn.commit()
-    conn.close()
+    if commit:
+        conn.commit()
+    if owns_connection:
+        conn.close()
+
+
+def restore_security_preferences(data):
+    """Restore non-database preferences after the database transaction commits."""
+    if not data:
+        return
+    theme = data.get('theme')
+    if isinstance(theme, dict) and theme.get('theme'):
+        with open(os.path.join(APP_DIR, "theme.json"), "w", encoding="utf-8") as fh:
+            json.dump(theme, fh)
+    prefs = data.get('prefs')
+    if isinstance(prefs, dict) and prefs:
+        with open(os.path.join(APP_DIR, "user_data.json"), "w", encoding="utf-8") as fh:
+            json.dump(prefs, fh)
 
 def get_smtp_credentials(fernet=None):
     """

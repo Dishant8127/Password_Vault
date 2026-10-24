@@ -9,7 +9,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet
 
@@ -27,9 +27,9 @@ class IsolatedVaultTest(unittest.TestCase):
         self.patches = [
             patch.object(database, "DB_FILE", self.db_path),
             patch.object(database, "APP_DIR", self.temp_dir.name),
-            patch.object(database, "secure_file_permissions", lambda *a, **k: None),
+            patch.object(database, "secure_file_permissions", lambda *a, **k: True),
             patch.object(backup, "DB_FILE", self.db_path),
-            patch.object(backup, "secure_file_permissions", lambda *a, **k: None),
+            patch.object(backup, "secure_file_permissions", lambda *a, **k: True),
             patch.object(decoy_manager, "DB_FILE", self.db_path),
             patch.object(auth_controller, "DB_FILE", self.db_path),
         ]
@@ -80,6 +80,13 @@ class LoginLockoutTests(IsolatedVaultTest):
         database.clear_failed_login_attempts()
         self.assertEqual(database.get_login_lockout_remaining(), 0)
 
+    def test_otp_lockout_persists_and_can_be_cleared(self):
+        for _ in range(database.MAX_OTP_ATTEMPTS):
+            database.increment_failed_otp_attempts()
+        self.assertGreater(database.get_otp_lockout_remaining(), 0)
+        database.clear_failed_otp_attempts()
+        self.assertEqual(database.get_otp_lockout_remaining(), 0)
+
 
 class FilePermissionTests(IsolatedVaultTest):
     def test_app_data_directory_is_restricted(self):
@@ -87,6 +94,19 @@ class FilePermissionTests(IsolatedVaultTest):
         if os.name != "nt":
             mode = os.stat(self.temp_dir.name).st_mode & 0o777
             self.assertEqual(mode, 0o700)
+
+    def test_permission_failure_is_reported(self):
+        self.patches[2].stop()
+        with (
+            patch.object(database.platform, "system", return_value="Linux"),
+            patch.object(database.os, "chmod", side_effect=PermissionError),
+        ):
+            self.assertFalse(database.secure_file_permissions(self.db_path))
+
+    def test_database_initialization_refuses_unprotected_data_directory(self):
+        with patch.object(database, "secure_app_directory_permissions", return_value=False):
+            with self.assertRaises(PermissionError):
+                database.init_db()
 
 
 class BackupTwoFactorTests(IsolatedVaultTest):
@@ -109,10 +129,12 @@ class BackupTwoFactorTests(IsolatedVaultTest):
         with patch.object(backup, "auto_export_backup", lambda *a, **k: None):
             with self.assertRaises(backup.Requires2FAError):
                 backup.restore_from_vault(self.master_password, path, clear_existing=True)
-            with self.assertRaises(backup.Invalid2FAError):
-                backup.restore_from_vault(
-                    self.master_password, path, clear_existing=True, otp_code="000000"
-                )
+            for _ in range(database.MAX_OTP_ATTEMPTS):
+                with self.assertRaises(backup.Invalid2FAError):
+                    backup.restore_from_vault(
+                        self.master_password, path, clear_existing=True, otp_code="000000"
+                    )
+            self.assertGreater(database.get_otp_lockout_remaining(), 0)
         self.assertEqual(len(database.fetch_entries_for_backup()), count_before)
 
     def test_restore_accepts_totp_and_recovery_code_once(self):
@@ -123,6 +145,7 @@ class BackupTwoFactorTests(IsolatedVaultTest):
                 otp_code=get_totp(secret).now(),
             )
         self.assertEqual(len(database.fetch_entries_for_backup()), 1)
+        self.assertEqual(database.get_otp_lockout_remaining(), 0)
 
         # A second export provides a fresh recovery code for its matching backup.
         second_path = backup.auto_export_backup(
@@ -171,11 +194,12 @@ class MasterPasswordRotationTests(IsolatedVaultTest):
         )
         database.save_password_history(self.fernet, entry_id, "synthetic-old-entry")
         controller = SimpleNamespace(
-            master_password=self.master_password, fernet=self.fernet, fake_mode=False
+            fernet=self.fernet, fake_mode=False
         )
         new_password = "Synthetic New Master 583!"
         self._run_rotation(controller, self.master_password, new_password)
         new_fernet = controller.fernet
+        self.assertFalse(hasattr(controller, "master_password"))
         self.assertEqual(
             database.get_password_history(new_fernet, entry_id)[0]["password"],
             "synthetic-old-entry",
@@ -194,11 +218,111 @@ class MasterPasswordRotationTests(IsolatedVaultTest):
         salt_before = database.load_salt()
         self._run_rotation(controller, new_password, "Another Synthetic Master 824!")
         self.assertEqual(database.load_salt(), salt_before)
-        self.assertEqual(controller.master_password, new_password)
         self.assertEqual(
             decrypt_entry(new_fernet, database.fetch_entries_for_backup()[0][2])["password"],
             "current-entry",
         )
+
+    def test_rotation_rolls_back_if_smtp_secret_cannot_be_reencrypted(self):
+        database.init_verifier(self.fernet)
+        database.add_entry_db(self.fernet, {"service": "Synthetic", "password": "keep"})
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (k, v) VALUES ('smtp_password', ?)",
+                ("gAAAA-corrupt-token",),
+            )
+            conn.commit()
+        controller = SimpleNamespace(
+            master_password=self.master_password, fernet=self.fernet, fake_mode=False
+        )
+        salt_before = database.load_salt()
+        self._run_rotation(controller, self.master_password, "Synthetic New Master 583!")
+        self.assertEqual(database.load_salt(), salt_before)
+        self.assertEqual(
+            decrypt_entry(self.fernet, database.fetch_entries_for_backup()[0][2])["password"],
+            "keep",
+        )
+
+    def test_rotation_rolls_back_if_decoy_secret_cannot_be_reencrypted(self):
+        database.init_verifier(self.fernet)
+        database.add_entry_db(self.fernet, {"service": "Synthetic", "password": "keep"})
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.execute(
+                "INSERT INTO decoy_passwords (password_hash, password_enc, created_at, active) VALUES (?, ?, ?, 1)",
+                ("synthetic-hash", b"corrupt-token", "2026-10-24T00:00:00Z"),
+            )
+            conn.commit()
+        controller = SimpleNamespace(fernet=self.fernet, fake_mode=False)
+        salt_before = database.load_salt()
+        self._run_rotation(controller, self.master_password, "Synthetic New Master 583!")
+        self.assertEqual(database.load_salt(), salt_before)
+        self.assertEqual(
+            decrypt_entry(self.fernet, database.fetch_entries_for_backup()[0][2])["password"],
+            "keep",
+        )
+
+
+class SensitiveActionAuthTests(IsolatedVaultTest):
+    def test_idle_lock_ends_session_and_requires_full_login(self):
+        controller = SimpleNamespace(
+            is_locked=False,
+            _is_refreshing=False,
+            logout=Mock(),
+        )
+        with patch.object(auth_controller, "ask_string") as password_prompt:
+            self.assertFalse(auth_controller.lock_vault(controller, reason="idle"))
+        controller.logout.assert_called_once_with()
+        password_prompt.assert_not_called()
+
+    def test_sensitive_action_denies_access_when_otp_verification_raises(self):
+        database.init_verifier(self.fernet)
+        class PasswordDialog:
+            result = "Synthetic Test Master 492!"
+
+            def __init__(self, *args, **kwargs):
+                pass
+
+        controller = SimpleNamespace(
+            root_window=None,
+            master_password=self.master_password,
+            fernet=self.fernet,
+            fake_mode=False,
+        )
+        with (
+            patch.object(auth_controller, "MasterPasswordDialog", PasswordDialog),
+            patch.object(auth_controller, "load_security_value", return_value=b"corrupt-otp"),
+            patch.object(auth_controller, "decrypt_entry", side_effect=ValueError("bad OTP data")),
+            patch.object(auth_controller, "show_error"),
+            patch.object(auth_controller, "show_toast"),
+        ):
+            self.assertFalse(auth_controller.verify_user_identity(controller, "export backup"))
+
+
+class BackupTransactionTests(IsolatedVaultTest):
+    def test_import_rolls_back_entries_when_security_restore_fails(self):
+        database.add_entry_db(self.fernet, {"service": "Incoming", "password": "incoming-secret"})
+        path = backup.auto_export_backup(
+            self.fernet, out_dir=os.path.join(self.temp_dir.name, "backup-source")
+        )
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.execute("DELETE FROM entries")
+            conn.commit()
+        before = len(database.fetch_entries_for_backup())
+        with patch.object(backup, "restore_security_import", side_effect=RuntimeError("synthetic restore failure")):
+            with self.assertRaises(RuntimeError):
+                backup.import_encrypted_file(self.fernet, path, restore_settings=True)
+        self.assertEqual(len(database.fetch_entries_for_backup()), before)
+
+    def test_full_restore_rolls_back_clear_and_insert_on_settings_failure(self):
+        path = backup.auto_export_backup(
+            self.fernet, out_dir=os.path.join(self.temp_dir.name, "full-restore-source")
+        )
+        database.add_entry_db(self.fernet, {"service": "Keep", "password": "current"})
+        before = len(database.fetch_entries_for_backup())
+        with patch.object(backup, "restore_security_import", side_effect=RuntimeError("synthetic restore failure")):
+            with self.assertRaises(RuntimeError):
+                backup.restore_from_vault(self.master_password, path, clear_existing=True)
+        self.assertEqual(len(database.fetch_entries_for_backup()), before)
 
 
 class SecretHandlingTests(IsolatedVaultTest):

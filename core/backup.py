@@ -20,7 +20,11 @@ from core.database import (
     load_salt,
     secure_file_permissions,
     get_full_security_export,
-    restore_security_import
+    restore_security_import,
+    restore_security_preferences,
+    get_otp_lockout_remaining,
+    increment_failed_otp_attempts,
+    clear_failed_otp_attempts,
 )
 
 from core.crypto import derive_key, decrypt_entry, encrypt_entry
@@ -125,7 +129,8 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
     final_path = os.path.join(out_dir, "Password_vault.vault")
     _atomic_write(final_path, out_bytes)
     _write_sha(final_path, out_bytes)
-    secure_file_permissions(final_path, hide=False)
+    if not secure_file_permissions(final_path, hide=False):
+        raise PermissionError("Could not restrict access to the encrypted backup")
 
     return final_path
 
@@ -217,7 +222,8 @@ def export_encrypted_file(fernet, out_file):
             ).encode("utf-8")
         )
 
-    secure_file_permissions(out_file, hide=False)
+    if not secure_file_permissions(out_file, hide=False):
+        raise PermissionError("Could not restrict access to the encrypted backup")
     return out_file
 
 def export_encrypted_selected_entries(fernet, entry_ids, out_file, fake=False):
@@ -279,7 +285,8 @@ def export_encrypted_selected_entries(fernet, entry_ids, out_file, fake=False):
             ).encode("utf-8")
         )
 
-    secure_file_permissions(out_file, hide=False)
+    if not secure_file_permissions(out_file, hide=False):
+        raise PermissionError("Could not restrict access to the encrypted backup")
     return out_file
 
 
@@ -293,18 +300,15 @@ def _rekey_security_export(security_export, src_fernet, dst_fernet, src_salt=Non
     with a different key. Re-encrypt everything key-dependent — OTP secret,
     SMTP password, password history, decoy logins (master key) and the decoy
     vault (salt-derived key) — with the CURRENT vault so it keeps working.
-    Values that cannot be re-keyed are dropped rather than copied over
-    unreadable.
+    A malformed encrypted value aborts the restore instead of being silently
+    dropped or copied under a key that cannot decrypt it.
     """
-    if not security_export or src_fernet is dst_fernet:
+    if not security_export:
         return security_export
 
     def rekey(b64):
-        try:
-            payload = decrypt_entry(src_fernet, base64.b64decode(b64))
-            return base64.b64encode(encrypt_entry(dst_fernet, payload)).decode('ascii')
-        except Exception:
-            return None
+        payload = decrypt_entry(src_fernet, base64.b64decode(b64, validate=True))
+        return base64.b64encode(encrypt_entry(dst_fernet, payload)).decode('ascii')
 
     sec = security_export.get('security_table') or {}
     for k, v_b64 in list(sec.items()):
@@ -321,35 +325,31 @@ def _rekey_security_export(security_export, src_fernet, dst_fernet, src_salt=Non
 
     # The decoy vault uses a key derived from the salt alone
     if src_salt and dst_salt and src_salt != dst_salt:
-        try:
-            from core.decoy import build_decoy_fernet
-            src_df = build_decoy_fernet("fake_vault", src_salt)
-            dst_df = build_decoy_fernet("fake_vault", dst_salt)
-            for fe in (security_export.get('fake_entries') or []):
-                if not fe.get('data_b64'):
-                    continue
-                try:
-                    payload = decrypt_entry(src_df, base64.b64decode(fe['data_b64']))
-                    fe['data_b64'] = base64.b64encode(encrypt_entry(dst_df, payload)).decode('ascii')
-                except Exception:
-                    fe['data_b64'] = None
-        except Exception:
-            pass
+        from core.decoy import build_decoy_fernet
+        src_df = build_decoy_fernet("fake_vault", src_salt)
+        dst_df = build_decoy_fernet("fake_vault", dst_salt)
+        for fe in (security_export.get('fake_entries') or []):
+            if not fe.get('data_b64'):
+                continue
+            payload = decrypt_entry(src_df, base64.b64decode(fe['data_b64'], validate=True))
+            fe['data_b64'] = base64.b64encode(encrypt_entry(dst_df, payload)).decode('ascii')
 
     meta = security_export.get('meta_table') or {}
     for k, v_b64 in list(meta.items()):
         if not v_b64:
             continue
         try:
-            val = base64.b64decode(v_b64).decode('utf-8')
-        except Exception:
+            val = base64.b64decode(v_b64, validate=True).decode('utf-8')
+        except (UnicodeDecodeError, ValueError) as exc:
+            if k == 'smtp_password':
+                raise ValueError("Could not decode a protected backup setting") from exc
             continue
-        if val.startswith('gAAAA'):  # Fernet token stored in meta (smtp_password)
+        if k == 'smtp_password':
             try:
-                plain = src_fernet.decrypt(val.encode()).decode()
+                plain = src_fernet.decrypt(val.encode()).decode() if val.startswith('gAAAA') else val
                 meta[k] = base64.b64encode(dst_fernet.encrypt(plain.encode())).decode('ascii')
-            except Exception:
-                meta[k] = None
+            except Exception as exc:
+                raise ValueError("Could not re-encrypt a protected backup setting") from exc
 
     return security_export
 
@@ -425,6 +425,8 @@ def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, 
     otp_secret = sec_table.get('otp_secret')
     
     if otp_secret:
+        if get_otp_lockout_remaining():
+            raise Invalid2FAError("Two-factor attempts are temporarily locked")
         if not otp_code:
             raise Requires2FAError("Backup file is protected by 2FA.")
             
@@ -456,13 +458,15 @@ def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, 
                 is_valid_totp = False
              
         if not is_valid_totp:
-             input_hash = hashlib.sha256(otp_code.encode()).hexdigest()
-             backup_recovery_hashes = security_export.get('recovery_codes', [])
-             
-             if input_hash not in backup_recovery_hashes:
-                 if not decrypted_ok:
-                      raise Invalid2FAError("Backup 2FA Data Corrupt & Invalid Recovery Code")
-                 raise Invalid2FAError("Invalid 2FA Code or Recovery Code for this backup.")
+            input_hash = hashlib.sha256(otp_code.encode()).hexdigest()
+            backup_recovery_hashes = security_export.get('recovery_codes', [])
+            if input_hash not in backup_recovery_hashes:
+                increment_failed_otp_attempts()
+                if not decrypted_ok:
+                    raise Invalid2FAError("Backup 2FA Data Corrupt & Invalid Recovery Code")
+                raise Invalid2FAError("Invalid 2FA Code or Recovery Code for this backup.")
+
+        clear_failed_otp_attempts()
 
     entries = payload.get("entries", [])
 
@@ -489,76 +493,68 @@ def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, 
     except Exception:
         pass
 
-    entry_id_map = {}
-
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    imported = 0
-
-    for item in entries:
-        name = item.get("service")
-        blob = base64.b64decode(item.get("data_b64"))
-        item_updated_at = item.get("updated_at")
-        is_deleted = item.get("is_deleted", 0) or 0
-
-        # To populate performance columns, we decrypt once during import
-        updated_at = ""
-        category = "All"
-        is_favorite = 0
-        try:
-            p = decrypt_entry(fernet, blob)
-            # Keep the stored timestamp (a Recycle Bin row keeps its deletion date)
-            updated_at = item_updated_at or p.get("updated_at") or datetime.utcnow().isoformat() + "Z"
-            category = p.get("category", "All")
-            is_favorite = 1 if p.get("favorite", False) else 0
-            # Identical password already in this vault -> skip it
-            fp = _entry_fingerprint(p)
-            if fp in seen:
-                continue
-            seen.add(fp)
-
-            # Re-encrypt with the CURRENT vault key so the imported entry
-            # stays readable even when the backup came from another machine
-            blob = encrypt_entry(target_fernet, p)
-        except:
-            updated_at = item_updated_at or datetime.utcnow().isoformat() + "Z"
-
-        updated_at = _refresh_bin_timestamp(is_deleted, updated_at)
-
-        c.execute(
-            "INSERT INTO entries (service, data, updated_at, category, is_favorite, is_deleted) VALUES (?, ?, ?, ?, ?, ?)",
-            ("", blob, updated_at, "All", 0, is_deleted)
-        )
-        entry_id_map[item.get("id")] = c.lastrowid
-        imported += 1
-
-    conn.commit()
-    conn.close()
-
     if restore_settings and security_export:
-        # Bring the backup's settings, password history, decoy vault and logs
-        # into this vault alongside its passwords (entry ids already mapped).
+        # Rekey and validate protected settings before opening the write
+        # transaction; corrupt backup content must not yield a partial import.
         _rekey_security_export(security_export, fernet, target_fernet, file_salt, load_salt())
-
-        # Decoy rows already in this vault must not be duplicated
         kept = []
         for fe in (security_export.get('fake_entries') or []):
             if not fe.get('data_b64'):
                 continue
-            if decoy_dst is None:
-                kept.append(fe)
-                continue
-            try:
-                fp = _entry_fingerprint(decrypt_entry(decoy_dst, base64.b64decode(fe['data_b64'])))
-            except Exception:
-                continue
-            if fp in seen_fake:
-                continue
-            seen_fake.add(fp)
+            if decoy_dst is not None:
+                fp = _entry_fingerprint(
+                    decrypt_entry(decoy_dst, base64.b64decode(fe['data_b64'], validate=True))
+                )
+                if fp in seen_fake:
+                    continue
+                seen_fake.add(fp)
             kept.append(fe)
         security_export['fake_entries'] = kept
 
-        restore_security_import(security_export, entry_id_map)
+    entry_id_map = {}
+    imported = 0
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        c = conn.cursor()
+        for item in entries:
+            if not isinstance(item, dict):
+                raise ValueError("Invalid entry in backup")
+            try:
+                blob = base64.b64decode(item["data_b64"], validate=True)
+                payload = decrypt_entry(fernet, blob)
+            except Exception as exc:
+                raise ValueError("A backup entry could not be validated") from exc
+
+            item_updated_at = item.get("updated_at")
+            is_deleted = item.get("is_deleted", 0) or 0
+            updated_at = item_updated_at or payload.get("updated_at") or datetime.utcnow().isoformat() + "Z"
+            fp = _entry_fingerprint(payload)
+            if fp in seen:
+                continue
+            seen.add(fp)
+            blob = encrypt_entry(target_fernet, payload)
+            updated_at = _refresh_bin_timestamp(is_deleted, updated_at)
+            c.execute(
+                "INSERT INTO entries (service, data, updated_at, category, is_favorite, is_deleted) VALUES (?, ?, ?, ?, ?, ?)",
+                ("", blob, updated_at, "All", 0, is_deleted)
+            )
+            entry_id_map[item.get("id")] = c.lastrowid
+            imported += 1
+
+        if restore_settings and security_export:
+            restore_security_import(
+                security_export, entry_id_map, conn=conn, commit=False,
+                strict=True, restore_files=False,
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    if restore_settings and security_export:
+        restore_security_preferences(security_export)
 
     return imported, len(entries) - imported
 
@@ -615,6 +611,8 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
     backup_recovery_hashes = security_export.get('recovery_codes', [])
 
     if otp_secret:
+        if get_otp_lockout_remaining():
+            raise Invalid2FAError("Two-factor attempts are temporarily locked")
         if not otp_code:
             raise Requires2FAError("2FA Required")
         
@@ -645,18 +643,16 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
                 is_valid_totp = False
              
         if not is_valid_totp:
-             input_hash = hashlib.sha256(otp_code.encode()).hexdigest()
-             
+            input_hash = hashlib.sha256(otp_code.encode()).hexdigest()
+            if input_hash in backup_recovery_hashes:
+                used_recovery_hash = input_hash
+            else:
+                increment_failed_otp_attempts()
+                if not decrypted_ok:
+                    raise Invalid2FAError("2FA Data Corrupt & Invalid Recovery Code")
+                raise Invalid2FAError("Invalid 2FA Code or Recovery Code")
 
-             
-             if input_hash in backup_recovery_hashes:
-
-                 used_recovery_hash = input_hash
-             else:
-
-                 if not decrypted_ok:
-                      raise Invalid2FAError("2FA Data Corrupt & Invalid Recovery Code")
-                 raise Invalid2FAError("Invalid 2FA Code or Recovery Code")
+        clear_failed_otp_attempts()
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -713,24 +709,23 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
         )
         entry_id_map[item.get("id")] = c.lastrowid
 
-
-
-    conn.commit()
-    conn.close()
-    
-    if security_export:
-        restore_security_import(security_export, entry_id_map)
-        
-    if used_recovery_hash:
-        try:
-            conn = sqlite3.connect(DB_FILE)
-            c = conn.cursor()
+    try:
+        if security_export:
+            restore_security_import(
+                security_export, entry_id_map, conn=conn, commit=False,
+                strict=True, restore_files=False,
+            )
+        if used_recovery_hash:
             c.execute("DELETE FROM recovery_codes WHERE code_hash = ?", (used_recovery_hash,))
-            conn.commit()
-            conn.close()
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        conn.close()
+        raise
+    conn.close()
 
-        except Exception as e:
-            print(f"WARNING: Failed to consume recovery code: {e}")
+    if security_export:
+        restore_security_preferences(security_export)
 
     # The rolling cloud backup still holds the pre-restore vault — refresh it
     # so a reset right after this restore would bring back THIS state.

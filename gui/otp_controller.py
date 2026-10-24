@@ -274,7 +274,8 @@ def disable_otp(root_window, fernet=None, controller=None):
     if mp_input is None:
         return  
 
-    if mp_input != getattr(controller, 'master_password', None):
+    from gui.auth_controller import _verify_entered_master_password
+    if not _verify_entered_master_password(mp_input):
         show_error(
             root_window,
             "Denied",

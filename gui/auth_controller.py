@@ -21,6 +21,11 @@ from core.database import (
     clear_all_sessions,
     set_force_reset_flag,
     get_kdf_iterations,
+    get_otp_lockout_remaining,
+    increment_failed_otp_attempts,
+    clear_failed_otp_attempts,
+    verify_master_password,
+    has_master_password_verifier,
 )
 
 from core.otp import verify_otp
@@ -37,6 +42,20 @@ from gui.modern_dialogs import show_error, ask_string
 from gui.dialogs import DecoySettingsDialog, MasterPasswordDialog
 from gui.recovery_ui import regenerate_recovery_codes
 from gui.toast import show_toast
+from core.config import MAX_OTP_ATTEMPTS
+
+
+def _verify_entered_master_password(password):
+    """Verify a re-entered master password without retaining it in the UI."""
+    if not password:
+        return False
+    try:
+        if not has_master_password_verifier():
+            return False
+        key = derive_key(password, load_salt(), get_kdf_iterations())
+        return verify_master_password(build_fernet(key))
+    except Exception:
+        return False
 
 
 # -----------------------------------------------------
@@ -82,48 +101,23 @@ def lock_vault(controller, reason="startup"):
     try:
         if reason == "idle":
             controller.is_locked = True
-            
-            # Reset nav state so post-unlock navigation is not blocked
-            controller.current_view_name = None
-            controller._nav_in_progress = False
-            
-            def _show_idle_lock_dialog_internal():
-                pw = ask_string(
-                    controller.root_window,
-                    "Vault Locked",
-                    "🔐 Vault locked due to inactivity.",
-                    password=True,
-                    allow_empty=False,
-                    ok_label="Unlock Vault"
-                )
-
-                if pw is None:
-                    if hasattr(controller, 'logout'):
-                        controller.logout()
-                    else:
-                        controller.root_window.close()
-                    return
-
-                if pw != controller.master_password:
-                    show_toast(controller.root_window, "❌ Incorrect master password", "warning", duration=3000)
-                    if hasattr(controller, 'logout'):
-                        controller.logout()
-                    else:
-                        controller.root_window.close()
-                    return False
-
-                if hasattr(controller, 'otp_verified_in_session'):
-                    controller.otp_verified_in_session = False
-                controller.is_locked = False
-                reset_idle_timer(controller)
-                return True
-
-            # Simplification: just show the dialog immediately
-            return _show_idle_lock_dialog_internal()
+            # A locked overlay kept the master password, Fernet key, and view
+            # objects alive. End the session so unlocking runs the full login
+            # and 2FA flow again.
+            if hasattr(controller, "logout"):
+                controller.logout()
+            else:
+                controller.root_window.close()
+            return False
 
         enc_otp = load_security_value("otp_secret")
 
         if enc_otp and not getattr(controller, 'fake_mode', False):
+            remaining = get_otp_lockout_remaining()
+            if remaining:
+                show_toast(controller.root_window, f"Two-factor login is locked. Try again in {remaining}s.", "error", duration=4000)
+                import sys
+                sys.exit(0)
             # 2. Try OTP if enabled
             try:
                 data = decrypt_entry(controller.fernet, enc_otp)
@@ -137,7 +131,7 @@ def lock_vault(controller, reason="startup"):
                 controller.logout()
                 return False
 
-            max_attempts = 3
+            max_attempts = MAX_OTP_ATTEMPTS
             for attempt in range(max_attempts):
                 from gui.modern_dialogs import ModernOTPDialog
                 
@@ -159,6 +153,7 @@ def lock_vault(controller, reason="startup"):
 
                 if "-" in otp:
                     if verify_and_consume_recovery_code(otp):
+                        clear_failed_otp_attempts()
                         controller.used_recovery_login = True
 
                         if count_recovery_codes() == 0:
@@ -171,24 +166,23 @@ def lock_vault(controller, reason="startup"):
                         pass
 
                 elif verify_otp(otp_secret, otp):
+                    clear_failed_otp_attempts()
                     controller.used_recovery_login = False
                     if hasattr(controller, 'otp_verified_in_session'):
                         controller.otp_verified_in_session = True
                     reset_idle_timer(controller)
                     return True
 
-                remaining = max_attempts - 1 - attempt
-                if remaining > 0:
-                    show_toast(controller.root_window, f"❌ Invalid code. {remaining} attempts left.", "warning", duration=2500)
+                failure_count = increment_failed_otp_attempts()
+                lockout_remaining = get_otp_lockout_remaining()
+                attempts_left = max(0, MAX_OTP_ATTEMPTS - failure_count)
+                if not lockout_remaining and attempts_left > 0 and attempt < max_attempts - 1:
+                    show_toast(controller.root_window, f"❌ Invalid code. {attempts_left} attempts left.", "warning", duration=2500)
                 else:
-                    show_toast(controller.root_window, "❌ Too many failed attempts. Closing.", "error", duration=3000)
+                    show_toast(controller.root_window, "❌ Too many failed attempts. Try again after the lockout period.", "error", duration=3000)
                     import sys
                     sys.exit(0)
                     return False
-
-            controller.used_recovery_login = False
-            if hasattr(controller, 'otp_verified_in_session'):
-                controller.otp_verified_in_session = True
 
         reset_idle_timer(controller)
         return True
@@ -217,6 +211,9 @@ def change_master_password(root_window, fernet, controller):
 
     enc_otp = load_security_value("otp_secret")
     if enc_otp:
+        if get_otp_lockout_remaining():
+            show_toast(root_window, "Two-factor attempts are temporarily locked. Try again later.", "error", duration=4000)
+            return
         try:
             data = decrypt_entry(fernet, enc_otp)
             otp_secret = data.get("otp_secret")
@@ -239,13 +236,16 @@ def change_master_password(root_window, fernet, controller):
                         from gui.recovery_ui import auto_regenerate_recovery_codes
                         auto_regenerate_recovery_codes(controller)
                 else:
+                    increment_failed_otp_attempts()
                     show_toast(root_window, "❌ Invalid recovery code", "warning", duration=3000)
                     return
             
             # Normal OTP
             elif not verify_otp(otp_secret, otp):
+                increment_failed_otp_attempts()
                 show_toast(root_window, "❌ Invalid OTP", "warning", duration=3000)
                 return
+            clear_failed_otp_attempts()
 
         except Exception:
             show_error(
@@ -266,7 +266,7 @@ def change_master_password(root_window, fernet, controller):
     if not cur:
         return
 
-    if cur != controller.master_password:
+    if not _verify_entered_master_password(cur) or not verify_master_password(fernet):
         show_toast(root_window, "❌ Incorrect password", "warning", duration=3000)
         return
 
@@ -287,7 +287,7 @@ def change_master_password(root_window, fernet, controller):
     conn = None
     try:
         salt = load_salt()
-        old_f = build_fernet(derive_key(controller.master_password, salt, get_kdf_iterations()))
+        old_f = fernet
 
         new_salt = os.urandom(16)
         new_f = build_fernet(derive_key(new_password, new_salt))
@@ -335,47 +335,40 @@ def change_master_password(root_window, fernet, controller):
         c.execute("SELECT v FROM security WHERE k = 'otp_secret'")
         row = c.fetchone()
         if row:
-            try:
-                otp_data = decrypt_entry(old_f, row[0])
-                new_blob = encrypt_entry(new_f, otp_data)
-                c.execute(
-                    "UPDATE security SET v = ? WHERE k = 'otp_secret'",
-                    (new_blob,)
-                )
-            except Exception:
-                pass 
+            otp_data = decrypt_entry(old_f, row[0])
+            new_blob = encrypt_entry(new_f, otp_data)
+            c.execute(
+                "UPDATE security SET v = ? WHERE k = 'otp_secret'",
+                (new_blob,)
+            )
 
         c.execute("SELECT v FROM meta WHERE k = 'smtp_password'")
         row = c.fetchone()
         if row:
-            try:
-                enc_token = row[0]
-                if isinstance(enc_token, str):
-                    enc_token = enc_token.encode()
-                    
+            enc_token = row[0]
+            if isinstance(enc_token, str):
+                enc_token = enc_token.encode()
+            if enc_token.startswith(b"gAAAA"):
                 decrypted_smtp_pw = old_f.decrypt(enc_token).decode()
-                new_smtp_enc = new_f.encrypt(decrypted_smtp_pw.encode()).decode()
-                
-                c.execute(
-                    "UPDATE meta SET v = ? WHERE k = 'smtp_password'",
-                    (new_smtp_enc,)
-                )
-            except Exception:
-                pass 
+            else:
+                # Older releases stored this field as plaintext.
+                decrypted_smtp_pw = enc_token.decode("utf-8")
+            new_smtp_enc = new_f.encrypt(decrypted_smtp_pw.encode()).decode()
+            c.execute(
+                "UPDATE meta SET v = ? WHERE k = 'smtp_password'",
+                (new_smtp_enc,)
+            )
 
 
         c.execute("SELECT id, password_enc FROM decoy_passwords")
         decoy_rows = c.fetchall()
         for d_id, d_blob in decoy_rows:
-            try:
-                d_payload = decrypt_entry(old_f, d_blob)
-                d_new_blob = encrypt_entry(new_f, d_payload)
-                c.execute(
-                    "UPDATE decoy_passwords SET password_enc = ? WHERE id = ?",
-                    (d_new_blob, d_id)
-                )
-            except Exception:
-                pass
+            d_payload = decrypt_entry(old_f, d_blob)
+            d_new_blob = encrypt_entry(new_f, d_payload)
+            c.execute(
+                "UPDATE decoy_passwords SET password_enc = ? WHERE id = ?",
+                (d_new_blob, d_id)
+            )
 
         new_verifier = new_f.encrypt(b"vault-ok")
         c.execute(
@@ -395,19 +388,37 @@ def change_master_password(root_window, fernet, controller):
         conn.close()
         conn = None
 
-        controller.master_password = new_password
         controller.fernet = new_f
-        from core.database import set_kdf_iterations
-        set_kdf_iterations(KDF_ITERATIONS)
+        if hasattr(controller, "findChildren"):
+            from PyQt6.QtCore import QObject
+            for obj in controller.findChildren(QObject):
+                if hasattr(obj, "fernet"):
+                    try:
+                        obj.fernet = new_f
+                    except RuntimeError:
+                        pass
+        post_commit_warnings = []
+        try:
+            auto_export_backup(controller.fernet)
+            rotate_backups(BACKUP_DIR, BACKUP_KEEP)
+        except Exception:
+            post_commit_warnings.append("The password changed, but the backup could not be refreshed.")
+        try:
+            set_force_reset_flag(False)
+        except Exception:
+            post_commit_warnings.append("The password changed, but the emergency-reset flag could not be cleared.")
 
-        auto_export_backup(controller.fernet)
-        rotate_backups(BACKUP_DIR, BACKUP_KEEP)
-        
-        set_force_reset_flag(False)
+        if post_commit_warnings:
+            show_toast(
+                root_window,
+                "Master password changed. " + " ".join(post_commit_warnings),
+                "warning",
+                duration=6000,
+            )
+        else:
+            show_toast(root_window, "✅ Master password changed successfully", "success", duration=3000)
 
-        show_toast(root_window, "✅ Master password changed successfully", "success", duration=3000)
-
-    except Exception as e:
+    except Exception:
         if conn is not None:
             try:
                 conn.rollback()
@@ -431,7 +442,7 @@ def open_decoy_settings(root_window, fernet, controller):
     if pw is None:
         return
 
-    if pw != getattr(controller, 'master_password', None):
+    if not _verify_entered_master_password(pw) or not verify_master_password(fernet):
         show_toast(root_window, "❌ Incorrect master password", toast_type="warning", duration=3000)
         return
 
@@ -476,13 +487,16 @@ def verify_user_identity(controller, action_name="continue"):
     if not dlg_cur.result:
         return False
         
-    if dlg_cur.result != controller.master_password:
+    if not _verify_entered_master_password(dlg_cur.result) or not verify_master_password(controller.fernet):
         show_toast(controller.root_window, "❌ Incorrect master password", toast_type="warning", duration=3000)
         return False
 
     # 3. 2FA (OTP) Verification (Fallback or Primary)
     enc_otp = load_security_value("otp_secret")
     if enc_otp:
+        if get_otp_lockout_remaining():
+            show_toast(controller.root_window, "Two-factor attempts are temporarily locked. Try again later.", "error", duration=4000)
+            return False
         try:
             data = decrypt_entry(controller.fernet, enc_otp)
             otp_secret = data.get("otp_secret")
@@ -501,16 +515,26 @@ def verify_user_identity(controller, action_name="continue"):
 
             if "-" in otp:
                 if verify_and_consume_recovery_code(otp):
+                    clear_failed_otp_attempts()
                     if count_recovery_codes() == 0:
                         from gui.recovery_ui import auto_regenerate_recovery_codes
                         auto_regenerate_recovery_codes(controller)
                 else:
+                    increment_failed_otp_attempts()
                     show_toast(controller.root_window, "❌ Invalid recovery code", "warning", duration=3000)
                     return False
             elif not verify_otp(otp_secret, otp):
+                increment_failed_otp_attempts()
                 show_toast(controller.root_window, "❌ Invalid OTP code", "warning", duration=3000)
                 return False
+            else:
+                clear_failed_otp_attempts()
         except Exception:
-            pass
+            show_error(
+                controller.root_window,
+                "Authentication Failed",
+                "Two-factor verification failed. This action was cancelled."
+            )
+            return False
             
     return True

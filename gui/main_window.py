@@ -5,7 +5,7 @@ import time
 from datetime import datetime, timezone
 from PyQt6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                              QLabel, QFrame, QStackedWidget, QApplication)
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPropertyAnimation, QEasingCurve
+from PyQt6.QtCore import Qt, QObject, QTimer, pyqtSignal, QPropertyAnimation, QEasingCurve
 from PyQt6.QtGui import QIcon, QFont, QPixmap, QColor
 
 from gui.auth_controller import change_master_password, lock_vault, open_decoy_settings, reset_idle_timer
@@ -36,12 +36,14 @@ from gui.theme import get_theme, toggle_theme, get_theme_colors, apply_title_bar
 from gui.toast import show_toast
 
 class VaultGUI(QMainWindow):
-    def __init__(self, fernet, master_password, fake_mode=False, on_logout=None):
+    def __init__(self, fernet, fake_mode=False, on_logout=None):
         super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         anti_debug()
 
         self.fernet = fernet
-        self.master_password = master_password
+        # The master password is not retained by the GUI after login;
+        # sensitive actions re-derive and verify it when they need fresh auth.
         self.fake_mode = fake_mode
         self.on_logout = on_logout
         self.root_window = self
@@ -420,6 +422,26 @@ class VaultGUI(QMainWindow):
 
 
     def logout(self):
+        # Drop references to key/password objects before handing control back
+        # to the login screen. Python cannot guarantee memory zeroization, but
+        # destroying the window also drops view/model references to the key.
+        timer = getattr(self, "idle_timer", None)
+        if timer:
+            timer.stop()
+        for obj in self.findChildren(QObject):
+            if hasattr(obj, "fernet"):
+                try:
+                    obj.fernet = None
+                except RuntimeError:
+                    pass
+            if hasattr(obj, "master_password"):
+                try:
+                    obj.master_password = None
+                except RuntimeError:
+                    pass
+        self.views.clear()
+        self.fernet = None
+        self.master_password = None
         if self.on_logout:
             self.on_logout()
         else:

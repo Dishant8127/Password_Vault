@@ -48,7 +48,8 @@ def regenerate_recovery_codes(controller):
     if pw is None:
         return  
 
-    if pw != getattr(controller, 'master_password', None):
+    from gui.auth_controller import _verify_entered_master_password
+    if not _verify_entered_master_password(pw):
         show_error(
             controller.root_window if hasattr(controller, 'root_window') else controller.root,
             "Denied",
