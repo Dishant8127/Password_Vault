@@ -26,9 +26,7 @@ IDLE_LOCK_MINUTES = 5
 # ---- Brute-force protection ----
 MAX_WRONG_ATTEMPTS = 3            
 
-# ---- Decoy & panic vault ----
-
-PANIC_PASSWORD = "SAFEEXIT!!"               
+# ---- Decoy vault ----
 
 # ---- Backup retention ----
 BACKUP_KEEP = 14                  

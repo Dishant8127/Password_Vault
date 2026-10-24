@@ -104,10 +104,6 @@ class VaultGUI(QMainWindow):
         self._pending_switch = None
         self._fade_connected = False
 
-        # Start background extension server
-        from core.extension_server import ExtensionServer
-        ExtensionServer.get_instance().start(self.fernet, self.fake_mode)
-
         # Initial verification and dashboard show
         QTimer.singleShot(100, self._handle_startup_lock)
         

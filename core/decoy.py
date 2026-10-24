@@ -3,7 +3,6 @@ Decoy / Fake Vault Security Module
 
 Responsibilities:
 - Decoy password detection
-- Panic password handling
 - Decoy Fernet generation
 - Auto-heal fake vault when password changes
 """
@@ -11,14 +10,10 @@ Responsibilities:
 import sqlite3
 from datetime import datetime
 
-from core.config import (
-    PANIC_PASSWORD,
-    DB_FILE,
-)
+from core.config import DB_FILE
 
 from core.database import (
     ensure_fake_vault_seeded,
-    panic_wipe_real_vault,
 )
 
 from core.crypto import (
@@ -26,13 +21,6 @@ from core.crypto import (
     build_fernet,
     decrypt_entry,
 )
-
-
-def is_panic_password(pw: str) -> bool:
-    """
-    Return True if password matches panic password.
-    """
-    return pw == PANIC_PASSWORD
 
 
 # =========================================================
@@ -80,24 +68,13 @@ def safe_decrypt_fake(fernet, blob):
         raise
 
 
-# =========================================================
-# 🚨 PANIC HANDLER
-# =========================================================
-
-def handle_panic_password():
-    """
-    Execute panic response:
-    - Wipe real vault
-    """
-    panic_wipe_real_vault()
-
-
-def log_decoy_access(password: str, source="login"):
+def log_decoy_access(source="login"):
+    """Record a decoy login without retaining the password used."""
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
-        "INSERT INTO decoy_access_log (used_password, timestamp_utc, source) VALUES (?, ?, ?)",
-        (password, datetime.utcnow().isoformat() + "Z", source)
+        "INSERT INTO decoy_access_log (used_password, timestamp_utc, source) VALUES (NULL, ?, ?)",
+        (datetime.utcnow().isoformat() + "Z", source)
     )
     conn.commit()
     conn.close()

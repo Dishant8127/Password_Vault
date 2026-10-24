@@ -77,13 +77,5 @@ PyInstaller.__main__.run([
     "--paths=.",
 ])
 
-# Copy the extension folder to the dist directory
-dist_ext_path = os.path.join('dist', 'Password_Vault', 'extension')
-if os.path.exists('extension'):
-    if os.path.exists(dist_ext_path):
-        shutil.rmtree(dist_ext_path, ignore_errors=True)
-    shutil.copytree('extension', dist_ext_path)
-    print("✅ Extension folder copied to dist/Password_Vault/extension")
-
 print("✅ Build complete!")
 print("📁 Check: dist/PasswordVault/PasswordVault.exe")

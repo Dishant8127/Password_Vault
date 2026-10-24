@@ -2,7 +2,6 @@
 Database layer for SimpleVault
 - Real vault
 - Decoy (fake) vault
-- Panic wipe support
 - Verifier support (stable)
 """
 
@@ -197,6 +196,10 @@ def init_db():
             source TEXT
         )
     """)
+    # Older versions stored the entered decoy password in this log. Clear
+    # those values on startup while retaining the event metadata.
+    c.execute("PRAGMA secure_delete = ON")
+    c.execute("UPDATE decoy_access_log SET used_password = NULL WHERE used_password IS NOT NULL")
 
     c.execute("""
         CREATE TABLE IF NOT EXISTS security (
@@ -537,18 +540,6 @@ def auto_purge_expired_deleted(days: int = 30) -> int:
 
 
 # =========================================================
-# 🚨 PANIC WIPE
-# =========================================================
-
-def panic_wipe_real_vault():
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("DELETE FROM entries")
-    conn.commit()
-    conn.close()
-
-
-# =========================================================
 # 🎭 FAKE VAULT
 # =========================================================
 
@@ -604,6 +595,13 @@ def init_verifier(fernet):
         conn.commit()
 
     conn.close()
+
+
+def has_master_password_verifier():
+    """Return whether a master-password verifier has been initialized."""
+    with sqlite3.connect(DB_FILE) as conn:
+        row = conn.execute("SELECT 1 FROM meta WHERE k = 'verifier'").fetchone()
+    return row is not None
 
 
 def verify_master_password(fernet):

@@ -1,5 +1,3 @@
-import os
-import sys
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                              QFrame, QScrollArea, QComboBox, QPushButton)
 from PyQt6.QtCore import Qt, QTimer
@@ -712,21 +710,6 @@ class SettingsScreen(QWidget):
                 description="Receive security alerts and login notifications via email.",
                 is_notification_card=True
             ))
-        # ── 🌐 Browser Integration ────────────────────────────────
-        if not self.fake_mode:
-            sl.addWidget(_section_header("🌐  Browser Integration", self.theme_colors))
-            add(card(
-                title="Connect Browser Extension",
-                icon="🔌",
-                description="Auto-fill passwords securely on your favorite websites.",
-                actions=[{
-                    "text": "Connect",
-                    "cmd": self._open_extension_folder,
-                    "type": "primary"
-                }]
-            ))
-
-        # ── ⚙️ System ─────────────────────────────────────────────
         sl.addWidget(_section_header("⚙️  System", self.theme_colors))
         add(card(
             title="Clipboard Auto-Clear",
@@ -776,30 +759,3 @@ class SettingsScreen(QWidget):
             f"Lock on minimize {'enabled' if not current else 'disabled'}",
             "success", duration=2000
         )
-
-    def _open_extension_folder(self):
-        import os
-        import subprocess
-        from gui.modern_dialogs import show_info
-        
-        # Determine the extension folder path
-        ext_path = os.path.abspath(os.path.join(os.getcwd(), 'extension'))
-        if not os.path.exists(ext_path):
-            show_toast(self.root_window, "❌ Extension folder not found.", "error")
-            return
-            
-        # Open the folder in Windows Explorer
-        if os.name == 'nt':
-            os.startfile(ext_path)
-        elif sys.platform == 'darwin':
-            subprocess.run(['open', ext_path])
-        else:
-            subprocess.run(['xdg-open', ext_path])
-            
-        # Show instructions
-        instructions = (
-            "1. Open Google Chrome and go to: chrome://extensions/\n"
-            "2. Turn ON 'Developer mode' (top right).\n"
-            "3. Drag and drop the opened 'extension' folder into the Chrome window."
-        )
-        show_info(self.root_window, "Install Extension", instructions)

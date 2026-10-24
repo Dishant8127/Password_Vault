@@ -1,7 +1,6 @@
 """
 SimpleVault - Secure Entry Point
 - Clean auth flow
-- Panic password
 - DB-based decoy passwords (HASHED, restart-safe)
 - Auto DB migration + backfill
 """
@@ -23,6 +22,10 @@ from core.database import (
     init_db,
     load_salt,
     fetch_all_entries,
+    fetch_entries_for_backup,
+    init_verifier,
+    has_master_password_verifier,
+    verify_master_password,
     migrate_decoy_passwords_schema,
     migrate_vault_columns,
     backfill_vault_columns,
@@ -36,11 +39,7 @@ from gui.modern_dialogs import show_error, show_info, ask_yesno, ask_string, ask
 from gui.toast import show_toast
 from gui.theme import get_theme
 
-from core.decoy import (
-    is_panic_password,
-    build_decoy_fernet,
-    handle_panic_password,
-)
+from core.decoy import build_decoy_fernet
 
 from core.decoy_manager import (
     check_decoy_password,
@@ -165,7 +164,7 @@ def main():
              print("🎭 DECOY PASSWORD DETECTED")
              
              from core.decoy import log_decoy_access
-             log_decoy_access(password, source="login_screen")
+             log_decoy_access(source="login_screen")
              
              fake_fernet = build_decoy_fernet("fake_vault", salt)
              backfill_vault_columns(fake_fernet, fake=True)
@@ -189,15 +188,19 @@ def main():
             key = derive_key(password, current_salt)
             fernet = build_fernet(key)
 
-            rows = fetch_all_entries(fake=False)
-            is_first_run = len(rows) == 0
-            
-            if rows:
+            # Validate a saved verifier when available. Legacy vaults did not
+            # always have one, so validate against all rows, including recycle
+            # bin entries, before creating it for the first time.
+            all_rows = fetch_entries_for_backup(fake=False)
+            if has_master_password_verifier():
+                if not verify_master_password(fernet):
+                    raise ValueError("Invalid master password")
+            elif all_rows:
                 # Verify the key against ANY entry. After a restore the oldest
                 # rows can be leftovers encrypted under the previous vault key,
                 # so checking rows[0] alone would reject a correct password.
                 decodable = False
-                for _, _, blob in rows:
+                for _, _, blob, _, _ in all_rows:
                     try:
                         decrypt_entry(fernet, blob)
                         decodable = True
@@ -207,6 +210,14 @@ def main():
 
                 if not decodable:
                     raise ValueError("Invalid password - decryption failed")
+
+            # Initialize a verifier after successful legacy validation, or for
+            # a genuinely empty vault created by this login.
+            init_verifier(fernet)
+            # Upgrade legacy decoy records that predate indexed password hashes.
+            backfill_decoy_password_hashes(fernet)
+            rows = fetch_all_entries(fake=False)
+            is_first_run = len(all_rows) == 0
 
             try:
                 from core.prefs import save_last_login

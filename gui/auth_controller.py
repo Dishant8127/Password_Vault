@@ -82,9 +82,6 @@ def lock_vault(controller, reason="startup"):
         if reason == "idle":
             controller.is_locked = True
             
-            from core.extension_server import ExtensionServer
-            ExtensionServer.get_instance().lock()
-            
             # Reset nav state so post-unlock navigation is not blocked
             controller.current_view_name = None
             controller._nav_in_progress = False
@@ -117,7 +114,6 @@ def lock_vault(controller, reason="startup"):
                 if hasattr(controller, 'otp_verified_in_session'):
                     controller.otp_verified_in_session = False
                 controller.is_locked = False
-                ExtensionServer.get_instance().start(controller.fernet, getattr(controller, 'fake_mode', False))
                 reset_idle_timer(controller)
                 return True
 
@@ -132,9 +128,13 @@ def lock_vault(controller, reason="startup"):
                 data = decrypt_entry(controller.fernet, enc_otp)
                 otp_secret = data.get("otp_secret")
             except Exception:
-                show_toast(controller.root_window, "⚠️ OTP Data Corrupted (Resetting 2FA)", "warning", duration=4000)
-                reset_idle_timer(controller)
-                return True
+                show_error(
+                    controller.root_window,
+                    "Authentication Failed",
+                    "The stored two-factor secret could not be verified. Access is blocked. Restore a valid vault backup to recover the authentication data."
+                )
+                controller.logout()
+                return False
 
             max_attempts = 3
             for attempt in range(max_attempts):
@@ -247,7 +247,12 @@ def change_master_password(root_window, fernet, controller):
                 return
 
         except Exception:
-            pass
+            show_error(
+                root_window,
+                "Authentication Failed",
+                "Two-factor authentication could not be verified. The master password was not changed."
+            )
+            return
 
     dlg_cur = MasterPasswordDialog(
         root_window,
