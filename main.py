@@ -29,14 +29,18 @@ from core.database import (
     verify_master_password,
     migrate_decoy_passwords_schema,
     migrate_vault_columns,
-    get_kdf_iterations, set_kdf_iterations,
+    get_kdf_params, set_kdf_params,
     get_login_lockout_remaining, clear_failed_login_attempts, increment_failed_login_attempts,
     backfill_vault_columns,
     auto_purge_expired_deleted,
 )
 
-from core.crypto import derive_key, build_fernet, decrypt_entry
-from core.backup import restore_from_vault, find_latest_backup, Requires2FAError, Invalid2FAError
+from core.crypto import derive_key, build_fernet, decrypt_entry, default_kdf_params
+from core.rekey import upgrade_kdf_if_needed
+from core import secretkey
+from core.crypto import SecretKeyRequired
+from gui.secret_key_ui import recover_with_secret_key, maybe_suggest_secret_key
+from core.backup import restore_from_vault, find_latest_backup, auto_export_backup, Requires2FAError, Invalid2FAError
 from core.utils import anti_debug, set_app_icon
 from gui.modern_dialogs import show_error, show_info, ask_yesno, ask_string, ask_otp
 from gui.toast import show_toast
@@ -111,16 +115,23 @@ def main():
         }}
     """)
 
-    # Detect/move legacy working-directory DB before deciding whether this is
-    # a fresh installation; otherwise its KDF could be overwritten as new.
+    # Detect/move a legacy working-directory DB before deciding whether this
+    # is a new database; otherwise its KDF could be overwritten as new.
     migrate_old_db_if_any()
-    is_fresh_install = not os.path.exists(DB_FILE)
+    is_new_database = not os.path.exists(DB_FILE)
     init_db()
-    if is_fresh_install:
-        from core.config import KDF_ITERATIONS
-        set_kdf_iterations(KDF_ITERATIONS)
+    if is_new_database:
+        set_kdf_params(default_kdf_params())          # new vaults start on Argon2id
     migrate_decoy_passwords_schema()
     migrate_vault_columns()
+
+    # The DB file is created before the user sets a master password. Treat an
+    # empty, unverified vault as setup-incomplete so closing the app during
+    # first-run setup does not strand the user at a password-entry screen.
+    is_fresh_install = (
+        not has_master_password_verifier()
+        and not fetch_entries_for_backup(fake=False)
+    )
     
     # Auto-purge Recycle Bin entries older than 30 days
     try:
@@ -139,7 +150,7 @@ def main():
         _cutoff = (_now - timedelta(days=29)).isoformat()  # entries with < 1 day left get reset
         _conn = _sqlite3.connect(DB_FILE)
         _c = _conn.cursor()
-        for _tbl in ["entries", "fake_entries"]:
+        for _tbl in ["entries", "entries_aux"]:
             _c.execute(
                 f"UPDATE {_tbl} SET updated_at = ? WHERE is_deleted = 1 AND (updated_at IS NULL OR updated_at <= ?)",
                 (_now.isoformat(), _cutoff)
@@ -187,7 +198,10 @@ def main():
         remaining = get_login_lockout_remaining()
         if remaining:
             target = main_container.centralWidget() or main_container
-            show_toast(target, f"Login temporarily locked. Try again in {remaining}s.", toast_type="error", duration=4000)
+            if hasattr(target, "update_login_lockout"):
+                target.update_login_lockout(remaining)
+            else:
+                show_toast(target, f"Login temporarily locked. Try again in {remaining}s.", toast_type="error", duration=4000)
             return
 
         # =================================================
@@ -196,7 +210,17 @@ def main():
         try:
             # IMPORTANT: Reload salt from DB in case it was just restored
             current_salt = load_salt()
-            key = derive_key(password, current_salt, get_kdf_iterations())
+            kdf_params = get_kdf_params()
+            login_secret = None
+            if kdf_params.get("sk"):
+                login_secret = secretkey.load_local_secret()
+                if not login_secret:
+                    target = main_container.centralWidget() or main_container
+                    login_secret = recover_with_secret_key(
+                        target, "This device does not have a locally saved Secret Key.")
+                    if not login_secret:
+                        return      # cancelled - not counted as a failed attempt
+            key = derive_key(password, current_salt, params=kdf_params, secret=login_secret)
             fernet = build_fernet(key)
 
             # Validate a saved verifier when available. Legacy vaults did not
@@ -227,8 +251,26 @@ def main():
             init_verifier(fernet)
             clear_failed_login_attempts()
             log_event("LOGIN_OK", "Master password accepted")
+            if login_secret:
+                try:
+                    secretkey.save_local_secret(login_secret)   # remember it for next time on this device
+                except Exception:
+                    logger.warning("Could not cache the Secret Key locally")
             # Upgrade legacy decoy records that predate indexed password hashes.
             backfill_decoy_password_hashes(fernet)
+
+            # Silent security upgrade: a legacy PBKDF2 vault is re-keyed to the
+            # memory-hard default while the master password is in hand. Must run
+            # BEFORE anything else captures `fernet` (alert e-mail thread, GUI).
+            fernet, kdf_upgraded = upgrade_kdf_if_needed(
+                password, fernet, DB_FILE, get_kdf_params(), current_salt, log=logger.warning,
+                secret=login_secret)
+            if kdf_upgraded:
+                log_event("KDF_UPGRADED", "Vault upgraded to the memory-hard Argon2id key derivation")
+                try:
+                    auto_export_backup(fernet)        # rolling backup must not stay on the weak KDF
+                except Exception:
+                    logger.warning("Backup refresh after KDF upgrade failed")
             rows = fetch_all_entries(fake=False)
             is_first_run = len(all_rows) == 0
 
@@ -288,19 +330,17 @@ def main():
 
             backfill_vault_columns(fernet, fake=False)
 
-            def _legacy_kdf_notice():
+            def _kdf_upgrade_notice():
                 try:
-                    from core.config import KDF_ITERATIONS as _TARGET
-                    if get_kdf_iterations() < _TARGET and current_vault_gui is not None:
-                        log_event("KDF_LEGACY", "Vault still uses the legacy key-derivation cost")
+                    if kdf_upgraded and current_vault_gui is not None:
                         show_toast(
                             current_vault_gui,
-                            "Security tip: change your master password once (Settings) "
-                            "to upgrade this vault to the stronger key-derivation setting.",
-                            toast_type="warning", duration=8000)
+                            "Security upgrade complete: your vault now uses memory-hard Argon2id key "
+                            "protection. A stolen vault file is far harder to crack.",
+                            toast_type="success", duration=7000)
                 except Exception:
                     pass
-            
+
             if is_first_run:
                 def on_onboarding_complete():
                     nonlocal current_vault_gui
@@ -321,7 +361,20 @@ def main():
                 )
                 current_vault_gui.showMaximized()
                 main_container.hide()
-                QTimer.singleShot(1500, _legacy_kdf_notice)
+                QTimer.singleShot(1500, _kdf_upgrade_notice)
+                def _suggest_secret_key():
+                    try:
+                        if current_vault_gui is not None and current_vault_gui.isVisible():
+                            maybe_suggest_secret_key(current_vault_gui)
+                    except Exception:
+                        logger.warning("Secret Key suggestion skipped", exc_info=True)
+                QTimer.singleShot(3500, _suggest_secret_key)
+            return
+
+        except SecretKeyRequired:
+            target = main_container.centralWidget() or main_container
+            show_error(target, "Secret Key required",
+                      "This vault needs its Secret Key as well as the master password.")
             return
 
         except ValueError:
@@ -332,7 +385,9 @@ def main():
                 lock_secs = max(get_login_lockout_remaining(), LOGIN_LOCKOUT_SECONDS)
                 log_event("LOGIN_LOCKOUT", f"Login locked for {lock_secs}s after repeated failures")
                 show_toast(target, f"Login temporarily locked for {lock_secs} seconds.", toast_type="error", duration=5000)
-                if hasattr(target, 'pw_entry'):
+                if hasattr(target, "update_login_lockout"):
+                    target.update_login_lockout()
+                elif hasattr(target, 'pw_entry'):
                     target.pw_entry.clear()
                     target.pw_entry.setEnabled(False)
                     QTimer.singleShot(lock_secs * 1000, lambda: target.pw_entry.setEnabled(True))
@@ -429,6 +484,18 @@ def main():
                              handle_login(password)
                          except ValueError:
                              show_error(main_container, "Restore Failed", "Incorrect Master Password for this backup.")
+                         except SecretKeyRequired:
+                             sk = recover_with_secret_key(
+                                 main_container, "This cloud backup was protected with a Secret Key.")
+                             if sk:
+                                 try:
+                                     count = restore_from_vault(password, backup_path, secret_key=sk)
+                                     show_info(main_container, "Restore Successful",
+                                               f"Successfully restored {count} entries from cloud! ✅",
+                                               type="success")
+                                     handle_login(password)
+                                 except Exception as e:
+                                     show_error(main_container, "Restore Failed", str(e))
                          except Requires2FAError:
                              # Handle 2FA if backup is protected
                              otp_code = ask_otp(main_container, "2FA Required", "This backup is protected by 2FA.\nEnter code:")

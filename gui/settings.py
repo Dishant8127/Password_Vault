@@ -19,6 +19,8 @@ from core.database import (
 from gui.otp_controller import enable_otp, disable_otp
 from gui.recovery_ui import regenerate_recovery_codes
 from gui.backup_ui import manual_backup, gui_export, gui_import, gui_csv_import
+from gui.secret_key_ui import enable_secret_key_flow
+from core.database import get_kdf_params
 from core.config import CLIPBOARD_CLEAR_SEC, BACKUP_DIR
 
 
@@ -554,8 +556,17 @@ class SettingsScreen(QWidget):
     def refresh(self):
         if not hasattr(self, 'scroll') or not self.scroll.widget():
             return
+        sk_enabled = bool(get_kdf_params().get("sk"))
+        if hasattr(self, 'cards') and sk_enabled != getattr(self, "_sk_enabled", sk_enabled):
+            while self.card_container.count():
+                item = self.card_container.takeAt(0)
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
+            del self.cards
         if not hasattr(self, 'cards'):
             self._build_cards()
+        self._sk_enabled = sk_enabled
         for card in self.cards:
             if hasattr(card, 'refresh'):
                 card.refresh()
@@ -611,6 +622,22 @@ class SettingsScreen(QWidget):
         ))
 
         if not self.fake_mode:
+            sk_enabled = get_kdf_params().get("sk", False)
+            add(card(
+                title="Secret Key",
+                icon="🗝️",
+                description=(
+                    "Enabled - your vault needs this key as well as your password."
+                    if sk_enabled else
+                    "Add a second, offline key so a stolen database or backup alone "
+                    "can never be cracked, even with the right password."
+                ),
+                actions=[] if sk_enabled else [{
+                    "text": "Add a Secret Key",
+                    "cmd": lambda: enable_secret_key_flow(self.controller),
+                    "type": "primary"
+                }]
+            ))
             add(card(
                 title="Two-Factor Authentication",
                 icon="🔐",
@@ -658,38 +685,39 @@ class SettingsScreen(QWidget):
         # ── ☁️ Backup & Data ──────────────────────────────────────
         sl.addWidget(_section_header("☁️  Backup & Data", self.theme_colors))
         is_cloud = "OneDrive" in BACKUP_DIR
-        add(card(
-            title="Vault Backup",
-            icon="☁️",
-            description="Create a local or cloud backup of your encrypted vault.",
-            status="Cloud Enabled" if is_cloud else "Local Only",
-            status_type="success" if is_cloud else "warning",
-            actions=[{
-                "text": "Backup Now",
-                "cmd": lambda: manual_backup(self.root_window, self.fernet),
-                "type": "primary"
-            }]
-        ))
-        add(card(
-            title="Export Vault",
-            icon="📤",
-            description="Export your vault data to a portable encrypted file.",
-            actions=[{
-                "text": "Export",
-                "cmd": lambda: gui_export(self.root_window, self.fernet),
-                "type": "secondary"
-            }]
-        ))
-        add(card(
-            title="Import Vault",
-            icon="📥",
-            description="Restore vault data from a previously exported file.",
-            actions=[{
-                "text": "Import",
-                "cmd": lambda: gui_import(self.root_window, self.fernet),
-                "type": "secondary"
-            }]
-        ))
+        if not self.fake_mode:      # a decoy session must never touch real backups
+            add(card(
+                title="Vault Backup",
+                icon="☁️",
+                description="Create a local or cloud backup of your encrypted vault.",
+                status="Cloud Enabled" if is_cloud else "Local Only",
+                status_type="success" if is_cloud else "warning",
+                actions=[{
+                    "text": "Backup Now",
+                    "cmd": lambda: manual_backup(self.root_window, self.fernet),
+                    "type": "primary"
+                }]
+            ))
+            add(card(
+                title="Export Vault",
+                icon="📤",
+                description="Export your vault data to a portable encrypted file.",
+                actions=[{
+                    "text": "Export",
+                    "cmd": lambda: gui_export(self.root_window, self.fernet, self.controller),
+                    "type": "secondary"
+                }]
+            ))
+            add(card(
+                title="Import Vault",
+                icon="📥",
+                description="Restore vault data from a previously exported file.",
+                actions=[{
+                    "text": "Import",
+                    "cmd": lambda: gui_import(self.root_window, self.fernet, self.controller),
+                    "type": "secondary"
+                }]
+            ))
         add(card(
             title="Import from Browser / Bitwarden",
             icon="🌐",

@@ -746,8 +746,8 @@ class AddEditDialog(QDialog):
 
 
 class DecoySettingsDialog:
-    def __init__(self, parent, decoy_passwords):
-        self.decoy_passwords = decoy_passwords[:]
+    def __init__(self, parent, auth_aux):
+        self.auth_aux = auth_aux[:]
         self.result = None
         
         self.dialog = ModernDialog(parent, "Decoy Password Settings", width=720, height=580)
@@ -856,7 +856,7 @@ class DecoySettingsDialog:
         card_bg = "#2a2a2a" if is_dark else "#f4f5f7"
         card_border = "#444444" if is_dark else "#d0d3d8"
         
-        for idx, pw in enumerate(self.decoy_passwords):
+        for idx, pw in enumerate(self.auth_aux):
             card = QFrame()
             card.setStyleSheet(f"background-color: {card_bg}; border: 1px solid {card_border}; border-radius: 4px;")
             card_layout = QHBoxLayout(card)
@@ -890,7 +890,7 @@ class DecoySettingsDialog:
         # Dynamically resize the scroll area based on item count
         item_height = 52  # approx height per card row (px)
         spacing = 8       # scroll_layout spacing
-        n = len(self.decoy_passwords)
+        n = len(self.auth_aux)
         if n == 0:
             dynamic_h = 60
         else:
@@ -907,14 +907,14 @@ class DecoySettingsDialog:
             ok_label="Add Password"
         )
         if not pw: return
-        if pw in self.decoy_passwords:
+        if pw in self.auth_aux:
             show_toast(self.dialog, "❌ Duplicate password", "error")
             return
-        self.decoy_passwords.append(pw)
+        self.auth_aux.append(pw)
         self._refresh_list()
 
     def remove_pw(self, idx):
-        self.decoy_passwords.pop(idx)
+        self.auth_aux.pop(idx)
         self._refresh_list()
 
     def toggle_save_btn(self):
@@ -934,7 +934,7 @@ class DecoySettingsDialog:
         if not self.var_understand.isChecked():
             show_toast(self.dialog, "⚠️ Please tick the checkbox first before saving", "warning")
             return
-        self.result = self.decoy_passwords
+        self.result = self.auth_aux
         self.dialog.accept()
         
     def _cancel(self):

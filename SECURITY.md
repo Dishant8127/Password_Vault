@@ -50,3 +50,56 @@ Direct runtime/build dependencies are declared in `requirements.txt`, with hashe
 - **TOTP codes can be reused inside their validity window** (no used-step tracking).
 - **Old backups keep working with the old password.** Delete them (including cloud version history) if a password was exposed.
 - `anti_debug()` only checks `sys.gettrace()` and is not a security boundary; Python cannot guarantee key zeroization in memory.
+
+
+## Round 3 – Secret Key (optional, off by default)
+
+The single biggest remaining risk after rounds 1-2 was that a stolen `vault.db` or backup file
+could still be attacked offline with nothing but the master password. Settings → Security →
+**Add a Secret Key** now lets you mix in a second, random 128-bit value:
+
+    vault_key = HKDF(salt = Secret Key, ikm = Argon2id(master password, salt))
+
+- The Secret Key is **never written to the database or to any backup file**. An attacker who
+  only has those files cannot even start a password-guessing attack once it is enabled.
+- It is shown to you exactly once (the Emergency Kit screen) and is otherwise kept in a small
+  local file protected with Windows DPAPI (tied to your Windows account), so day-to-day unlocks
+  still need only your master password.
+- On a new PC, after a Windows reinstall, or if that local file is deleted, the app asks for the
+  Emergency Kit key once and then re-caches it on that device.
+- Enabling it, and every later master-password change, re-encrypts the whole vault in one
+  database transaction; any failure rolls back and nothing is left half-changed.
+- Backup headers record whether a Secret Key is required (`"kdf":{"sk":1,...}`); a tampered
+  header that strips this flag does not help an attacker, because the wrong key still fails to
+  decrypt the ciphertext.
+
+**This is irreversible without the kit.** Losing the Emergency Kit key *and* every device that
+has it cached means the vault can never be opened again - not even by its owner. There is
+intentionally no "forgot my Secret Key" recovery path, because any such path would itself be
+something an attacker with the stolen file could use.
+
+`tests/test_secret_key.py` covers formatting/checksum, local storage, KDF mixing, atomic
+enable/rotation (including a forced-failure rollback test), and backup round-trips - including a
+direct test that a stolen backup file plus the correct password is refused without the key.
+
+
+## Round 4
+
+- **TOTP replay protection.** Each authenticator code is accepted once; re-entering it (or an older
+  one) inside its ~90 s window is refused. The last accepted 30-second step is stored in the vault
+  and reset when 2FA is enabled or disabled. Applies to unlock, sensitive-action prompts, SMTP
+  settings and "disable 2FA". Not applied to one-off backup-file 2FA checks (foreign secret).
+- **Secret Key suggestion.** After login the app suggests the Secret Key (first login, then at most
+  once a week if you choose "Remind me later"), and enabling 2FA offers it immediately, because the
+  Secret Key is what protects a stolen database; 2FA on its own is an access gate.
+- **Old-backup cleanup.** After a master-password change or enabling the Secret Key the app lists
+  other `.vault` files that are still protected only by the previous key and offers to delete them.
+  Cloud version history (e.g. OneDrive) must still be cleared by you.
+- **Neutral decoy table names** (`entries_aux`, `auth_aux`, `access_aux`; existing databases are
+  migrated automatically). This only removes obvious labels; the decoy feature is still detectable
+  by anyone who studies the schema. The encrypted backup file format is unchanged.
+
+### Why 2FA cannot be made "cryptographic" with TOTP alone
+A TOTP code is a 6-digit value that changes every 30 seconds and the shared secret is stored inside
+the vault it would have to protect, so it cannot be key material. A factor that really protects a
+stolen file must live outside the file; that is exactly what the Secret Key is.

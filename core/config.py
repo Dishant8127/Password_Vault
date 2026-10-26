@@ -16,6 +16,17 @@ KDF_ITERATIONS = 600_000
 LEGACY_KDF_ITERATIONS = 200_000
 MIN_KDF_ITERATIONS = 100_000
 MAX_KDF_ITERATIONS = 2_000_000
+# ---- Memory-hard KDF (Argon2id) -- default for every NEW or UPGRADED vault ----
+# 64 MiB x 3 passes x 4 lanes: roughly 0.2-0.5 s per unlock on a laptop, but an
+# attacker holding a stolen vault.db pays that memory cost for EVERY guess, which
+# removes the cheap GPU/ASIC speed-up that PBKDF2 allows.
+ARGON2_MEMORY_KIB = 65_536
+ARGON2_ITERATIONS = 3
+ARGON2_LANES = 4
+ARGON2_MIN_MEMORY_KIB = 19_456       # OWASP minimum; lower values are refused
+ARGON2_MAX_MEMORY_KIB = 1_048_576    # 1 GiB cap so a tampered header cannot exhaust RAM
+ARGON2_MAX_ITERATIONS = 10
+ARGON2_MAX_LANES = 16
 SALT_KEY = "kdf_salt"             
 
 # ---- Password / Clipboard ----
@@ -114,9 +125,9 @@ def detect_onedrive_path():
 _ONE_DRIVE = detect_onedrive_path()
 
 if _ONE_DRIVE:
-    BACKUP_DIR = os.path.join(_ONE_DRIVE, "Password_vault_backups")
+    BACKUP_DIR = os.path.join(_ONE_DRIVE, "simple_vault_backups")
 else:
-    BACKUP_DIR = os.path.join(str(Path.home()), "Password_vault_backups")
+    BACKUP_DIR = os.path.join(str(Path.home()), "simple_vault_backups")
 
 os.makedirs(BACKUP_DIR, exist_ok=True)
 
@@ -138,7 +149,7 @@ def get_app_dir():
     else:
         base = home / ".local" / "share"
 
-    d = base / "password_vault"
+    d = base / "simple_vault"
     d.mkdir(parents=True, exist_ok=True)
     return d
 

@@ -34,7 +34,9 @@ def build_decoy_fernet(label: str, salt: bytes):
     """
     key_material = f"DECOY_VAULT::{label}"
     key = derive_key(key_material, salt, LEGACY_KDF_ITERATIONS)
-    return build_fernet(key)
+    f = build_fernet(key)
+    f._pv_decoy = True          # backup/export code refuses to run with this key
+    return f
 
 
 
@@ -50,7 +52,7 @@ def reset_fake_vault(fernet):
     """
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    c.execute("DELETE FROM fake_entries")
+    c.execute("DELETE FROM entries_aux")
     conn.commit()
     conn.close()
 
@@ -74,7 +76,7 @@ def log_decoy_access(source="login"):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
-        "INSERT INTO decoy_access_log (used_password, timestamp_utc, source) VALUES (NULL, ?, ?)",
+        "INSERT INTO access_aux (used_password, timestamp_utc, source) VALUES (NULL, ?, ?)",
         (datetime.utcnow().isoformat() + "Z", source)
     )
     conn.commit()

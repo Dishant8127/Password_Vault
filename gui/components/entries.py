@@ -1,5 +1,5 @@
 from PyQt6.QtWidgets import QLineEdit
-from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor, QPalette
 
 class PlaceholderEntry(QLineEdit):
     """
@@ -32,8 +32,11 @@ class NativePlaceholderEntry(QLineEdit):
             except AttributeError:
                 pass
                 
-        # Set placeholder color via stylesheet if needed
-        # QLineEdit::placeholder { color: color; }
+        # Qt stylesheets do not support QLineEdit::placeholder. Set the
+        # placeholder color through the palette instead, which Qt supports.
+        palette = self.palette()
+        palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(color))
+        self.setPalette(palette)
         
         # Apply standard styles
         bg = kwargs.get('bg', '#ffffff')
@@ -47,9 +50,6 @@ class NativePlaceholderEntry(QLineEdit):
                 color: {fg};
                 border: 1px solid {border};
                 padding: 4px;
-            }}
-            QLineEdit::placeholder {{
-                color: {color};
             }}
         """)
         

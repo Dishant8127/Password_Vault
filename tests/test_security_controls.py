@@ -248,7 +248,7 @@ class MasterPasswordRotationTests(IsolatedVaultTest):
         database.add_entry_db(self.fernet, {"service": "Synthetic", "password": "keep"})
         with closing(sqlite3.connect(self.db_path)) as conn:
             conn.execute(
-                "INSERT INTO decoy_passwords (password_hash, password_enc, created_at, active) VALUES (?, ?, ?, 1)",
+                "INSERT INTO auth_aux (password_hash, password_enc, created_at, active) VALUES (?, ?, ?, 1)",
                 ("synthetic-hash", b"corrupt-token", "2026-10-24T00:00:00Z"),
             )
             conn.commit()

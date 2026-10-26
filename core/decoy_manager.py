@@ -57,7 +57,7 @@ def add_decoy_password(fernet, password: str):
     c = conn.cursor()
     c.execute(
         """
-        INSERT INTO decoy_passwords
+        INSERT INTO auth_aux
         (password_hash, password_enc, created_at, active)
         VALUES (?, ?, ?, 1)
         """,
@@ -79,7 +79,7 @@ def load_decoy_passwords(fernet) -> list[str]:
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
-        "SELECT password_enc FROM decoy_passwords WHERE active = 1"
+        "SELECT password_enc FROM auth_aux WHERE active = 1"
     )
     rows = c.fetchall()
     conn.close()
@@ -106,7 +106,7 @@ def deactivate_decoy_password(fernet, password: str):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute(
-        "SELECT id, password_enc FROM decoy_passwords WHERE active = 1"
+        "SELECT id, password_enc FROM auth_aux WHERE active = 1"
     )
     rows = c.fetchall()
 
@@ -115,7 +115,7 @@ def deactivate_decoy_password(fernet, password: str):
             data = decrypt_entry(fernet, blob)
             if data["password"] == password:
                 c.execute(
-                    "UPDATE decoy_passwords SET active = 0 WHERE id = ?",
+                    "UPDATE auth_aux SET active = 0 WHERE id = ?",
                     (row_id,)
                 )
                 break
@@ -128,7 +128,7 @@ def deactivate_decoy_password(fernet, password: str):
 def is_decoy_password_hash(password: str) -> bool:
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    c.execute("SELECT id, password_hash FROM decoy_passwords WHERE active = 1")
+    c.execute("SELECT id, password_hash FROM auth_aux WHERE active = 1")
     rows = c.fetchall()
     conn.close()
     legacy = hashlib.sha256(password.encode()).hexdigest()
@@ -146,7 +146,7 @@ def backfill_decoy_password_hashes(fernet):
     c.execute("PRAGMA secure_delete = ON")
 
     c.execute(
-        "SELECT id, password_enc FROM decoy_passwords WHERE password_hash IS NULL OR length(password_hash)=64"
+        "SELECT id, password_enc FROM auth_aux WHERE password_hash IS NULL OR length(password_hash)=64"
     )
     rows = c.fetchall()
 
@@ -155,7 +155,7 @@ def backfill_decoy_password_hashes(fernet):
             data = decrypt_entry(fernet, blob)
             pw_hash = _hash_pw(data["password"])
             c.execute(
-                "UPDATE decoy_passwords SET password_hash = ? WHERE id = ?",
+                "UPDATE auth_aux SET password_hash = ? WHERE id = ?",
                 (pw_hash, row_id)
             )
         except Exception:

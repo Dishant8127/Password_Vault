@@ -14,6 +14,8 @@ from gui.vault_actions import refresh_list
 from gui.toast import show_toast
 from gui.auth_controller import verify_user_identity
 from gui.modern_dialogs import ModernOTPDialog, ask_string, ask_yesno
+from gui.secret_key_ui import recover_with_secret_key
+from core.crypto import SecretKeyRequired
 
 # -----------------------------------------------------
 # BACKUP / RESTORE
@@ -25,7 +27,7 @@ def manual_backup(root_window, fernet):
         
         backup_msg = "Backup saved to OneDrive"
         if "OneDrive" not in BACKUP_DIR:
-            backup_msg = f"Backup saved: {BACKUP_DIR.split('/')[-1]}"
+            backup_msg = "Backup saved"
         
         show_toast(
             root_window,
@@ -37,12 +39,21 @@ def manual_backup(root_window, fernet):
     except Exception as e:
         show_toast(
             root_window,
-            f"❌ Backup failed: {str(e)[:50]}",
+            "❌ Backup failed. Check that the backup folder is writable.",
             "warning",
             duration=4000
         )
 
-def gui_export(root_window, fernet):
+def _reauth(controller, action):
+    """Master password (+ 2FA when enabled) before anything leaves or enters the vault."""
+    if controller is None:
+        return True
+    return verify_user_identity(controller, action)
+
+
+def gui_export(root_window, fernet, controller=None):
+    if not _reauth(controller, "export your vault"):
+        return
     out, _ = QFileDialog.getSaveFileName(
         root_window,
         "Export Encrypted Vault",
@@ -73,6 +84,8 @@ def gui_export(root_window, fernet):
         )
 
 def gui_import(root_window, fernet, controller=None):
+    if not _reauth(controller, "import a vault file"):
+        return
     infile, _ = QFileDialog.getOpenFileName(
         root_window,
         "Import Encrypted Vault",
@@ -106,9 +119,10 @@ def gui_import(root_window, fernet, controller=None):
         accent_type="info"
     )
 
+    secret_key = None
     try:
         count, skipped = import_encrypted_file(fernet, infile, backup_password=backup_password,
-                                               restore_settings=restore_settings)
+                                               restore_settings=restore_settings, secret_key=secret_key)
         
         if controller:
             controller.data_stale = True
@@ -179,6 +193,27 @@ def gui_import(root_window, fernet, controller=None):
                 duration=4000
             )
             
+    except SecretKeyRequired:
+        secret_key = recover_with_secret_key(root_window, "This backup was protected with a Secret Key.")
+        if not secret_key:
+            return
+        try:
+            count, skipped = import_encrypted_file(fernet, infile, backup_password=backup_password,
+                                                   restore_settings=restore_settings, secret_key=secret_key)
+            if controller:
+                controller.data_stale = True
+                refresh_list(controller)
+            try:
+                auto_export_backup(fernet)
+                rotate_backups(BACKUP_DIR, BACKUP_KEEP)
+            except Exception:
+                pass
+            msg = f"✅ Imported {count} new entries"
+            if skipped:
+                msg += f" · {skipped} already in your vault"
+            show_toast(root_window, msg, "success", duration=4000)
+        except Exception as e:
+            show_toast(root_window, f"❌ Import failed: {str(e)[:50]}", "warning", duration=4000)
     except ValueError:
         show_toast(
             root_window,
@@ -197,6 +232,8 @@ def gui_import(root_window, fernet, controller=None):
 
 def gui_csv_import(root_window, fernet, controller=None):
     """Import from Chrome / Firefox / Bitwarden CSV export."""
+    if not _reauth(controller, "import passwords"):
+        return
     infile, _ = QFileDialog.getOpenFileName(
         root_window,
         "Import from Browser / Bitwarden",

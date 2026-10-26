@@ -256,7 +256,7 @@ def edit_selected(controller):
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    table = "fake_entries" if getattr(controller, 'fake_mode', False) else "entries"
+    table = "entries_aux" if getattr(controller, 'fake_mode', False) else "entries"
     c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
     blob = c.fetchone()[0]
     conn.close()
@@ -363,7 +363,7 @@ def delete_selected(controller):
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    table = "fake_entries" if getattr(controller, 'fake_mode', False) else "entries"
+    table = "entries_aux" if getattr(controller, 'fake_mode', False) else "entries"
     c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
     row = c.fetchone()
     conn.close()
@@ -733,7 +733,7 @@ def view_selected(controller):
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    table = "fake_entries" if getattr(controller, "fake_mode", False) else "entries"
+    table = "entries_aux" if getattr(controller, "fake_mode", False) else "entries"
     c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
     row = c.fetchone()
     conn.close()
@@ -770,7 +770,7 @@ def copy_password_selected(controller):
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    table = "fake_entries" if getattr(controller, 'fake_mode', False) else "entries"
+    table = "entries_aux" if getattr(controller, 'fake_mode', False) else "entries"
     c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
     blob = c.fetchone()[0]
     conn.close()

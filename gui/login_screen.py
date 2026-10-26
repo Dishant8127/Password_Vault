@@ -202,7 +202,11 @@ class ModernLoginScreen(QWidget):
             self.icon_logo = None
 
         self._create_ui()
+        self.lockout_timer = QTimer(self)
+        self.lockout_timer.setInterval(1000)
+        self.lockout_timer.timeout.connect(self.update_login_lockout)
         self._animate_fade_in()
+        QTimer.singleShot(0, self.update_login_lockout)
         QTimer.singleShot(300, self.pw_entry.setFocus)
 
     def _create_ui(self):
@@ -285,6 +289,7 @@ class ModernLoginScreen(QWidget):
             entry_border_normal = "rgba(100,100,200,0.5)"
         else:
             entry_border_normal = "rgba(0,229,255,0.2)"
+        self._entry_bg = entry_bg
 
         self.entry_frame = QFrame()
         self.entry_frame.setMinimumHeight(56)
@@ -328,16 +333,50 @@ class ModernLoginScreen(QWidget):
         self.pw_entry.installEventFilter(self)
 
         self.confirm_entry = None
+        self.confirm_frame = None
+        self.confirm_toggle = None
         if self.is_fresh_install and not self.has_backup:
-            self.confirm_entry = QLineEdit()
+            card_layout.addSpacing(10)
+            self.confirm_frame = QFrame()
+            self.confirm_frame.setMinimumHeight(56)
+            self.confirm_frame.setStyleSheet(f"""
+                QFrame {{
+                    background-color: {entry_bg};
+                    border: 1.5px solid {entry_border_normal};
+                    border-radius: 28px;
+                }}
+            """)
+            confirm_layout = QHBoxLayout(self.confirm_frame)
+            confirm_layout.setContentsMargins(20, 6, 12, 6)
+            confirm_layout.setSpacing(8)
+
+            self.confirm_entry = QLineEdit(self.confirm_frame)
             self.confirm_entry.setEchoMode(QLineEdit.EchoMode.Password)
             self.confirm_entry.setPlaceholderText("Confirm Master Password")
-            self.confirm_entry.setMinimumHeight(48)
-            self.confirm_entry.setStyleSheet(
-                f"QLineEdit {{ background: {entry_bg}; color: {self.theme_colors['entry_fg']}; "
-                "border: 1px solid #777; border-radius: 20px; padding: 8px 18px; }}"
+            self.confirm_entry.setFont(QFont("Segoe UI", 12))
+            self.confirm_entry.setStyleSheet(f"""
+                QLineEdit {{
+                    background-color: transparent;
+                    color: {self.theme_colors['entry_fg']};
+                    border: none;
+                    padding: 0;
+                }}
+            """)
+            self.confirm_entry.installEventFilter(self)
+            confirm_layout.addWidget(self.confirm_entry, 1)
+
+            self._confirm_showing = False
+            self.confirm_toggle = QPushButton("👁")
+            self.confirm_toggle.setFont(QFont("Segoe UI Emoji", 15))
+            self.confirm_toggle.setFixedSize(40, 40)
+            self.confirm_toggle.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+            self.confirm_toggle.setStyleSheet(
+                f"background: transparent; color: {self.theme_colors['fg']}; border: none;"
             )
-            card_layout.addWidget(self.confirm_entry)
+            self.confirm_toggle.clicked.connect(self._toggle_confirm_password)
+            confirm_layout.addWidget(self.confirm_toggle)
+
+            card_layout.addWidget(self.confirm_frame)
             self.confirm_entry.returnPressed.connect(self._handle_login)
 
         # ── Status / Caps warning ─────────────────────────────────
@@ -346,6 +385,13 @@ class ModernLoginScreen(QWidget):
         self.status_label.setStyleSheet("color: #e74c3c; border: none; background: transparent;")
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         card_layout.addWidget(self.status_label)
+
+        self.lockout_label = QLabel("")
+        self.lockout_label.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        self.lockout_label.setStyleSheet("color: #f59e0b; border: none; background: transparent;")
+        self.lockout_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lockout_label.hide()
+        card_layout.addWidget(self.lockout_label)
 
         self.caps_warning = QLabel("⚠️ CAPS LOCK IS ON")
         self.caps_warning.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
@@ -372,6 +418,7 @@ class ModernLoginScreen(QWidget):
             width=420,
             height=52
         )
+        self._default_login_btn_text = btn_text
         try:
             from core.app_context import get_resource_path
             from PyQt6.QtCore import QSize
@@ -526,26 +573,29 @@ class ModernLoginScreen(QWidget):
         painter.end()
 
     def eventFilter(self, obj, event):
-        if obj == self.pw_entry:
+        if obj == self.pw_entry or obj == self.confirm_entry:
+            frame = self.entry_frame if obj == self.pw_entry else self.confirm_frame
             if event.type() == event.Type.FocusIn:
-                self.entry_frame.setStyleSheet(f"""
+                frame.setStyleSheet(f"""
                     QFrame {{
-                        background-color: {self.theme_colors['entry_bg']};
+                        background-color: {self._entry_bg};
                         border: 2px solid #00E5FF;
                         border-radius: 28px;
                     }}
                 """)
-                self._check_caps_lock()
+                if obj == self.pw_entry:
+                    self._check_caps_lock()
             elif event.type() == event.Type.FocusOut:
-                self.entry_frame.setStyleSheet(f"""
+                frame.setStyleSheet(f"""
                     QFrame {{
-                        background-color: {self.theme_colors['entry_bg']};
+                        background-color: {self._entry_bg};
                         border: 1.5px solid {self._entry_border_normal};
                         border-radius: 28px;
                     }}
                 """)
-                self._check_caps_lock()
-            elif event.type() in (event.Type.KeyPress, event.Type.KeyRelease):
+                if obj == self.pw_entry:
+                    self._check_caps_lock()
+            elif obj == self.pw_entry and event.type() in (event.Type.KeyPress, event.Type.KeyRelease):
                 self._check_caps_lock()
         return super().eventFilter(obj, event)
 
@@ -575,6 +625,18 @@ class ModernLoginScreen(QWidget):
             self.toggle_btn.setText("🙈")
         self._showing = not self._showing
 
+    def _toggle_confirm_password(self):
+        if self.confirm_entry is None:
+            return
+        self._confirm_showing = not self._confirm_showing
+        self.confirm_entry.setEchoMode(
+            QLineEdit.EchoMode.Normal if self._confirm_showing else QLineEdit.EchoMode.Password
+        )
+        self.confirm_toggle.setText("🙈" if self._confirm_showing else "👁")
+        self.confirm_toggle.setStyleSheet(
+            f"background: transparent; color: {self.theme_colors['fg']}; border: none;"
+        )
+
     def _animate_fade_in(self):
         self.fade_anim = QPropertyAnimation(self.card_effect, b"opacity")
         self.fade_anim.setDuration(500)
@@ -582,6 +644,43 @@ class ModernLoginScreen(QWidget):
         self.fade_anim.setEndValue(1.0)
         self.fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.fade_anim.start()
+
+    def update_login_lockout(self, remaining=None):
+        """Show persistent login lockout time and re-enable the form at expiry."""
+        from core.database import get_login_lockout_remaining
+
+        was_locked = getattr(self, "_login_locked", False)
+        seconds_left = get_login_lockout_remaining() if remaining is None else max(0, int(remaining))
+        locked = seconds_left > 0
+        self._login_locked = locked
+        self.pw_entry.setEnabled(not locked)
+        self.login_btn.setEnabled(not locked)
+        if self.confirm_entry is not None:
+            self.confirm_entry.setEnabled(not locked)
+        if self.confirm_toggle is not None:
+            self.confirm_toggle.setEnabled(not locked)
+
+        if locked:
+            if not was_locked:
+                self.pw_entry.clear()
+                if self.confirm_entry is not None:
+                    self.confirm_entry.clear()
+            minutes, seconds = divmod(seconds_left, 60)
+            self.lockout_label.setText(
+                f"Too many incorrect passwords. Try again in {minutes:02d}:{seconds:02d}."
+            )
+            self.lockout_label.show()
+            self.login_btn.setText(f"Try again in {minutes:02d}:{seconds:02d}")
+            if not self.lockout_timer.isActive():
+                self.lockout_timer.start()
+        else:
+            if self.lockout_timer.isActive():
+                self.lockout_timer.stop()
+            self.lockout_label.clear()
+            self.lockout_label.hide()
+            self.login_btn.setText(self._default_login_btn_text)
+            if was_locked:
+                self.pw_entry.setFocus()
 
     def shake_error(self):
         self.entry_frame.setStyleSheet(f"""
@@ -606,15 +705,15 @@ class ModernLoginScreen(QWidget):
     def _handle_login(self):
         password = self.pw_entry.text()
         if self.confirm_entry is not None:
+            if password != self.confirm_entry.text():
+                self.status_label.setText("Passwords do not match. Please enter the same password in both fields.")
+                self.confirm_entry.setFocus()
+                return
             from core.utils import is_master_password_acceptable
             if not is_master_password_acceptable(password):
                 self.status_label.setText(
                     "Use a varied 12+ character password or a varied 20+ character passphrase."
                 )
-                return
-            if password != self.confirm_entry.text():
-                self.status_label.setText("The passwords do not match.")
-                self.confirm_entry.setFocus()
                 return
         if password:
             self.on_success(password)
@@ -630,6 +729,8 @@ class ModernLoginScreen(QWidget):
     def _handle_manual_restore(self):
         from PyQt6.QtWidgets import QFileDialog
         from core.backup import restore_from_vault, Requires2FAError
+        from core.crypto import SecretKeyRequired
+        from gui.secret_key_ui import recover_with_secret_key
         from core.database import fetch_entries_for_backup
         from gui.modern_dialogs import show_info, show_error, ask_otp, ask_yesno
         from core.config import BACKUP_DIR
@@ -669,6 +770,15 @@ class ModernLoginScreen(QWidget):
                 self.on_success(password)
             except ValueError:
                 show_error(self, "Restore Failed", "Incorrect Master Password for this backup.")
+            except SecretKeyRequired:
+                sk = recover_with_secret_key(self, "This backup was protected with a Secret Key.")
+                if sk:
+                    try:
+                        count = restore_from_vault(password, file_path, clear_existing=clear_existing, secret_key=sk)
+                        show_info(self, "Restore Successful", f"Successfully restored {count} entries! ✅", type="success")
+                        self.on_success(password)
+                    except Exception as e:
+                        show_error(self, "Restore Failed", str(e))
             except Requires2FAError:
                 otp_code = ask_otp(self, "2FA Required", "This backup is protected by 2FA.\nEnter code:")
                 if otp_code:

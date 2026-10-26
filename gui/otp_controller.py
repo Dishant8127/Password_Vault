@@ -22,6 +22,10 @@ from core.database import (
     delete_security_key,
     save_recovery_codes,
     get_user_name,
+    verify_and_track_otp,
+    clear_otp_last_step,
+    increment_failed_otp_attempts,
+    clear_failed_otp_attempts,
 )
 
 from core.recovery_pdf import export_recovery_codes_pdf
@@ -200,6 +204,7 @@ def enable_otp(root_window, fernet, controller=None):
 
     enc = encrypt_entry(fernet, {"otp_secret": secret})
     save_security_value("otp_secret", enc)
+    clear_otp_last_step()                      # fresh secret -> fresh replay window
     if controller:
         controller.otp_enabled = True
 
@@ -218,6 +223,14 @@ def enable_otp(root_window, fernet, controller=None):
     
     prompt_save_recovery_codes(controller if controller else root_window, codes)
     show_toast(root_window, "✅ Two-factor authentication enabled", "success", duration=3000)
+
+    # 2FA is an access gate; only the Secret Key stops a stolen database from being opened.
+    if controller is not None:
+        try:
+            from gui.secret_key_ui import maybe_suggest_secret_key
+            maybe_suggest_secret_key(controller, force=True)
+        except Exception:
+            pass
 
 
 # =====================================================
@@ -296,7 +309,7 @@ def disable_otp(root_window, fernet=None, controller=None):
         return
 
     is_recovery_login = getattr(controller, 'used_recovery_login', False)
-        
+
     if not is_recovery_login:
         secret = None
         try:
@@ -316,18 +329,22 @@ def disable_otp(root_window, fernet=None, controller=None):
             if otp_input is None:
                 return  
 
-            if not verify_otp(secret, otp_input):
+            if not verify_and_track_otp(secret, otp_input):
+                increment_failed_otp_attempts()          # same throttle as the login prompt
                 show_error(
                     root_window,
                     "Denied",
                     "Invalid OTP. Please try again."
                 )
                 return
+            clear_failed_otp_attempts()
 
     # =================================================
     # 4. DISABLE OTP
     # =================================================
     delete_security_key("otp_secret")
+    clear_otp_last_step()
+    save_recovery_codes([])                  # unused recovery codes die with 2FA
     if controller:
         controller.used_recovery_login = False
         controller.otp_enabled = False

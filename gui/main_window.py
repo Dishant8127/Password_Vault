@@ -158,9 +158,13 @@ class VaultGUI(QMainWindow):
         self.show_dashboard()
 
     def _verify_otp_for_access(self):
-        from core.database import is_otp_enabled, load_security_value, verify_and_consume_recovery_code, count_recovery_codes
+        from core.database import (
+            is_otp_enabled, load_security_value, verify_and_consume_recovery_code,
+            count_recovery_codes, increment_failed_otp_attempts,
+            clear_failed_otp_attempts,
+        )
         from core.crypto import decrypt_entry
-        from core.otp import verify_otp
+        from core.database import verify_and_track_otp
         from gui.modern_dialogs import ModernOTPDialog
 
         
@@ -192,6 +196,7 @@ class VaultGUI(QMainWindow):
             
             if "-" in otp:
                 if verify_and_consume_recovery_code(otp):
+                    clear_failed_otp_attempts()
                     self.used_recovery_login = True
                     if count_recovery_codes() == 0:
                         auto_regenerate_recovery_codes(self)
@@ -199,13 +204,16 @@ class VaultGUI(QMainWindow):
                     reset_idle_timer(self)
                     return True
                 else:
+                    increment_failed_otp_attempts()
                     show_toast(self, "❌ Invalid or already-used recovery code", "warning", duration=3000)
                     return False
             
-            if not verify_otp(otp_secret, otp):
+            if not verify_and_track_otp(otp_secret, otp):
+                increment_failed_otp_attempts()
                 show_toast(self, "❌ Invalid OTP", "warning", duration=3000)
                 return False
             
+            clear_failed_otp_attempts()
             self.used_recovery_login = False
             self.otp_verified_in_session = True
             reset_idle_timer(self)

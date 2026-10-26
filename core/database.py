@@ -15,7 +15,8 @@ from core.config import (DB_FILE, SALT_KEY, APP_DIR, LEGACY_KDF_ITERATIONS,
                          KDF_ITERATIONS, MIN_KDF_ITERATIONS, MAX_KDF_ITERATIONS,
                          MAX_WRONG_ATTEMPTS, LOGIN_LOCKOUT_SECONDS,
                          MAX_OTP_ATTEMPTS, OTP_LOCKOUT_SECONDS, MAX_LOGIN_LOCKOUT_SECONDS)
-from core.crypto import encrypt_entry, decrypt_entry
+from core.crypto import (encrypt_entry, decrypt_entry, default_kdf_params, pbkdf2_params,
+                         dump_kdf_params, load_kdf_params)
 import hashlib
 import hmac
 import base64 as _b64
@@ -110,7 +111,7 @@ def migrate_vault_columns():
         conn = sqlite3.connect(DB_FILE)
         c = conn.cursor()
         
-        for table in ["entries", "fake_entries"]:
+        for table in ["entries", "entries_aux"]:
             # Check for existing columns
             c.execute(f"PRAGMA table_info({table})")
             columns = [col[1] for col in c.fetchall()]
@@ -128,7 +129,7 @@ def migrate_vault_columns():
 def backfill_vault_columns(fernet, fake: bool = False):
     """Remove service/category/favorite values left in plaintext by old releases."""
     try:
-        table = "fake_entries" if fake else "entries"
+        table = "entries_aux" if fake else "entries"
         
         conn = sqlite3.connect(DB_FILE)
         c = conn.cursor()
@@ -147,6 +148,16 @@ def backfill_vault_columns(fernet, fake: bool = False):
 # 🗄️ INITIALIZE DATABASE
 # =========================================================
 
+def _migrate_decoy_table_names(conn):
+    """Older databases used descriptive table names; give them neutral ones."""
+    legacy = {"fake_entries": "entries_aux", "decoy_passwords": "auth_aux",
+              "decoy_access_log": "access_aux"}
+    existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for old, new in legacy.items():
+        if old in existing and new not in existing:
+            conn.execute(f"ALTER TABLE {old} RENAME TO {new}")
+
+
 def init_db():
     """
     Initialize DB.
@@ -160,6 +171,7 @@ def init_db():
     first = not os.path.exists(DB_FILE)
 
     conn = sqlite3.connect(DB_FILE)
+    _migrate_decoy_table_names(conn)
     c = conn.cursor()
 
     c.execute("""
@@ -182,7 +194,7 @@ def init_db():
     """)
 
     c.execute("""
-        CREATE TABLE IF NOT EXISTS fake_entries (
+        CREATE TABLE IF NOT EXISTS entries_aux (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             service TEXT,
             data BLOB,
@@ -217,7 +229,7 @@ def init_db():
               (str(LEGACY_KDF_ITERATIONS),))
     
     c.execute("""
-        CREATE TABLE IF NOT EXISTS decoy_passwords (
+        CREATE TABLE IF NOT EXISTS auth_aux (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             password_hash TEXT NOT NULL,
             password_enc BLOB NOT NULL,
@@ -227,7 +239,7 @@ def init_db():
     """)
 
     c.execute("""
-        CREATE TABLE IF NOT EXISTS decoy_access_log (
+        CREATE TABLE IF NOT EXISTS access_aux (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             used_password TEXT,
             timestamp_utc TEXT,
@@ -237,7 +249,7 @@ def init_db():
     # Older versions stored the entered decoy password in this log. Clear
     # those values on startup while retaining the event metadata.
     c.execute("PRAGMA secure_delete = ON")
-    c.execute("UPDATE decoy_access_log SET used_password = NULL WHERE used_password IS NOT NULL")
+    c.execute("UPDATE access_aux SET used_password = NULL WHERE used_password IS NOT NULL")
     c.execute("UPDATE audit_log SET device_hash = NULL, ip_address = NULL WHERE device_hash IS NOT NULL OR ip_address IS NOT NULL")
 
     c.execute("""
@@ -315,6 +327,111 @@ def get_kdf_iterations():
     return iterations
 
 
+def get_kdf_params() -> dict:
+    """Versioned KDF parameters of this vault (legacy vaults report PBKDF2)."""
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        row = conn.execute("SELECT v FROM meta WHERE k='kdf_params'").fetchone()
+    finally:
+        conn.close()
+    if row and row[0]:
+        text = row[0].decode("utf-8") if isinstance(row[0], (bytes, bytearray)) else row[0]
+        return load_kdf_params(text)
+    return pbkdf2_params(get_kdf_iterations())
+
+
+def get_meta_value(key, default=None):
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        row = conn.execute("SELECT v FROM meta WHERE k = ?", (key,)).fetchone()
+    finally:
+        conn.close()
+    if not row or row[0] is None:
+        return default
+    v = row[0]
+    return v.decode("utf-8") if isinstance(v, (bytes, bytearray)) else v
+
+
+def set_meta_value(key, value):
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", (key, str(value)))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_otp_last_step() -> int:
+    try:
+        return int(get_meta_value("otp_last_step", 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def clear_otp_last_step():
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        conn.execute("DELETE FROM meta WHERE k = 'otp_last_step'")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def verify_and_track_otp(secret, code) -> bool:
+    """
+    TOTP check with replay protection: a code is accepted ONCE. Re-entering the same
+    (or an older) code inside its ~90 s validity window is refused, so a code seen over
+    someone's shoulder or in a log cannot be reused.
+    """
+    from core.otp import totp_matched_step
+    step = totp_matched_step(secret, code)
+    if step is None:
+        return False
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        conn.execute("BEGIN IMMEDIATE")          # check-and-set must be atomic
+        row = conn.execute("SELECT v FROM meta WHERE k = 'otp_last_step'").fetchone()
+        try:
+            last = int(row[0]) if row else 0
+        except (TypeError, ValueError):
+            last = 0
+        if step <= last:
+            conn.rollback()
+            return False
+        conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('otp_last_step', ?)", (str(step),))
+        conn.commit()
+        return True
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def vault_uses_secret_key() -> bool:
+    return bool(get_kdf_params().get("sk"))
+
+
+def set_kdf_params(params: dict):
+    """Persist KDF parameters (PBKDF2 keeps using the legacy `kdf_iterations` key)."""
+    text = dump_kdf_params(params)
+    params = load_kdf_params(text)
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        if params["kdf"] == "pbkdf2" and not params.get("sk"):
+            conn.execute("DELETE FROM meta WHERE k='kdf_params'")
+            conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_iterations', ?)",
+                         (str(params["i"]),))
+        else:
+            conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_params', ?)", (text,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def set_kdf_iterations(iterations):
     try:
         iterations = int(iterations)
@@ -382,13 +499,26 @@ def clear_failed_login_attempts():
 
 
 def get_otp_lockout_remaining():
+    import math
     from datetime import datetime, timezone
     with sqlite3.connect(DB_FILE) as conn:
         row = conn.execute("SELECT v FROM meta WHERE k='otp_lock_until'").fetchone()
-    if not row:
+        started_row = conn.execute("SELECT v FROM meta WHERE k='otp_lock_started'").fetchone()
+    if not row and not started_row:
         return 0
     try:
-        return max(0, int(float(row[0]) - datetime.now(timezone.utc).timestamp()))
+        now = datetime.now(timezone.utc).timestamp()
+        if started_row:
+            # Recompute from the configured policy so changing
+            # OTP_LOCKOUT_SECONDS also updates an active lockout.
+            lock_until = float(started_row[0]) + OTP_LOCKOUT_SECONDS
+            return max(0, math.ceil(lock_until - now))
+        else:
+            # Compatibility with lockouts created before the start timestamp
+            # was stored. Apply a shorter new policy immediately, but do not
+            # extend an old lockout whose original start time is unknown.
+            legacy_remaining = math.ceil(float(row[0]) - now)
+            return max(0, min(legacy_remaining, OTP_LOCKOUT_SECONDS))
     except (TypeError, ValueError):
         return 0
 
@@ -403,15 +533,17 @@ def increment_failed_otp_attempts():
             count = 1
         conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('otp_failures', ?)", (str(count),))
         if count >= MAX_OTP_ATTEMPTS:
-            until = datetime.now(timezone.utc).timestamp() + OTP_LOCKOUT_SECONDS
+            now = datetime.now(timezone.utc).timestamp()
+            until = now + OTP_LOCKOUT_SECONDS
             conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('otp_lock_until', ?)", (str(until),))
+            conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('otp_lock_started', ?)", (str(now),))
             conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('otp_failures', '0')")
     return count
 
 
 def clear_failed_otp_attempts():
     with sqlite3.connect(DB_FILE) as conn:
-        conn.execute("DELETE FROM meta WHERE k IN ('otp_failures', 'otp_lock_until')")
+        conn.execute("DELETE FROM meta WHERE k IN ('otp_failures', 'otp_lock_until', 'otp_lock_started')")
 
 
 
@@ -437,7 +569,7 @@ def load_salt():
 
 def fetch_all_entries(fake: bool = False):
     """Fetch active entries (not deleted)"""
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -448,7 +580,7 @@ def fetch_all_entries(fake: bool = False):
 
 def fetch_entries_for_backup(fake: bool = False):
     """Fetch ALL entries including deleted ones for backup purposes"""
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -459,7 +591,7 @@ def fetch_entries_for_backup(fake: bool = False):
 
 def fetch_deleted_entries(fake: bool = False, fernet=None):
     """Fetch minimal metadata for entries currently in the Recycle Bin"""
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -483,7 +615,7 @@ def fetch_vault_entries_paged(fake: bool = False, limit=20, offset=0, search_que
     values never need to be stored in plaintext columns.
     sort_by: "recent" | "alpha_asc" | "alpha_desc"
     """
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
     
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -524,7 +656,7 @@ def fetch_vault_entries_paged(fake: bool = False, limit=20, offset=0, search_que
 
 def count_vault_entries(fake: bool = False, search_query=None, category="All", filter_type="all", fernet=None):
     """Get total count for current filters (needed for scroll bar logic)"""
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     if fernet is None and not search_query and category == "All" and filter_type == "all":
@@ -542,7 +674,7 @@ def count_vault_entries(fake: bool = False, search_query=None, category="All", f
 def fetch_entry_details(entry_ids: list[int], fake: bool = False):
     """Fetch full details (data blob and timestamp) for specific entries (on-demand)"""
     if not entry_ids: return []
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -561,7 +693,7 @@ def fetch_entry_details(entry_ids: list[int], fake: bool = False):
 
 def add_entry_db(fernet, payload, fake: bool = False):
     blob = encrypt_entry(fernet, payload)
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
 
     service_name = ""
     updated_at = payload.get("updated_at", "")
@@ -582,7 +714,7 @@ def add_entry_db(fernet, payload, fake: bool = False):
 
 def update_entry_db(entry_id, fernet, payload, fake: bool = False):
     blob = encrypt_entry(fernet, payload)
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
     
     service_name = ""
     updated_at = payload.get("updated_at", "")
@@ -603,7 +735,7 @@ def delete_entry_db(entry_id, fake: bool = False):
     """Soft-delete an entry by moving it to the Recycle Bin.
     Sets updated_at to now so the 30-day auto-purge countdown starts from deletion time."""
     from datetime import datetime, timezone
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
     deleted_at = datetime.now(timezone.utc).isoformat()
 
     conn = sqlite3.connect(DB_FILE)
@@ -619,7 +751,7 @@ def delete_vault_entries_batch(entry_ids: list, fake: bool = False):
     """Soft-delete multiple entries in a single transaction"""
     if not entry_ids: return
     from datetime import datetime, timezone
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
     deleted_at = datetime.now(timezone.utc).isoformat()
     
     conn = sqlite3.connect(DB_FILE)
@@ -634,7 +766,7 @@ def delete_vault_entries_batch(entry_ids: list, fake: bool = False):
 
 def restore_entry_db(entry_id, fake: bool = False):
     """Restore an entry from the Recycle Bin"""
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -647,14 +779,18 @@ def restore_entry_db(entry_id, fake: bool = False):
 
 def hard_delete_entry_db(entry_id, fake: bool = False):
     """Permanently delete an entry from the database"""
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
 
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
+    c.execute("PRAGMA secure_delete = ON")
     c.execute(
         f"DELETE FROM {table} WHERE id = ?",
         (entry_id,)
     )
+    if not fake:
+        # Old passwords of a permanently deleted entry must not live on forever.
+        c.execute("DELETE FROM password_history WHERE entry_id = ?", (entry_id,))
     conn.commit()
     conn.close()
 
@@ -673,7 +809,16 @@ def auto_purge_expired_deleted(days: int = 30) -> int:
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
 
-    for table in ["entries", "fake_entries"]:
+    c.execute("PRAGMA secure_delete = ON")
+    try:
+        c.execute(
+            "DELETE FROM password_history WHERE entry_id IN "
+            "(SELECT id FROM entries WHERE is_deleted = 1 AND updated_at IS NOT NULL AND updated_at <= ?)",
+            (cutoff_str,)
+        )
+    except Exception:
+        pass
+    for table in ["entries", "entries_aux"]:
         try:
             c.execute(
                 f"DELETE FROM {table} WHERE is_deleted = 1 AND updated_at IS NOT NULL AND updated_at <= ?",
@@ -780,7 +925,7 @@ def init_decoy_log_table():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute("""
-        CREATE TABLE IF NOT EXISTS decoy_access_log (
+        CREATE TABLE IF NOT EXISTS access_aux (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             used_password TEXT,
             timestamp_utc TEXT,
@@ -792,31 +937,31 @@ def init_decoy_log_table():
 
 def migrate_decoy_passwords_schema():
     """
-    Ensure decoy_passwords table has password_hash column.
+    Ensure auth_aux table has password_hash column.
     Safe to run multiple times.
     """
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
 
-    c.execute("PRAGMA table_info(decoy_passwords)")
+    c.execute("PRAGMA table_info(auth_aux)")
     cols = [row[1] for row in c.fetchall()]
 
     if "password_hash" not in cols:
         c.execute(
-            "ALTER TABLE decoy_passwords ADD COLUMN password_hash TEXT"
+            "ALTER TABLE auth_aux ADD COLUMN password_hash TEXT"
         )
     conn.commit()
     conn.close()
 
 def migrate_entries_schema():
     """
-    Ensure entries and fake_entries tables have updated_at AND is_deleted columns.
+    Ensure entries and entries_aux tables have updated_at AND is_deleted columns.
     Also creates password_history table if not present.
     """
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
 
-    for table in ["entries", "fake_entries"]:
+    for table in ["entries", "entries_aux"]:
         c.execute(f"PRAGMA table_info({table})")
         cols = [row[1] for row in c.fetchall()]
 
@@ -882,7 +1027,7 @@ def force_clear_all_otp():
 
 
 _RC_SCHEME = "rc1"
-_RC_ITERATIONS = 100_000
+_RC_ITERATIONS = 300_000
 
 
 def _normalize_recovery_code(code) -> str:
@@ -1364,7 +1509,7 @@ def get_full_security_export():
     ]
 
     # Decoy (dummy) vault
-    c.execute("SELECT service, data, updated_at, is_deleted, category, is_favorite FROM fake_entries")
+    c.execute("SELECT service, data, updated_at, is_deleted, category, is_favorite FROM entries_aux")
     data['fake_entries'] = [
         {'service': s, 'data_b64': base64.b64encode(d).decode('ascii'), 'updated_at': u,
          'is_deleted': int(i or 0), 'category': cat or 'All', 'is_favorite': int(f or 0)}
@@ -1372,7 +1517,7 @@ def get_full_security_export():
     ]
 
     # Decoy login passwords
-    c.execute("SELECT password_hash, password_enc, created_at, active FROM decoy_passwords")
+    c.execute("SELECT password_hash, password_enc, created_at, active FROM auth_aux")
     data['decoy_passwords'] = [
         {'password_hash': h, 'password_enc': base64.b64encode(p).decode('ascii'),
          'created_at': ca, 'active': int(a or 0)}
@@ -1482,7 +1627,7 @@ def restore_security_import(data, entry_id_map=None, conn=None, commit=True,
             continue
         try:
             c.execute(
-                "INSERT INTO fake_entries (service, data, updated_at, is_deleted, category, is_favorite) VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO entries_aux (service, data, updated_at, is_deleted, category, is_favorite) VALUES (?, ?, ?, ?, ?, ?)",
                 ("", base64.b64decode(fe['data_b64'], validate=True), fe.get('updated_at'),
                  int(fe.get('is_deleted') or 0), 'All', 0)
             )
@@ -1495,12 +1640,12 @@ def restore_security_import(data, entry_id_map=None, conn=None, commit=True,
         if not dp.get('password_enc'):
             continue
         try:
-            c.execute("SELECT 1 FROM decoy_passwords WHERE password_hash IS ?",
+            c.execute("SELECT 1 FROM auth_aux WHERE password_hash IS ?",
                       (dp.get('password_hash'),))
             if c.fetchone():
                 continue
             c.execute(
-                "INSERT INTO decoy_passwords (password_hash, password_enc, created_at, active) VALUES (?, ?, ?, ?)",
+                "INSERT INTO auth_aux (password_hash, password_enc, created_at, active) VALUES (?, ?, ?, ?)",
                 (dp.get('password_hash'), base64.b64decode(dp['password_enc'], validate=True),
                  dp.get('created_at'), int(dp.get('active') or 1))
             )

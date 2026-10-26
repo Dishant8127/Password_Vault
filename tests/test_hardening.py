@@ -15,17 +15,17 @@ from test_security_controls import IsolatedVaultTest
 
 
 class RecoveryCodeTests(IsolatedVaultTest):
-    def test_codes_have_at_least_50_bits_and_no_lookalikes(self):
+    def test_codes_have_at_least_60_bits_and_no_lookalikes(self):
         codes = otp.generate_recovery_codes()
         self.assertEqual(len(codes), 5)
         self.assertEqual(len(set(codes)), 5)
         for code in codes:
             body = code.replace("-", "")
-            self.assertEqual(len(body), 10)
+            self.assertEqual(len(body), 12)
             self.assertTrue(set(body) <= set(otp.RECOVERY_ALPHABET))
             self.assertFalse(set(body) & set("0O1I"))
-        bits = 10 * math.log2(len(otp.RECOVERY_ALPHABET))
-        self.assertGreaterEqual(bits, 50)
+        bits = 12 * math.log2(len(otp.RECOVERY_ALPHABET))
+        self.assertGreaterEqual(bits, 60)
 
     def test_hashes_are_salted_and_not_plain_sha256(self):
         code = otp.generate_recovery_codes(1)[0]

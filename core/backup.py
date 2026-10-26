@@ -29,8 +29,20 @@ from core.database import (
 )
 
 from core.crypto import derive_key, decrypt_entry, encrypt_entry
-from core.database import get_kdf_iterations
+from core.database import get_kdf_params
+from core.crypto import normalize_kdf_params, dump_kdf_params, SecretKeyRequired
+from core import secretkey
 from core.config import BACKUP_DIR, SALT_KEY, BACKUP_KEEP, DB_FILE
+
+def _refuse_decoy_session(fernet):
+    """
+    A decoy session must never touch real backups. Writing a backup with the
+    (public-salt-derived) decoy key would overwrite the real rolling backup with
+    a file that the real master password can no longer open.
+    """
+    if getattr(fernet, "_pv_decoy", False):
+        raise PermissionError("Backups are not available in this session")
+
 
 class Requires2FAError(Exception):
     pass
@@ -48,6 +60,21 @@ def _wrapper_kdf_iterations(wrapper):
     if not 100_000 <= iterations <= 2_000_000:
         raise ValueError("Unsupported backup KDF parameters")
     return iterations
+
+def _wrapper_kdf_params(wrapper):
+    """KDF parameters of a backup header (legacy headers carry only an iteration count)."""
+    if "kdf" in wrapper:
+        return normalize_kdf_params(wrapper["kdf"])
+    return {"kdf": "pbkdf2", "i": _wrapper_kdf_iterations(wrapper)}
+
+
+def _wrapper_kdf_fields():
+    """Header fields describing the CURRENT vault KDF (legacy layout stays unchanged for PBKDF2)."""
+    params = get_kdf_params()
+    if params["kdf"] == "pbkdf2" and not params.get("sk"):
+        return {"kdf_iterations": params["i"]}
+    return {"kdf": params}
+
 
 def _atomic_write(path, out_bytes):
     """
@@ -80,6 +107,7 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
     Create encrypted rolling backup (Password_vault.vault).
     OneDrive-safe atomic write.
     """
+    _refuse_decoy_session(fernet)
     os.makedirs(out_dir, exist_ok=True)
 
     rows = fetch_entries_for_backup(fake=False)
@@ -116,7 +144,7 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
     salt = load_salt()
     wrapper = {
         "salt_b64": base64.b64encode(salt).decode("ascii"),
-        "kdf_iterations": get_kdf_iterations(),
+        **_wrapper_kdf_fields(),
         "token_b64": base64.b64encode(token).decode("ascii")
     }
 
@@ -139,6 +167,34 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
 # =========================================================
 # 🔁 BACKUP ROTATION
 # =========================================================
+
+def list_stale_backups(out_dir=BACKUP_DIR):
+    """
+    Other .vault files next to the rolling backup. After the Secret Key is enabled
+    they are still protected only by the old password-only key.
+    """
+    try:
+        return sorted(
+            os.path.join(out_dir, f) for f in os.listdir(out_dir)
+            if f.endswith(".vault") and f != "Password_vault.vault"
+        )
+    except Exception:
+        return []
+
+
+def delete_backup_files(paths):
+    removed = 0
+    for p in paths:
+        for target in (p, p + ".sha256"):
+            try:
+                os.remove(target)
+                removed += target == p
+            except FileNotFoundError:
+                pass
+            except Exception:
+                pass
+    return removed
+
 
 def rotate_backups(out_dir=BACKUP_DIR, keep=BACKUP_KEEP):
     """
@@ -175,6 +231,7 @@ def export_encrypted_file(fernet, out_file):
     """
     Export encrypted backup to user-selected file.
     """
+    _refuse_decoy_session(fernet)
     rows = fetch_entries_for_backup(fake=False)
     export_list = []
 
@@ -209,7 +266,7 @@ def export_encrypted_file(fernet, out_file):
 
     wrapper = {
         "salt_b64": base64.b64encode(salt).decode("ascii"),
-        "kdf_iterations": get_kdf_iterations(),
+        **_wrapper_kdf_fields(),
         "token_b64": base64.b64encode(token).decode("ascii")
     }
 
@@ -231,8 +288,9 @@ def export_encrypted_selected_entries(fernet, entry_ids, out_file, fake=False):
     """
     Export ONLY the selected encrypted entries to a user-selected file.
     """
+    _refuse_decoy_session(fernet)
     if not entry_ids: return
-    table = "fake_entries" if fake else "entries"
+    table = "entries_aux" if fake else "entries"
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     placeholders = ",".join("?" for _ in entry_ids)
@@ -272,7 +330,7 @@ def export_encrypted_selected_entries(fernet, entry_ids, out_file, fake=False):
 
     wrapper = {
         "salt_b64": base64.b64encode(salt).decode("ascii"),
-        "kdf_iterations": get_kdf_iterations(),
+        **_wrapper_kdf_fields(),
         "token_b64": base64.b64encode(token).decode("ascii")
     }
 
@@ -383,7 +441,7 @@ def _refresh_bin_timestamp(is_deleted, updated_at):
     return updated_at
 
 
-def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, restore_settings=False):
+def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, restore_settings=False, secret_key=None):
     """
     Import encrypted backup into existing DB.
 
@@ -396,6 +454,7 @@ def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, 
     With restore_settings=True the backup's settings (2FA, alert email, SMTP,
     auto-lock, categories, theme) are restored alongside its passwords.
     """
+    _refuse_decoy_session(fernet)
     with open(in_file, "rb") as fh:
         data = fh.read()
 
@@ -410,7 +469,13 @@ def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, 
     if wrapper.get("salt_b64"):
         file_salt = base64.b64decode(wrapper["salt_b64"])
         if backup_password:
-            fernet = Fernet(derive_key(backup_password, file_salt, _wrapper_kdf_iterations(wrapper)))
+            file_params = _wrapper_kdf_params(wrapper)
+            file_secret = None
+            if file_params.get("sk"):
+                file_secret = secret_key or secretkey.load_local_secret()
+                if not file_secret:
+                    raise SecretKeyRequired("This file is protected by a Secret Key.")
+            fernet = Fernet(derive_key(backup_password, file_salt, params=file_params, secret=file_secret))
 
     try:
         raw = fernet.decrypt(token)
@@ -427,7 +492,7 @@ def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, 
     
     if otp_secret:
         if get_otp_lockout_remaining():
-            raise Invalid2FAError("Two-factor attempts are temporarily locked")
+            raise Requires2FAError("Two-factor verification is temporarily locked")
         if not otp_code:
             raise Requires2FAError("Backup file is protected by 2FA.")
             
@@ -563,7 +628,7 @@ def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, 
 # ♻️ FULL RESTORE (DB DELETED / NEW SYSTEM)
 # =========================================================
 
-def restore_from_vault(master_password, vault_path, clear_existing=False, otp_code=None):
+def restore_from_vault(master_password, vault_path, clear_existing=False, otp_code=None, secret_key=None):
     """
     Restore vault from encrypted backup.
     Safe for new system / fresh DB.
@@ -582,8 +647,13 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
     salt = base64.b64decode(wrapper["salt_b64"])
     token = base64.b64decode(wrapper["token_b64"])
 
-    iterations = _wrapper_kdf_iterations(wrapper)
-    key = derive_key(master_password, salt, iterations)
+    kdf_params = _wrapper_kdf_params(wrapper)
+    secret = None
+    if kdf_params.get("sk"):
+        secret = secret_key or secretkey.load_local_secret()
+        if not secret:
+            raise SecretKeyRequired("This backup is protected by a Secret Key.")
+    key = derive_key(master_password, salt, params=kdf_params, secret=secret)
     fernet = Fernet(key)
 
     try:
@@ -612,7 +682,7 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
 
     if otp_secret:
         if get_otp_lockout_remaining():
-            raise Invalid2FAError("Two-factor attempts are temporarily locked")
+            raise Requires2FAError("Two-factor verification is temporarily locked")
         if not otp_code:
             raise Requires2FAError("2FA Required")
         
@@ -665,7 +735,7 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
         c.execute("DELETE FROM entries")
         c.execute("DELETE FROM security")
         for optional in ("password_history", "sessions", "meta",
-                         "fake_entries", "decoy_passwords", "recovery_codes",
+                         "entries_aux", "auth_aux", "recovery_codes",
                          "audit_log", "login_events"):
             try:
                 c.execute(f"DELETE FROM {optional}")
@@ -676,8 +746,13 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
         "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
         (SALT_KEY, salt)
     )
-    c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_iterations', ?)",
-              (str(iterations),))
+    if kdf_params["kdf"] == "pbkdf2" and not kdf_params.get("sk"):
+        c.execute("DELETE FROM meta WHERE k = 'kdf_params'")
+        c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_iterations', ?)",
+                  (str(kdf_params["i"]),))
+    else:
+        c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_params', ?)",
+                  (dump_kdf_params(kdf_params),))
 
     entry_id_map = {}
 
@@ -723,6 +798,9 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
         conn.close()
         raise
     conn.close()
+
+    if secret:
+        secretkey.save_local_secret(secret)       # this device can now unlock without the kit
 
     if security_export:
         restore_security_preferences(security_export)

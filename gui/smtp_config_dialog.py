@@ -12,7 +12,7 @@ from core.database import (
     get_alert_email, set_alert_email,
     load_security_value
 )
-from core.otp import verify_otp
+from core.database import verify_and_track_otp
 from core.crypto import decrypt_entry
 from core.mailer import send_verification_email
 from gui.components.buttons import ModernButton
@@ -258,7 +258,7 @@ class NotificationConfigDialog(ModernDialog):
                 show_error(self, "Error", f"Failed to decrypt 2FA check: {e}")
                 return
 
-            if verify_otp(otp_secret, code):
+            if verify_and_track_otp(otp_secret, code):
                 dlg = SmtpConfigDialog(self, self.fernet)
                 dlg.exec()
                 return 

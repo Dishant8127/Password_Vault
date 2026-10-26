@@ -497,6 +497,7 @@ class ModernOTPDialog(ModernDialog):
                  error_message=None, step=None, step_color=None, hint=None, expiry_text=None):
         super().__init__(parent, title, 450, 330, step, step_color)
         self.result = None
+        self._otp_locked = False
         
         title_lbl = QLabel(title)
         title_lbl.setFont(QFont("Segoe UI", 14, QFont.Weight.Bold))
@@ -527,12 +528,19 @@ class ModernOTPDialog(ModernDialog):
         hint_lbl.setStyleSheet(f"color: {self.theme_colors['fg_secondary']}; background: transparent;")
         hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.container_layout.addWidget(hint_lbl)
+
+        self.lockout_label = QLabel("")
+        self.lockout_label.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        self.lockout_label.setStyleSheet("color: #f59e0b; background: transparent;")
+        self.lockout_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lockout_label.hide()
+        self.container_layout.addWidget(self.lockout_label)
         
-        recovery_lbl = QLabel('<a href="#recovery" style="color:' + self.theme_colors['button_bg'] + ';">Or paste a recovery code</a>')
-        recovery_lbl.setFont(QFont("Segoe UI", 9))
-        recovery_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        recovery_lbl.linkActivated.connect(self._show_recovery_input)
-        self.container_layout.addWidget(recovery_lbl)
+        self.recovery_lbl = QLabel('<a href="#recovery" style="color:' + self.theme_colors['button_bg'] + ';">Or paste a recovery code</a>')
+        self.recovery_lbl.setFont(QFont("Segoe UI", 9))
+        self.recovery_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.recovery_lbl.linkActivated.connect(self._show_recovery_input)
+        self.container_layout.addWidget(self.recovery_lbl)
         
         self.container_layout.addStretch()
         
@@ -558,12 +566,41 @@ class ModernOTPDialog(ModernDialog):
         
         self.otp_frame.changed.connect(self._on_otp_change)
         self.otp_frame.otpCompleted.connect(self.accept)
+
+        self.lockout_timer = QTimer(self)
+        self.lockout_timer.setInterval(1000)
+        self.lockout_timer.timeout.connect(self._update_lockout)
+        QTimer.singleShot(0, self._update_lockout)
         
         QTimer.singleShot(100, self.otp_frame.focus_first)
 
     def _on_otp_change(self):
         otp = self.otp_frame.get_otp()
-        self.ok_btn.setEnabled(len(otp) == 6)
+        self.ok_btn.setEnabled(not self._otp_locked and len(otp) == 6)
+
+    def _update_lockout(self):
+        from core.database import get_otp_lockout_remaining
+
+        remaining = get_otp_lockout_remaining()
+        self._otp_locked = remaining > 0
+        self.otp_frame.setEnabled(not self._otp_locked)
+        self.recovery_lbl.setEnabled(not self._otp_locked)
+        self.ok_btn.setEnabled(not self._otp_locked and len(self.otp_frame.get_otp()) == 6)
+
+        if self._otp_locked:
+            minutes, seconds = divmod(remaining, 60)
+            self.lockout_label.setText(
+                f"Too many incorrect codes. Try again in {minutes:02d}:{seconds:02d}."
+            )
+            self.lockout_label.show()
+            if not self.lockout_timer.isActive():
+                self.lockout_timer.start()
+        else:
+            if self.lockout_timer.isActive():
+                self.lockout_timer.stop()
+            self.lockout_label.clear()
+            self.lockout_label.hide()
+            self.otp_frame.focus_first()
 
     def _show_recovery_input(self, link=""):
         recovery = ask_string(
@@ -578,6 +615,8 @@ class ModernOTPDialog(ModernDialog):
             super().accept()
 
     def accept(self):
+        if self._otp_locked:
+            return
         otp = self.otp_frame.get_otp()
         if len(otp) == 6:
             self.result = otp

@@ -15,6 +15,24 @@ def verify_otp(secret, code):
     totp = get_totp(secret)
     return totp.verify(code, valid_window=1)
 
+def totp_matched_step(secret, code, valid_window=1):
+    """The absolute 30-second time step that `code` matches (within +/- valid_window), or None."""
+    import hmac
+    import time
+    code = str(code or "").strip()
+    if not code.isdigit():
+        return None
+    totp = get_totp(secret)
+    now = time.time()
+    base = int(now // totp.interval)
+    matched = None
+    for offset in range(-valid_window, valid_window + 1):
+        expected = totp.at(now, offset)
+        if len(expected) == len(code) and hmac.compare_digest(expected, code):
+            matched = base + offset          # keep looping: constant work for every candidate
+    return matched
+
+
 def generate_qr(username, issuer, secret):
     uri = pyotp.totp.TOTP(secret).provisioning_uri(
         name=username,
@@ -54,13 +72,13 @@ def generate_qr_png(username: str, issuer: str, secret: str, fg="black", bg="whi
 # 32 symbols, no look-alikes (0/O, 1/I) -> 5 bits per character.
 RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 RECOVERY_GROUPS = 2
-RECOVERY_GROUP_LEN = 5          # 10 characters = 50 bits of entropy
+RECOVERY_GROUP_LEN = 6          # 12 characters = 60 bits of entropy
 
 
 def generate_recovery_codes(count=5):
     """
-    Generate human-readable recovery codes (50 bits each).
-    Example: X7A9K-P2MQ4
+    Generate human-readable recovery codes (60 bits each).
+    Example: X7A9KP-2MQ4TW
     """
     codes = []
     for _ in range(count):
