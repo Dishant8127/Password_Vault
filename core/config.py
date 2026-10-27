@@ -122,12 +122,47 @@ def detect_onedrive_path():
 # ☁️ BACKUP DIRECTORY (OneDrive preferred)
 # =========================================================
 
-_ONE_DRIVE = detect_onedrive_path()
+def adopt_legacy_dir(new, old, marker_suffixes=()):
+    """
+    The data/backup folders were renamed (password_vault -> simple_vault,
+    Password_vault_backups -> simple_vault_backups). Move existing user data across so an
+    existing vault and its backups are neither lost nor left behind as stale copies.
+    Returns the directory the application must use. Never raises: if the move fails the
+    legacy folder keeps being used.
+    """
+    import shutil
+    new, old = Path(new), Path(old)
 
-if _ONE_DRIVE:
-    BACKUP_DIR = os.path.join(_ONE_DRIVE, "simple_vault_backups")
-else:
-    BACKUP_DIR = os.path.join(str(Path.home()), "simple_vault_backups")
+    def has_data(folder):
+        try:
+            return folder.is_dir() and any(
+                p.is_file() and (not marker_suffixes or p.name.endswith(tuple(marker_suffixes)))
+                for p in folder.iterdir())
+        except OSError:
+            return False
+
+    try:
+        if not old.is_dir() or not has_data(old):
+            return new
+        if not new.exists():
+            os.replace(old, new)                      # same parent folder: an atomic rename
+            return new
+        for item in old.iterdir():                    # both exist: bring across what is missing
+            target = new / item.name
+            if not target.exists():
+                shutil.move(str(item), str(target))
+        return new
+    except Exception:
+        return old if old.is_dir() else new
+
+
+_ONE_DRIVE = detect_onedrive_path()
+_BACKUP_PARENT = _ONE_DRIVE if _ONE_DRIVE else str(Path.home())
+BACKUP_DIR = str(adopt_legacy_dir(
+    Path(_BACKUP_PARENT) / "simple_vault_backups",
+    Path(_BACKUP_PARENT) / "Password_vault_backups",
+    marker_suffixes=(".vault", ".sha256"),
+))
 
 os.makedirs(BACKUP_DIR, exist_ok=True)
 
@@ -149,7 +184,8 @@ def get_app_dir():
     else:
         base = home / ".local" / "share"
 
-    d = base / "simple_vault"
+    d = adopt_legacy_dir(base / "simple_vault", base / "password_vault",
+                         marker_suffixes=("vault.db",))
     d.mkdir(parents=True, exist_ok=True)
     return d
 

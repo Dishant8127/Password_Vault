@@ -72,8 +72,8 @@ class MasterPasswordPolicyTests(unittest.TestCase):
             self.assertFalse(utils.is_master_password_acceptable(pw), pw)
 
     def test_strong_passwords_and_passphrases_are_accepted(self):
-        for pw in ["T7#kLp9!vQ2z", "m4Xr!Lq8@Zd2Wn", "correct horse battery staple",
-                   "Synthetic Test Master 492!"]:
+        for pw in ["T7#kLp9!vQ2z", "m4Xr!Lq8@Zd2Wn", "Blue-Horse-Mountain-Tiger-42@",
+                   "tiger-plum-orbit-seven-lamp", "Quiet Maple Orbit Lantern 7731!"]:
             self.assertTrue(utils.is_master_password_acceptable(pw), pw)
 
 

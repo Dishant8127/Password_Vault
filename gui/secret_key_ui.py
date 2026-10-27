@@ -115,6 +115,10 @@ def enable_secret_key_flow(controller):
     if get_kdf_params().get("sk"):
         show_info(win, "Already enabled", "A Secret Key is already protecting this vault.")
         return
+    ok, why = secretkey.storage_available()
+    if not ok:                                   # check BEFORE showing the Emergency Kit
+        show_error(win, "Cannot enable Secret Key", why)
+        return
 
     pw = ask_string(win, "Confirm Master Password",
                     "Enter your master password to continue:", password=True, ok_label="Continue")

@@ -212,9 +212,11 @@ def main():
             current_salt = load_salt()
             kdf_params = get_kdf_params()
             login_secret = None
+            secret_was_typed = False
             if kdf_params.get("sk"):
                 login_secret = secretkey.load_local_secret()
                 if not login_secret:
+                    secret_was_typed = True
                     target = main_container.centralWidget() or main_container
                     login_secret = recover_with_secret_key(
                         target, "This device does not have a locally saved Secret Key.")
@@ -253,9 +255,13 @@ def main():
             log_event("LOGIN_OK", "Master password accepted")
             if login_secret:
                 try:
-                    secretkey.save_local_secret(login_secret)   # remember it for next time on this device
+                    if secret_was_typed:
+                        secretkey.save_local_secret(login_secret)   # remember it on this device
+                    else:
+                        secretkey.upgrade_local_secret_protection() # old plain file -> DPAPI
                 except Exception:
-                    logger.warning("Could not cache the Secret Key locally")
+                    logger.warning("Could not store the Secret Key on this device; "
+                                   "the Emergency Kit key will be asked again next time")
             # Upgrade legacy decoy records that predate indexed password hashes.
             backfill_decoy_password_hashes(fernet)
 

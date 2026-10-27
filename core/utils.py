@@ -1,3 +1,4 @@
+import re
 """
 Utility helpers for Password_Vault
 - Clipboard hardening
@@ -301,18 +302,113 @@ def _is_repeated_pattern(pw: str) -> bool:
     return any(n % size == 0 and pw[:size] * (n // size) == pw for size in range(1, n // 2 + 1))
 
 
+def estimate_entropy_bits(pw: str) -> float:
+    """
+    Conservative guessing-entropy estimate (bits). Deliberately pessimistic: known
+    words, keyboard walks, sequential runs and repeats are discounted. It is an
+    ESTIMATE used only to reject weak choices, not a proof of strength.
+    """
+    import math
+    if not pw:
+        return 0.0
+    words = re.findall(r"[A-Za-z]{3,}", pw)
+    is_phrase = len(words) >= 3 and len(pw) >= 15 and (" " in pw or "-" in pw)
+    if is_phrase:
+        digits = sum(ch.isdigit() for ch in pw)
+        symbols = sum(1 for ch in pw if not ch.isalnum() and ch not in " -")
+        return len(words) * 11.0 + digits * 3.3 + symbols * 3.0   # ~11 bits per random common word
+    pool = 0
+    if any(c.islower() for c in pw): pool += 26
+    if any(c.isupper() for c in pw): pool += 26
+    if any(c.isdigit() for c in pw): pool += 10
+    if any((not c.isalnum()) and ord(c) < 128 for c in pw): pool += 33
+    if any(ord(c) >= 128 for c in pw): pool += 100
+    per_char = math.log2(max(pool, 2))
+    if _is_repeated_pattern(pw):
+        return per_char * 2 + 8
+    own = own_content_length(pw)
+    unique_ratio = len(set(pw)) / len(pw)
+    return max(own * per_char * (0.6 + 0.4 * unique_ratio), 0.0)
+
+
+_KEYBOARD_ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm", "1234567890", "qazwsxedcrfv", "1qaz2wsx",
+                  "1q2w3e4r5t6y7u8i9o0p", "q1w2e3r4t5y6u7i8o9p0", "zaq12wsxcde34rfv")
+_FAMOUS_PHRASES = (
+    "correcthorsebatterystaple", "thequickbrownfox", "tobeornottobe", "openthedoor", "opensesame",
+    "letmeinletmein", "iloveyou", "ihatemyjob", "trustno1", "monkeybusiness",
+)
+_RUN = 6    # a run this long (abcdef / 123456 / qwerty) is never "own" content
+
+
+def _compact(pw: str) -> str:
+    return "".join(ch for ch in pw.lower() if ch.isalnum())
+
+
+def contains_famous_phrase(pw: str) -> bool:
+    """Well-known phrases are in every attacker's dictionary, however long they are."""
+    compact = _compact(pw)
+    return any(phrase in compact for phrase in _FAMOUS_PHRASES)
+
+
+def _mark_pattern_chars(text: str):
+    """Boolean mask of characters that belong to a keyboard run, sequential run or common word."""
+    n = len(text)
+    covered = [False] * n
+
+    def cover(start, length):
+        for i in range(start, min(n, start + length)):
+            covered[i] = True
+
+    for variant in {text, text.translate(_LEET)}:
+        for frag in _COMMON_FRAGMENTS + _FAMOUS_PHRASES:
+            start = variant.find(frag)
+            while start != -1:
+                cover(start, len(frag))
+                start = variant.find(frag, start + 1)
+    for i in range(n - _RUN + 1):
+        window = text[i:i + _RUN]
+        if not window.isalnum():
+            continue                       # symbols break a run
+        diffs = {ord(window[j + 1]) - ord(window[j]) for j in range(_RUN - 1)}
+        if diffs in ({1}, {-1}):
+            cover(i, _RUN)
+        for row in _KEYBOARD_ROWS:
+            if window in row or window in row[::-1]:
+                cover(i, _RUN)
+    return covered
+
+
+def own_content_length(pw: str) -> int:
+    """Characters left after removing common words, famous phrases, keyboard walks and runs."""
+    text = pw.lower()                      # symbols and spaces count as the person's own content
+    covered = _mark_pattern_chars(text)
+    return sum(1 for flag in covered if not flag)
+
+
+MIN_PASSWORD_ENTROPY_BITS = 50
+MIN_OWN_CONTENT = 12
+
+
 def is_master_password_acceptable(pw: str) -> bool:
     """
-    Require a varied 12+ character password or a varied 20+ character phrase,
-    and reject passwords built from well-known words, keyboard walks,
-    sequential runs (1234 / abcd) or a repeated chunk.
+    A master password must be:
+      * 12+ characters with 8+ distinct characters and no repeated chunk;
+      * not mostly made of common words, famous phrases, keyboard walks or sequential
+        runs - this applies to LONG passwords too (alphabet, qwerty row, 'passwordpassword');
+      * at least ~50 bits by a pessimistic entropy estimate.
+    Short (<20) passwords must also keep the original character-variety score.
     """
     if len(pw) < 12 or len(set(pw)) < 8:
         return False
     if _is_repeated_pattern(pw):
         return False
+    if contains_famous_phrase(pw):
+        return False
+    if own_content_length(pw) < MIN_OWN_CONTENT:
+        return False
+    if estimate_entropy_bits(pw) < MIN_PASSWORD_ENTROPY_BITS:
+        return False
     if len(pw) >= 20:
-        # Long passphrases may legitimately contain ordinary words.
         return True
     lowered = pw.lower()
     leet = lowered.translate(_LEET)

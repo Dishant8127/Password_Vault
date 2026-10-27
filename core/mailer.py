@@ -255,6 +255,11 @@ def _build_verification_html(code):
 
 
 # ── Async sender ──────────────────────────────────────────────────────────────
+def open_verified_smtp_connection():
+    """Certificate- and hostname-verified TLS connection to the SMTP server (used by every SMTP path)."""
+    return _open_smtp_connection(ssl.create_default_context())
+
+
 def _open_smtp_connection(context):
     """
     Open a TLS-protected SMTP connection with certificate + hostname

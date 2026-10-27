@@ -1,4 +1,5 @@
 import smtplib
+import ssl
 import threading
 import secrets
 from PyQt6.QtWidgets import (QVBoxLayout, QHBoxLayout, QLabel, 
@@ -12,7 +13,8 @@ from core.database import (
     get_alert_email, set_alert_email,
     load_security_value
 )
-from core.database import verify_and_track_otp
+from core.database import (verify_and_track_otp, get_otp_lockout_remaining,
+                           increment_failed_otp_attempts, clear_failed_otp_attempts)
 from core.crypto import decrypt_entry
 from core.mailer import send_verification_email
 from gui.components.buttons import ModernButton
@@ -235,6 +237,10 @@ class NotificationConfigDialog(ModernDialog):
             )
             return
 
+        if get_otp_lockout_remaining():
+            show_error(self, "Temporarily locked", "Too many wrong two-factor codes. Try again later.")
+            return
+
         max_attempts = 3
         attempts = 0
         
@@ -259,11 +265,16 @@ class NotificationConfigDialog(ModernDialog):
                 return
 
             if verify_and_track_otp(otp_secret, code):
+                clear_failed_otp_attempts()
                 dlg = SmtpConfigDialog(self, self.fernet)
                 dlg.exec()
                 return 
             else:
+                increment_failed_otp_attempts()          # shared lockout, not a per-dialog counter
                 attempts += 1
+                if get_otp_lockout_remaining():
+                    show_error(self, "Access Denied", "❌ Too many failed codes. Two-factor entry is temporarily locked.")
+                    return
                 remaining = max_attempts - attempts
                 if remaining > 0:
                     show_error(self, "Invalid Code", f"❌ Invalid 2FA Code.\n{remaining} attempts remaining.")
@@ -432,11 +443,19 @@ class SmtpConfigDialog(ModernDialog):
         
         def run_test():
             try:
-                server = smtplib.SMTP("smtp.gmail.com", 587, timeout=10)
-                server.starttls()
-                server.login(email, pwd)
-                server.quit()
+                from core.mailer import open_verified_smtp_connection
+                server = open_verified_smtp_connection()      # certificate + hostname verified
+                try:
+                    server.login(email, pwd)
+                finally:
+                    try:
+                        server.quit()
+                    except Exception:
+                        pass
                 self.verification_status_signal.emit("✓ Login Successful! Account is ready.", "#27ae60")
+            except ssl.SSLError:
+                self.verification_status_signal.emit(
+                    "❌ Secure connection could not be verified. Do not continue on this network.", "#e74c3c")
             except Exception as e:
                 err_msg = str(e)
                 if "535" in err_msg:

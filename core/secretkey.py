@@ -26,6 +26,7 @@ import secrets
 import tempfile
 
 SECRET_BYTES = 16                         # 128 bits
+_IS_WINDOWS = os.name == "nt"
 _ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # 32 symbols, no 0/O/1/I
 _DIGITS = 26                              # 26 * 5 = 130 bits >= 128
 _PREFIX = "PV1"
@@ -35,6 +36,16 @@ _STAGED_NAME = "secret.key.new"
 
 class SecretKeyError(ValueError):
     """Malformed / mistyped Secret Key."""
+
+
+class SecretKeyProtectionError(OSError):
+    """The Secret Key could not be stored safely. The app fails closed instead of saving it unprotected."""
+
+
+_PROTECTION_MESSAGE = (
+    "Windows data protection (DPAPI) is not available for your account, so the Secret Key "
+    "cannot be stored safely on this device. Nothing was changed."
+)
 
 
 # --------------------------------------------------------------------------- format
@@ -120,15 +131,30 @@ def _dpapi_unprotect(data: bytes) -> bytes:         # pragma: no cover - Windows
 
 
 def _protect(secret: bytes):
-    """-> (mode, blob). DPAPI on Windows, verified by a read-back; plain file otherwise."""
-    if os.name == "nt":
+    """
+    -> (mode, blob).
+    Windows: DPAPI, verified by a read-back. If DPAPI is unavailable we FAIL CLOSED: a
+    plaintext copy next to vault.db would give no protection against a stolen app folder.
+    Other platforms (development only): plain file protected by 0600 permissions.
+    """
+    if _IS_WINDOWS:
         try:
             blob = _dpapi_protect(secret)
             if _dpapi_unprotect(blob) == secret:          # never store what we cannot read back
                 return "dpapi", blob
-        except Exception:
-            pass
+        except Exception as exc:
+            raise SecretKeyProtectionError(_PROTECTION_MESSAGE) from exc
+        raise SecretKeyProtectionError(_PROTECTION_MESSAGE)
     return "plain", secret
+
+
+def storage_available():
+    """(ok, message) - can a Secret Key be stored safely on this device right now?"""
+    try:
+        _protect(os.urandom(SECRET_BYTES))
+        return True, ""
+    except SecretKeyProtectionError as exc:
+        return False, str(exc)
 
 
 def _unprotect(mode: str, blob: bytes) -> bytes:
@@ -154,6 +180,7 @@ def _staged_path():
 
 
 def _write_file(path: str, secret: bytes):
+    """Atomically write a protected copy; on ANY problem remove it and raise (fail closed)."""
     mode, blob = _protect(secret)
     doc = json.dumps({"v": 1, "mode": mode, "blob": base64.b64encode(blob).decode("ascii"),
                       "check": _checksum_digits(secret)})
@@ -170,17 +197,31 @@ def _write_file(path: str, secret: bytes):
             os.remove(tmp)
     try:
         from core import database
-        database.secure_file_permissions(path)
+        # hide=False: a Hidden attribute can make a later replace of this file fail on Windows;
+        # the access-control list is the real protection.
+        restricted = bool(database.secure_file_permissions(path, hide=False))
     except Exception:
-        pass
-    if _read_file(path) != secret:                      # read-back verification
-        raise OSError("Could not store the Secret Key safely")
+        restricted = False
+    if not restricted or _read_file(path) != secret:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        raise SecretKeyProtectionError(
+            "Could not restrict access to the Secret Key file. Nothing was changed.")
+
+
+def _read_doc(path: str):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
 
 
 def _read_file(path: str):
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            doc = json.load(fh)
+        doc = _read_doc(path)
         secret = _unprotect(doc["mode"], base64.b64decode(doc["blob"]))
         if len(secret) != SECRET_BYTES or doc.get("check") != _checksum_digits(secret):
             return None
@@ -195,7 +236,33 @@ def load_local_secret():
 
 
 def save_local_secret(secret: bytes):
-    _write_file(secret_path(), secret)
+    """Stage + commit so a failure can never destroy an existing, working key file."""
+    stage_local_secret(secret)
+    try:
+        commit_staged_secret()
+    except Exception:
+        discard_staged_secret()
+        raise
+
+
+def local_secret_mode():
+    """'dpapi', 'plain' or None."""
+    doc = _read_doc(secret_path())
+    return doc.get("mode") if doc else None
+
+
+def upgrade_local_secret_protection():
+    """Re-save an older unprotected ('plain') key file with DPAPI. True if it was upgraded."""
+    if not _IS_WINDOWS or local_secret_mode() != "plain":
+        return False
+    secret = load_local_secret()
+    if not secret:
+        return False
+    try:
+        save_local_secret(secret)
+        return True
+    except SecretKeyProtectionError:
+        return False
 
 
 def delete_local_secret():
@@ -208,7 +275,11 @@ def delete_local_secret():
 
 def stage_local_secret(secret: bytes):
     """Write the new key next to the old one; it only replaces it after the DB commit succeeded."""
-    _write_file(_staged_path(), secret)
+    try:
+        _write_file(_staged_path(), secret)
+    except Exception:
+        discard_staged_secret()
+        raise
 
 
 def commit_staged_secret():

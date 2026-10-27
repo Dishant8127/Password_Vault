@@ -800,7 +800,10 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
     conn.close()
 
     if secret:
-        secretkey.save_local_secret(secret)       # this device can now unlock without the kit
+        try:
+            secretkey.save_local_secret(secret)   # this device can now unlock without the kit
+        except OSError:
+            pass                                  # cannot cache safely: login will ask for the Emergency Kit
 
     if security_export:
         restore_security_preferences(security_export)
