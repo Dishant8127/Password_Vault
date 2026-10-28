@@ -5,7 +5,9 @@ Deliberately built from the SAME dialog primitives already used elsewhere
 (ModernDialog, ModernInputDialog's helpers, show_error/show_info/ask_yesno) so this
 feature does not introduce a new visual style.
 """
-from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QFrame
+import hmac
+
+from PyQt6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QFrame, QLineEdit
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
 
@@ -22,12 +24,37 @@ def _win(controller):
     return getattr(controller, "root_window", None) or getattr(controller, "root", None)
 
 
-class EmergencyKitDialog(ModernDialog):
-    """Shows the Secret Key exactly once, in the same style as other info dialogs."""
+def _clean_key_text(text) -> str:
+    return "".join(ch for ch in str(text or "").upper() if ch.isalnum())
 
-    def __init__(self, parent, secret_text):
-        super().__init__(parent, "Your Emergency Kit", width=560, height=420)
+
+def kit_confirmation_matches(secret_text, typed, count=8) -> bool:
+    """Did the person really copy the key? They must re-type its last `count` characters."""
+    expected = _clean_key_text(secret_text)[-count:]
+    given = _clean_key_text(typed)
+    return len(given) >= count and hmac.compare_digest(given[-count:], expected)
+
+
+def emergency_kit_matches(local_secret: bytes, typed_text) -> bool:
+    """Does the key the person holds equal the key this device actually uses?"""
+    try:
+        typed = secretkey.parse_secret(typed_text)
+    except secretkey.SecretKeyError:
+        return False
+    return hmac.compare_digest(typed, local_secret)
+
+
+class EmergencyKitDialog(ModernDialog):
+    """
+    mode="setup": shown once while enabling the Secret Key; the person must re-type the last
+                  8 characters before they can continue (a plain "I saved it" click is not enough).
+    mode="view":  shown again later (after re-authentication) from Settings.
+    """
+
+    def __init__(self, parent, secret_text, mode="setup"):
+        super().__init__(parent, "Your Emergency Kit", width=560, height=470 if mode == "setup" else 400)
         self.secret_text = secret_text
+        self.mode = mode
         self.acknowledged = False
         self._build()
 
@@ -35,7 +62,10 @@ class EmergencyKitDialog(ModernDialog):
         colors = self.theme_colors
         layout = self.container_layout
 
-        warn = QLabel("⚠️ Save this somewhere SAFE and OFFLINE. It is shown only once.")
+        headline = ("\u26a0\ufe0f Save this somewhere SAFE and OFFLINE. It is shown only once."
+                    if self.mode == "setup" else
+                    "\U0001F5DD\ufe0f Your Secret Key. Keep it offline and never share it.")
+        warn = QLabel(headline)
         warn.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
         warn.setWordWrap(True)
         warn.setStyleSheet("color: #EF4444; border: none; background: transparent;")
@@ -65,12 +95,28 @@ class EmergencyKitDialog(ModernDialog):
         desc.setStyleSheet(f"color: {colors['fg_secondary']}; border: none; background: transparent;")
         layout.addWidget(desc)
 
+        self.confirm_input = None
+        if self.mode == "setup":
+            prompt = QLabel("To confirm you saved it, type the LAST 8 characters of the key:")
+            prompt.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            prompt.setWordWrap(True)
+            prompt.setStyleSheet(f"color: {colors['fg']}; border: none; background: transparent;")
+            layout.addWidget(prompt)
+            self.confirm_input = QLineEdit()
+            self.confirm_input.setPlaceholderText("XXXX-XXXX")
+            self.confirm_input.setFont(QFont("Consolas", 12))
+            self.confirm_input.setStyleSheet(
+                f"background-color: {colors['entry_bg']}; color: {colors['entry_fg']}; "
+                f"border: 1px solid {colors['entry_border']}; border-radius: 6px; padding: 6px 10px;"
+            )
+            layout.addWidget(self.confirm_input)
+
         btn_row = QHBoxLayout()
-        copy_btn = ModernButton(self, text="📋 Copy", command=self._copy, width=140, height=38)
+        copy_btn = ModernButton(self, text="\U0001F4CB Copy", command=self._copy, width=140, height=38)
         btn_row.addWidget(copy_btn)
         btn_row.addStretch()
-        done_btn = ModernButton(self, text="I've saved it - Continue", command=self._confirm,
-                                width=220, height=38)
+        label = "Confirm & Continue" if self.mode == "setup" else "Close"
+        done_btn = ModernButton(self, text=label, command=self._confirm, width=200, height=38)
         btn_row.addWidget(done_btn)
         layout.addLayout(btn_row)
 
@@ -78,13 +124,16 @@ class EmergencyKitDialog(ModernDialog):
         copy_and_clear(self.secret_text, timeout=30)
 
     def _confirm(self):
-        if ask_yesno(
-            self, "Confirm",
-            "Have you saved the Secret Key somewhere safe and offline?",
-            yes_label="Yes, I saved it", no_label="Not yet"
-        ):
+        if self.mode != "setup":
+            self.accept()
+            return
+        if kit_confirmation_matches(self.secret_text, self.confirm_input.text()):
             self.acknowledged = True
             self.accept()
+        else:
+            show_error(self, "Does not match",
+                       "Those characters do not match the end of the key. "
+                       "Check your saved copy and try again.")
 
 
 def _propagate_fernet(controller, new_f):
@@ -101,7 +150,7 @@ def _propagate_fernet(controller, new_f):
 
 
 def _show_kit(controller, secret: bytes) -> bool:
-    dlg = EmergencyKitDialog(_win(controller), secretkey.format_secret(secret))
+    dlg = EmergencyKitDialog(_win(controller), secretkey.format_secret(secret), mode="setup")
     dlg.exec()
     return dlg.acknowledged
 
@@ -220,3 +269,53 @@ def recover_with_secret_key(parent, prompt_prefix=""):
             return secretkey.parse_secret(text)
         except secretkey.SecretKeyError as exc:
             show_error(parent, "Invalid Secret Key", str(exc))
+
+
+def _not_on_this_device(win):
+    show_warning(
+        win, "Not stored on this device",
+        "This device does not have the Secret Key saved. Use the Emergency Kit you saved "
+        "when you set it up (sign in once and enter it when asked)."
+    )
+
+
+def show_emergency_kit_flow(controller):
+    """Settings -> Secret Key -> Show Emergency Kit (master password + 2FA first)."""
+    win = _win(controller)
+    if getattr(controller, "fake_mode", False):
+        return
+    if not get_kdf_params().get("sk"):
+        show_info(win, "Not enabled", "This vault does not use a Secret Key.")
+        return
+    from gui.auth_controller import verify_user_identity
+    if not verify_user_identity(controller, "show your Emergency Kit"):
+        return
+    secret = secretkey.load_local_secret()
+    if not secret:
+        _not_on_this_device(win)
+        return
+    EmergencyKitDialog(win, secretkey.format_secret(secret), mode="view").exec()
+
+
+def verify_emergency_kit_flow(controller):
+    """Settings -> Secret Key -> Verify my copy: is the saved copy the REAL key?"""
+    win = _win(controller)
+    if getattr(controller, "fake_mode", False):
+        return
+    secret = secretkey.load_local_secret()
+    if not secret:
+        _not_on_this_device(win)
+        return
+    text = ask_string(
+        win, "Verify your Emergency Kit",
+        "Type or paste the key from your saved copy (PV1-XXXX-XXXX-...):",
+        password=False, ok_label="Check", placeholder="PV1-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+    )
+    if not text:
+        return
+    if emergency_kit_matches(secret, text):
+        show_info(win, "Your copy is correct", "\u2705 This is the key that protects your vault.", type="success")
+    else:
+        show_error(win, "Does not match",
+                   "This is NOT the key that protects your vault (or it has a typing mistake).\n\n"
+                   "Use 'Show Emergency Kit' and correct your saved copy now.")

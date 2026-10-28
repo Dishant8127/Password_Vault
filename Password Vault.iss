@@ -2,7 +2,7 @@
 ; NOTE: The value of AppId uniquely identifies this application.
 AppId={{5D2B4A1D-7C38-4E82-9B11-F5E245228D91}
 AppName=Password Vault
-AppVersion=1.0
+AppVersion=2.0
 AppPublisher=Dishant
 AppPublisherURL=https://github.com/Dishant8127
 AppSupportURL=https://github.com/Dishant8127

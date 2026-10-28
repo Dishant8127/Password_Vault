@@ -108,6 +108,10 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
     OneDrive-safe atomic write.
     """
     _refuse_decoy_session(fernet)
+    from core import config as _cfg
+    if (_cfg.REQUIRE_SECRET_KEY_FOR_CLOUD_BACKUP and "OneDrive" in str(out_dir)
+            and not get_kdf_params().get("sk")):
+        return None          # policy: no password-only backups in a cloud-synced folder
     os.makedirs(out_dir, exist_ok=True)
 
     rows = fetch_entries_for_backup(fake=False)

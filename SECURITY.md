@@ -9,7 +9,7 @@ Please report suspected vulnerabilities privately through GitHub's **Report a vu
 **Encryption and key derivation**
 
 - Vault entries and sensitive settings are encrypted with Fernet (AES + HMAC, authenticated) keys derived from the master password.
-- New vaults use **Argon2id** (64 MiB, 3 passes, 4 lanes). Legacy PBKDF2 vaults are re-keyed to Argon2id automatically right after the first successful unlock, in one transaction that rolls back on any error. A vault that has been upgraded cannot be opened by older builds.
+- New vaults use **Argon2id** (64 MiB, 3 passes, 4 lanes). Legacy PBKDF2 vaults are re-keyed to Argon2id automatically right after the first successful unlock, in one transaction that rolls back on any error. The upgrade is one-way (a vault that has been upgraded cannot be opened by older builds), so the app asks for confirmation before it runs.
 - KDF parameters read from a database or backup header are range-checked before use (a tampered header cannot demand gigabytes of RAM or a trivial iteration count).
 - Optional **Secret Key** (see below) mixes a random 128-bit value that is stored in neither the database nor any backup.
 
@@ -26,6 +26,7 @@ Please report suspected vulnerabilities privately through GitHub's **Report a vu
 
 - Backups are encrypted; restore verifies the wrapper KDF bounds and requires the backup's OTP or an unused recovery code when 2FA is enabled. Restore/import accept only the documented settings keys.
 - A decoy session can never create, export or import real backups.
+- `REQUIRE_SECRET_KEY_FOR_CLOUD_BACKUP` (core/config.py, default off) lets a high-security deployment refuse to write password-only backups into a cloud-synced (OneDrive) folder. Without the Secret Key the Settings backup card warns that a cloud copy is protected by the master password only.
 - Master-password rotation, Secret Key enabling and backup restore keep database changes in one transaction and roll back if protected data cannot be re-encrypted or restored.
 - Permanent deletion and the 30-day auto-purge also delete an entry's password history.
 - After a master-password change or enabling the Secret Key the app lists other `.vault` backup files that are still protected only by the previous key and offers to delete them.
@@ -39,6 +40,7 @@ Please report suspected vulnerabilities privately through GitHub's **Report a vu
 
 **Process and supply chain**
 
+- A rotating `app.log` in the protected app-data folder is written by every build (including the packaged, console-less one). A redaction layer removes encrypted tokens, Secret Keys and `password=`/`otp:`-style values before anything reaches the file.
 - Idle lock returns to the login flow and drops GUI references to the master password and key; Python does not guarantee memory zeroization.
 - `python -m unittest discover -s tests -v` runs the isolated security regression suite.
 - `requirements.lock.txt` and `requirements-ci.lock.txt` pin transitive versions with artifact hashes; install them with `pip install --require-hashes -r <lockfile>`.
@@ -53,7 +55,7 @@ Settings -> Security -> **Add a Secret Key** mixes a second, random 128-bit valu
     vault_key = HKDF(salt = Secret Key, ikm = Argon2id(master password, salt))
 
 - The Secret Key is **never written to the database or to any backup file**. Someone who only steals those files cannot even start a password-guessing attack.
-- It is shown once (the Emergency Kit screen) and is otherwise kept in a small local file protected with **Windows DPAPI** (bound to your Windows account), so day-to-day unlocks need only the master password.
+- It is shown once (the Emergency Kit screen); to continue, the person must re-type the last 8 characters, so a blind click is not enough. Settings -> Secret Key offers **Show Emergency Kit** (master password + 2FA required) and **Verify my copy** (checks that the saved copy really is the key). The key is otherwise kept in a small local file protected with **Windows DPAPI** (bound to your Windows account), so day-to-day unlocks need only the master password.
 - **The app fails closed.** If DPAPI is not available, or the file's access rights cannot be restricted, the Secret Key is not saved at all and the setup is refused before anything is changed. (Older builds could fall back to a plaintext copy; such a file is upgraded to DPAPI automatically at the next unlock when possible.) The unprotected file format exists only on non-Windows development machines.
 - On a new PC, after a Windows reinstall, or if the local file is lost, the app asks for the Emergency Kit key and then re-caches it on that device (if it cannot be cached safely it asks again next time).
 - Enabling it and every later master-password change re-encrypt the whole vault in one transaction; the new key file is staged first and only replaces the old one after the database commit.

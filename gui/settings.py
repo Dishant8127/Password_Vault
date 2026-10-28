@@ -19,7 +19,8 @@ from core.database import (
 from gui.otp_controller import enable_otp, disable_otp
 from gui.recovery_ui import regenerate_recovery_codes
 from gui.backup_ui import manual_backup, gui_export, gui_import, gui_csv_import
-from gui.secret_key_ui import enable_secret_key_flow
+from gui.secret_key_ui import (enable_secret_key_flow, show_emergency_kit_flow,
+                               verify_emergency_kit_flow)
 from core.database import get_kdf_params
 from core.config import CLIPBOARD_CLEAR_SEC, BACKUP_DIR
 
@@ -632,7 +633,14 @@ class SettingsScreen(QWidget):
                     "Add a second, offline key so a stolen database or backup alone "
                     "can never be cracked, even with the right password."
                 ),
-                actions=[] if sk_enabled else [{
+                actions=[
+                    {"text": "Show Emergency Kit",
+                     "cmd": lambda: show_emergency_kit_flow(self.controller),
+                     "type": "secondary"},
+                    {"text": "Verify my copy",
+                     "cmd": lambda: verify_emergency_kit_flow(self.controller),
+                     "type": "secondary"},
+                ] if sk_enabled else [{
                     "text": "Add a Secret Key",
                     "cmd": lambda: enable_secret_key_flow(self.controller),
                     "type": "primary"
@@ -689,7 +697,11 @@ class SettingsScreen(QWidget):
             add(card(
                 title="Vault Backup",
                 icon="☁️",
-                description="Create a local or cloud backup of your encrypted vault.",
+                description=(
+                    "\u26a0 This backup is synced to the cloud and protected by your master password "
+                    "only. Add a Secret Key (Security section) so a stolen cloud copy cannot be attacked."
+                    if (is_cloud and not get_kdf_params().get("sk")) else
+                    "Create a local or cloud backup of your encrypted vault."),
                 status="Cloud Enabled" if is_cloud else "Local Only",
                 status_type="success" if is_cloud else "warning",
                 actions=[{

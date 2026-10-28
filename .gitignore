@@ -8,3 +8,16 @@ dist
 *.egg-info
 Password_vault_backups
 Password_Vault.spec
+
+# --- user data & secrets must never be committed ---
+simple_vault
+simple_vault_backups
+password_vault
+*.db
+*.vault
+*.vault.sha256
+secret.key
+secret.key.new
+device.secret
+app.log*
+_assets_stage

@@ -11,6 +11,13 @@ from pathlib import Path
 # 🔐 SECURITY CONSTANTS
 # =========================================================
 
+# ---- Application ----
+APP_VERSION = "2.0.0"
+
+# High-security deployments: refuse to write backups into a cloud-synced folder (OneDrive)
+# unless the vault is protected by a Secret Key. Off by default so nothing silently stops working.
+REQUIRE_SECRET_KEY_FOR_CLOUD_BACKUP = False
+
 # ---- Cryptography ----
 KDF_ITERATIONS = 600_000
 LEGACY_KDF_ITERATIONS = 200_000

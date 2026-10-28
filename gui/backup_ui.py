@@ -23,6 +23,10 @@ from core.crypto import SecretKeyRequired
 def manual_backup(root_window, fernet):
     try:
         path = auto_export_backup(fernet)
+        if path is None:
+            show_toast(root_window, "Cloud backup is disabled until a Secret Key is added.",
+                       "warning", duration=5000)
+            return
         rotate_backups(BACKUP_DIR, BACKUP_KEEP)
         
         backup_msg = "Backup saved to OneDrive"

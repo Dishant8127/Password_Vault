@@ -503,7 +503,8 @@ class ModernLoginScreen(QWidget):
         self.main_layout.addStretch(1)
 
         # ── Corner labels ─────────────────────────────────────────
-        self.version_lbl = QLabel("v1.0.0", self)
+        from core.config import APP_VERSION
+        self.version_lbl = QLabel(f"v{APP_VERSION}", self)
         self.version_lbl.setFont(QFont("Segoe UI", 8))
         self.version_lbl.setStyleSheet("color: rgba(128,128,128,0.6); background: transparent;")
 

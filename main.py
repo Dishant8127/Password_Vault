@@ -38,7 +38,7 @@ from core.database import (
 from core.crypto import derive_key, build_fernet, decrypt_entry, default_kdf_params
 from core.rekey import upgrade_kdf_if_needed
 from core import secretkey
-from core.crypto import SecretKeyRequired
+from core.crypto import SecretKeyRequired, kdf_is_current
 from gui.secret_key_ui import recover_with_secret_key, maybe_suggest_secret_key
 from core.backup import restore_from_vault, find_latest_backup, auto_export_backup, Requires2FAError, Invalid2FAError
 from core.utils import anti_debug, set_app_icon
@@ -268,9 +268,21 @@ def main():
             # Silent security upgrade: a legacy PBKDF2 vault is re-keyed to the
             # memory-hard default while the master password is in hand. Must run
             # BEFORE anything else captures `fernet` (alert e-mail thread, GUI).
-            fernet, kdf_upgraded = upgrade_kdf_if_needed(
-                password, fernet, DB_FILE, get_kdf_params(), current_salt, log=logger.warning,
-                secret=login_secret)
+            kdf_upgraded = False
+            upgrade_now = True
+            if not kdf_is_current(get_kdf_params()):
+                upgrade_now = ask_yesno(
+                    main_container.centralWidget() or main_container,
+                    "Security upgrade available",
+                    "Your vault can be upgraded to the stronger Argon2id key protection used by this "
+                    "version. This is a ONE-WAY change: older versions of the app will no longer open "
+                    "the vault afterwards.\n\nIt is a good idea to copy your vault folder before "
+                    "upgrading.",
+                    yes_label="Upgrade now", no_label="Later")
+            if upgrade_now:
+                fernet, kdf_upgraded = upgrade_kdf_if_needed(
+                    password, fernet, DB_FILE, get_kdf_params(), current_salt, log=logger.warning,
+                    secret=login_secret)
             if kdf_upgraded:
                 log_event("KDF_UPGRADED", "Vault upgraded to the memory-hard Argon2id key derivation")
                 try:

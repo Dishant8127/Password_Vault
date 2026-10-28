@@ -69,6 +69,11 @@ PyInstaller.__main__.run([
 
     # Tkinter / PIL fixes - standard hooks are sufficient usually
     "--hidden-import=PIL._tkinter_finder",
+
+    # Loaded lazily inside functions (key derivation); make sure they are always bundled
+    "--hidden-import=cryptography.hazmat.primitives.kdf.argon2",
+    "--hidden-import=cryptography.hazmat.primitives.kdf.hkdf",
+    "--hidden-import=cryptography.hazmat.primitives.kdf.pbkdf2",
     # "--collect-all=gui",     <-- REDUNDANT & SLOW
     # "--collect-all=tkinter", <-- REDUNDANT & SLOW
     # "--collect-all=PIL",     <-- REDUNDANT & SLOW
@@ -78,4 +83,4 @@ PyInstaller.__main__.run([
 ])
 
 print("✅ Build complete!")
-print("📁 Check: dist/PasswordVault/PasswordVault.exe")
+print("📁 Check: dist/Password_Vault/Password_Vault.exe")

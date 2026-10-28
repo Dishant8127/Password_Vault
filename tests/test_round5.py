@@ -176,7 +176,8 @@ class SecretKeyFailClosedTests(IsolatedVaultTest):
 
     def test_an_old_plain_file_is_upgraded_when_dpapi_works_and_kept_when_it_does_not(self):
         secret = secretkey.generate_secret()
-        secretkey.save_local_secret(secret)                       # non-Windows -> 'plain'
+        with patch.object(secretkey, "_IS_WINDOWS", False):       # force the legacy 'plain' format on any OS
+            secretkey.save_local_secret(secret)
         self.assertEqual(secretkey.local_secret_mode(), "plain")
         _fake_dpapi_broken(self)
         self.assertFalse(secretkey.upgrade_local_secret_protection())
