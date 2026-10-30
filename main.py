@@ -6,65 +6,12 @@ SimpleVault - Secure Entry Point
 """
 
 import sys
-import ctypes
-import sqlite3
-import logging
-import os
-import threading
-
-from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QWidget
-from PyQt6.QtGui import QIcon
-from PyQt6.QtCore import Qt, QTimer
-
-from core.app_context import logger, get_resource_path
-from core.config import DB_FILE, MAX_WRONG_ATTEMPTS, LOGIN_LOCKOUT_SECONDS
-from core.database import (
-    init_db,
-    migrate_old_db_if_any,
-    load_salt,
-    fetch_all_entries,
-    fetch_entries_for_backup,
-    init_verifier,
-    has_master_password_verifier,
-    verify_master_password,
-    migrate_decoy_passwords_schema,
-    migrate_vault_columns,
-    get_kdf_params, set_kdf_params,
-    get_login_lockout_remaining, clear_failed_login_attempts, increment_failed_login_attempts,
-    backfill_vault_columns,
-    auto_purge_expired_deleted,
-)
-
-from core.crypto import derive_key, build_fernet, decrypt_entry, default_kdf_params
-from core.rekey import upgrade_kdf_if_needed
-from core.database import bind_session_key, unbind_session_key, encrypt_plain_meta
-from core import secretkey
-from core.crypto import SecretKeyRequired, kdf_is_current
-from gui.secret_key_ui import recover_with_secret_key, maybe_suggest_secret_key
-from core.backup import restore_from_vault, find_latest_backup, auto_export_backup, Requires2FAError, Invalid2FAError
-from core.utils import anti_debug, set_app_icon
-from gui.modern_dialogs import show_error, show_info, ask_yesno, ask_string, ask_otp
-from gui.toast import show_toast
-from gui.theme import get_theme
-
-from core.decoy import build_decoy_fernet
-
-from core.decoy_manager import (
-    check_decoy_password,
-    add_decoy_password,
-    load_decoy_passwords,
-    backfill_decoy_password_hashes
-)
-from core.audit import log_login_event, log_event
-from core.database import get_force_reset_flag
-
-from gui.dialogs import MasterPasswordDialog
-from gui.auth_controller import change_master_password
-from gui.modern_dialogs import show_warning
 
 
 def _secret_opens_vault(password, salt, params, secret):
     """True only if `secret` really unlocks this vault (needs the verifier row; no false positives)."""
+    from core.crypto import derive_key, build_fernet
+    from core.database import has_master_password_verifier, verify_master_password
     try:
         key = derive_key(password, salt, params=params, secret=secret)
         return has_master_password_verifier() and verify_master_password(build_fernet(key))
@@ -73,7 +20,94 @@ def _secret_opens_vault(password, salt, params, secret):
 
 
 def main():
+    from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QWidget
+    from PyQt6.QtGui import QIcon
+    from PyQt6.QtCore import QTimer, QEventLoop
+    from gui.boot_splash import BootSplash
+    from gui.theme import get_theme, get_theme_colors
+    import ctypes
+
+    # Set the Windows taskbar identity before creating the first window.
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "Dishant8127.PasswordVault.VaultApp.V2"
+        )
+    except Exception:
+        pass
+
+    # Resolve the saved/system theme before the first frame is painted.
+    base_theme = get_theme()
+    base_colors = get_theme_colors(base_theme)
+
     app = QApplication(sys.argv)
+    main_container = QMainWindow()
+    main_container.setWindowTitle("Password Vault")
+    splash = BootSplash(
+        main_container,
+        is_dark=base_theme == "dark",
+        foreground=base_colors["fg"],
+    )
+    main_container.setCentralWidget(splash)
+    main_container.showMaximized()
+    app.processEvents()
+    splash.set_status("Loading security components...")
+    app.processEvents()
+    import sqlite3
+    import logging
+    import os
+    import threading
+
+
+    from core.app_context import logger, get_resource_path
+    from core.config import DB_FILE, MAX_WRONG_ATTEMPTS, LOGIN_LOCKOUT_SECONDS
+    from core.database import (
+        init_db,
+        migrate_old_db_if_any,
+        load_salt,
+        fetch_all_entries,
+        fetch_entries_for_backup,
+        init_verifier,
+        has_master_password_verifier,
+        verify_master_password,
+        migrate_decoy_passwords_schema,
+        migrate_vault_columns,
+        get_kdf_params, set_kdf_params,
+        get_login_lockout_remaining, clear_failed_login_attempts, increment_failed_login_attempts,
+        backfill_vault_columns,
+        auto_purge_expired_deleted,
+    )
+    app.processEvents()
+
+    from core.crypto import derive_key, build_fernet, decrypt_entry, default_kdf_params
+    from core.rekey import upgrade_kdf_if_needed
+    from core.database import bind_session_key, unbind_session_key, encrypt_plain_meta
+    from core import secretkey
+    from core.crypto import SecretKeyRequired, kdf_is_current
+    app.processEvents()
+
+    from gui.secret_key_ui import recover_with_secret_key, maybe_suggest_secret_key
+    from core.backup import restore_from_vault, find_latest_backup, auto_export_backup, Requires2FAError, Invalid2FAError
+    from core.utils import anti_debug, set_app_icon
+    app.processEvents()
+
+    from gui.modern_dialogs import show_error, show_info, ask_yesno, ask_string, ask_otp
+    from gui.toast import show_toast
+    from core.decoy import build_decoy_fernet
+    app.processEvents()
+
+    from core.decoy_manager import (
+        check_decoy_password,
+        add_decoy_password,
+        load_decoy_passwords,
+        backfill_decoy_password_hashes
+    )
+    from core.audit import log_login_event, log_event
+    from core.database import get_force_reset_flag
+    app.processEvents()
+
+    from gui.dialogs import MasterPasswordDialog
+    from gui.auth_controller import change_master_password
+    from gui.modern_dialogs import show_warning
 
     # One copy at a time: a second unlocked copy could keep writing with an old key after a re-key.
     from core.instance_lock import SingleInstance
@@ -84,7 +118,7 @@ def main():
         QMessageBox.warning(None, "Password Vault",
                             "Password Vault is already running.\n\nClose the other window first.")
         return
-    
+
     # Set Global Application Icon (Title Bar + Taskbar)
     from core.app_context import get_resource_path
     # Prefer .ico (multi-size) → looks sharp at all DPIs on Windows
@@ -99,29 +133,6 @@ def main():
     if not app_icon.isNull():
         app.setWindowIcon(app_icon)
 
-    # Try to set DPI awareness and AppUserModelID for Windows
-    try:
-        # Changed ID to V2 to force Windows to refresh the taskbar icon cache
-        myappid = 'Dishant8127.PasswordVault.VaultApp.V2'
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
-        
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        try:
-            ctypes.windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
-
-    # Ensure high DPI scaling attributes are set for the application
-    if hasattr(Qt.ApplicationAttribute, 'AA_EnableHighDpiScaling'):
-        QApplication.setAttribute(Qt.ApplicationAttribute.AA_EnableHighDpiScaling, True)
-    if hasattr(Qt.ApplicationAttribute, 'AA_UseHighDpiPixmaps'):
-        QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps, True)
-
-    from gui.theme import get_theme_colors
-    base_theme = get_theme()
-    base_colors = get_theme_colors(base_theme)
-    
     # Global stylesheet setting for standard widgets
     app.setStyleSheet(f"""
         QWidget {{
@@ -135,15 +146,22 @@ def main():
         }}
     """)
 
+    splash.set_status("Preparing your vault...")
+    app.processEvents()
+
     # Detect/move a legacy working-directory DB before deciding whether this
     # is a new database; otherwise its KDF could be overwritten as new.
     migrate_old_db_if_any()
+    app.processEvents()
     is_new_database = not os.path.exists(DB_FILE)
     init_db()
+    app.processEvents()
     if is_new_database:
         set_kdf_params(default_kdf_params())          # new vaults start on Argon2id
     migrate_decoy_passwords_schema()
+    app.processEvents()
     migrate_vault_columns()
+    app.processEvents()
 
     # The DB file is created before the user sets a master password. Treat an
     # empty, unverified vault as setup-incomplete so closing the app during
@@ -187,7 +205,6 @@ def main():
     from gui.main_window import VaultGUI
     from gui.onboarding import OnboardingScreen
 
-    main_container = QMainWindow()
     # Set app icon for the container — use the same sharp icon
     if not app_icon.isNull():
         main_container.setWindowIcon(app_icon)
@@ -503,12 +520,20 @@ def main():
     # Initial screen — tell it whether a cloud backup was found
     backup_path = find_latest_backup() if is_fresh_install else None
     _has_backup = bool(backup_path and os.path.exists(backup_path))
+
+    # Allow enough animation frames after synchronous startup work so the
+    # loading state is visibly animated even on a very fast launch.
+    while splash.animation_frames < 36:
+        splash_wait = QEventLoop()
+        QTimer.singleShot(45, splash_wait.quit)
+        splash_wait.exec()
+
     login_screen = ModernLoginScreen(
         main_container, handle_login,
         is_fresh_install=is_fresh_install,
         has_backup=_has_backup
     )
-    QTimer.singleShot(50, main_container.showMaximized)
+    QTimer.singleShot(50, main_container.activateWindow)
 
     if is_fresh_install and _has_backup:
              # ── Automatic Restore Flow ──────────────────────────
@@ -591,8 +616,13 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as e:
-        logger.critical("Fatal application error", exc_info=True)
         try:
+            from core.app_context import logger
+            logger.critical("Fatal application error", exc_info=True)
+        except Exception:
+            pass
+        try:
+            from PyQt6.QtWidgets import QMessageBox
             msg_box = QMessageBox()
             msg_box.setIcon(QMessageBox.Icon.Critical)
             msg_box.setWindowTitle("Critical Error")
