@@ -43,7 +43,7 @@ class VaultViewScreen(QWidget):
 
         # Action buttons — clear hierarchy
         self.add_btn = ModernButton(
-            self, text="＋ Add Item",
+            self, text="＋ Add",
             command=lambda: add_dialog(self.controller),
             bg_color=self.colors['button_bg'],
             hover_color=self.colors['button_hover'],
