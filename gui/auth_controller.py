@@ -202,7 +202,7 @@ def lock_vault(controller, reason="startup"):
                 "Authentication Failed",
                 "Unable to verify authentication."
             )
-        except:
+        except Exception:
             pass
         import sys
         sys.exit(0)
@@ -315,6 +315,11 @@ def change_master_password(root_window, fernet, controller):
         conn = None
 
         controller.fernet = new_f
+        try:
+            from core.database import bind_session_key
+            bind_session_key(new_f)
+        except Exception:
+            pass
         if hasattr(controller, "findChildren"):
             from PyQt6.QtCore import QObject
             for obj in controller.findChildren(QObject):

@@ -588,7 +588,28 @@ def get_duplicate_passwords_map(fernet, fake_mode=False) -> set:
             pwd = payload.get("password", "")
             if pwd:
                 pwd_counts[pwd] = pwd_counts.get(pwd, 0) + 1
-        except:
+        except Exception:
             pass
     return {pwd for pwd, count in pwd_counts.items() if count > 1}
 
+
+
+def secure_delete(path) -> bool:
+    """
+    Best-effort delete of a file that holds secrets (e.g. an imported CSV): overwrite, flush, remove.
+    On SSDs and journaling / cloud-synced folders old copies can survive, so this is not a guarantee.
+    """
+    import os as _os
+    try:
+        size = _os.path.getsize(path)
+        with open(path, "r+b") as fh:
+            fh.write(b"\x00" * size)
+            fh.flush()
+            _os.fsync(fh.fileno())
+    except OSError:
+        pass
+    try:
+        _os.remove(path)
+        return True
+    except OSError:
+        return False

@@ -135,7 +135,7 @@ def gui_import(root_window, fernet, controller=None):
         try:
             auto_export_backup(fernet)
             rotate_backups(BACKUP_DIR, BACKUP_KEEP)
-        except:
+        except Exception:
             pass
             
         msg = f"✅ Imported {count} new entries"
@@ -170,7 +170,7 @@ def gui_import(root_window, fernet, controller=None):
             try:
                 auto_export_backup(fernet)
                 rotate_backups(BACKUP_DIR, BACKUP_KEEP)
-            except:
+            except Exception:
                 pass
                 
             msg = f"✅ Imported {count} new entries"
@@ -263,6 +263,15 @@ def gui_csv_import(root_window, fernet, controller=None):
             "success",
             duration=3500
         )
+        if ask_yesno(
+            root_window, "Delete the CSV file?",
+            "That CSV file contains your passwords in PLAIN TEXT. Delete it now?\n\n"
+            "(Best effort: copies on SSDs, in cloud-synced folders or in the Recycle Bin may remain.)",
+            yes_label="Delete it now", no_label="Keep it", accent_type="danger"
+        ):
+            from core.utils import secure_delete
+            if not secure_delete(infile):
+                show_toast(root_window, "Could not delete the file. Delete it manually.", "warning", duration=4000)
     except ValueError as e:
         show_toast(root_window, f"❌ {e}", "warning", duration=5000)
     except Exception as e:

@@ -3,7 +3,7 @@ from reportlab.pdfgen import canvas
 from reportlab.lib import colors
 from reportlab.lib.units import inch, mm
 from reportlab.lib.utils import ImageReader
-from datetime import datetime
+from datetime import datetime, timezone
 from pypdf import PdfReader, PdfWriter
 import os, tempfile, math
 
@@ -328,7 +328,7 @@ def _write_recovery_codes_pdf(codes, out_path, pdf_password, temp_path):
     c.drawCentredString(W / 2, card_y + 38, "■  Recommended: Print and store in a physically secure location")
 
     # Metadata
-    date_str = datetime.utcnow().strftime("%d %B %Y  •  %H:%M UTC")
+    date_str = datetime.now(timezone.utc).strftime("%d %B %Y  •  %H:%M UTC")
     c.setFillColor(C_TEXT_MUTED)
     c.setFont("Helvetica", 8)
     c.drawCentredString(W / 2, card_y + 22,

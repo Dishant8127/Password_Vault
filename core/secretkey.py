@@ -245,6 +245,11 @@ def save_local_secret(secret: bytes):
         raise
 
 
+def load_staged_secret():
+    """A key that was staged but never activated (crash/lock between DB commit and file replace)."""
+    return _read_file(_staged_path())
+
+
 def local_secret_mode():
     """'dpapi', 'plain' or None."""
     doc = _read_doc(secret_path())

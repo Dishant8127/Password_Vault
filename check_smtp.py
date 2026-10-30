@@ -1,10 +1,9 @@
 """Report whether SMTP credentials are stored; never prints or sends them."""
-from core.database import get_smtp_credentials
+from core.database import smtp_configured
 
 
 def check_smtp():
-    user, password = get_smtp_credentials()
-    if user and password:
+    if smtp_configured():
         print("SMTP credentials are present in the vault.")
         return 0
     print("SMTP credentials are not configured.")

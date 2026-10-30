@@ -424,7 +424,7 @@ class ModernLoginScreen(QWidget):
             from PyQt6.QtCore import QSize
             self.login_btn.setIcon(QIcon(get_resource_path("assets/lock.svg")))
             self.login_btn.setIconSize(QSize(20, 20))
-        except:
+        except Exception:
             pass
             
         card_layout.addWidget(self.login_btn, alignment=Qt.AlignmentFlag.AlignCenter)

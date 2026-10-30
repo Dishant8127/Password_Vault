@@ -4,6 +4,7 @@ Decoy password manager
 - Only accessible from REAL vault
 """
 
+from core.timeutil import utc_now_iso
 import sqlite3
 from datetime import datetime
 
@@ -43,7 +44,7 @@ def _verify_hash(password, encoded):
 # =================================================
 
 def add_decoy_password(fernet, password: str):
-    created_at = datetime.utcnow().isoformat() + "Z"
+    created_at = utc_now_iso()
 
     payload = {
         "password": password,
@@ -53,18 +54,21 @@ def add_decoy_password(fernet, password: str):
     blob = encrypt_entry(fernet, payload)
     pw_hash = _hash_pw(password)
 
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute(
-        """
-        INSERT INTO auth_aux
-        (password_hash, password_enc, created_at, active)
-        VALUES (?, ?, ?, 1)
-        """,
-        (pw_hash, blob, created_at)
-    )
-    conn.commit()
-    conn.close()
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        c.execute(
+            """
+            INSERT INTO auth_aux
+            (password_hash, password_enc, created_at, active)
+            VALUES (?, ?, ?, 1)
+            """,
+            (pw_hash, blob, created_at)
+        )
+        conn.commit()
+        conn.close()
+    finally:
+        conn.close()
 
 
 # =================================================
@@ -76,23 +80,26 @@ def load_decoy_passwords(fernet) -> list[str]:
     Return list of active decoy passwords (decrypted).
     REAL vault only.
     """
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute(
-        "SELECT password_enc FROM auth_aux WHERE active = 1"
-    )
-    rows = c.fetchall()
-    conn.close()
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        c.execute(
+            "SELECT password_enc FROM auth_aux WHERE active = 1"
+        )
+        rows = c.fetchall()
+        conn.close()
 
-    passwords = []
-    for (blob,) in rows:
-        try:
-            data = decrypt_entry(fernet, blob)
-            passwords.append(data["password"])
-        except Exception:
-            continue
+        passwords = []
+        for (blob,) in rows:
+            try:
+                data = decrypt_entry(fernet, blob)
+                passwords.append(data["password"])
+            except Exception:
+                continue
 
-    return passwords
+        return passwords
+    finally:
+        conn.close()
 
 
 # =================================================
@@ -103,37 +110,43 @@ def deactivate_decoy_password(fernet, password: str):
     """
     Disable (not delete) a decoy password.
     """
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute(
-        "SELECT id, password_enc FROM auth_aux WHERE active = 1"
-    )
-    rows = c.fetchall()
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        c.execute(
+            "SELECT id, password_enc FROM auth_aux WHERE active = 1"
+        )
+        rows = c.fetchall()
 
-    for row_id, blob in rows:
-        try:
-            data = decrypt_entry(fernet, blob)
-            if data["password"] == password:
-                c.execute(
-                    "UPDATE auth_aux SET active = 0 WHERE id = ?",
-                    (row_id,)
-                )
-                break
-        except Exception:
-            pass
+        for row_id, blob in rows:
+            try:
+                data = decrypt_entry(fernet, blob)
+                if data["password"] == password:
+                    c.execute(
+                        "UPDATE auth_aux SET active = 0 WHERE id = ?",
+                        (row_id,)
+                    )
+                    break
+            except Exception:
+                pass
             
-    conn.commit()
-    conn.close()
+        conn.commit()
+        conn.close()
+    finally:
+        conn.close()
 
 def is_decoy_password_hash(password: str) -> bool:
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("SELECT id, password_hash FROM auth_aux WHERE active = 1")
-    rows = c.fetchall()
-    conn.close()
-    legacy = hashlib.sha256(password.encode()).hexdigest()
-    return any((hmac.compare_digest(encoded, legacy) if encoded and len(encoded) == 64 else
-                _verify_hash(password, encoded or "")) for _, encoded in rows)
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        c.execute("SELECT id, password_hash FROM auth_aux WHERE active = 1")
+        rows = c.fetchall()
+        conn.close()
+        legacy = hashlib.sha256(password.encode()).hexdigest()
+        return any((hmac.compare_digest(encoded, legacy) if encoded and len(encoded) == 64 else
+                    _verify_hash(password, encoded or "")) for _, encoded in rows)
+    finally:
+        conn.close()
 
 
 def backfill_decoy_password_hashes(fernet):
@@ -141,28 +154,31 @@ def backfill_decoy_password_hashes(fernet):
     Populate password_hash for old decoy entries.
     Run once after migration.
     """
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("PRAGMA secure_delete = ON")
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        c.execute("PRAGMA secure_delete = ON")
 
-    c.execute(
-        "SELECT id, password_enc FROM auth_aux WHERE password_hash IS NULL OR length(password_hash)=64"
-    )
-    rows = c.fetchall()
+        c.execute(
+            "SELECT id, password_enc FROM auth_aux WHERE password_hash IS NULL OR length(password_hash)=64"
+        )
+        rows = c.fetchall()
 
-    for row_id, blob in rows:
-        try:
-            data = decrypt_entry(fernet, blob)
-            pw_hash = _hash_pw(data["password"])
-            c.execute(
-                "UPDATE auth_aux SET password_hash = ? WHERE id = ?",
-                (pw_hash, row_id)
-            )
-        except Exception:
-            pass
+        for row_id, blob in rows:
+            try:
+                data = decrypt_entry(fernet, blob)
+                pw_hash = _hash_pw(data["password"])
+                c.execute(
+                    "UPDATE auth_aux SET password_hash = ? WHERE id = ?",
+                    (pw_hash, row_id)
+                )
+            except Exception:
+                pass
 
-    conn.commit()
-    conn.close()
+        conn.commit()
+        conn.close()
+    finally:
+        conn.close()
 
 
 # =================================================

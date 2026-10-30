@@ -37,6 +37,7 @@ from core.database import (
 
 from core.crypto import derive_key, build_fernet, decrypt_entry, default_kdf_params
 from core.rekey import upgrade_kdf_if_needed
+from core.database import bind_session_key, unbind_session_key, encrypt_plain_meta
 from core import secretkey
 from core.crypto import SecretKeyRequired, kdf_is_current
 from gui.secret_key_ui import recover_with_secret_key, maybe_suggest_secret_key
@@ -62,8 +63,27 @@ from gui.auth_controller import change_master_password
 from gui.modern_dialogs import show_warning
 
 
+def _secret_opens_vault(password, salt, params, secret):
+    """True only if `secret` really unlocks this vault (needs the verifier row; no false positives)."""
+    try:
+        key = derive_key(password, salt, params=params, secret=secret)
+        return has_master_password_verifier() and verify_master_password(build_fernet(key))
+    except Exception:
+        return False
+
+
 def main():
     app = QApplication(sys.argv)
+
+    # One copy at a time: a second unlocked copy could keep writing with an old key after a re-key.
+    from core.instance_lock import SingleInstance
+    from core.config import APP_DIR as _APP_DIR
+    instance_guard = SingleInstance(os.path.join(str(_APP_DIR), "app.lock"))
+    if not instance_guard.acquire():
+        from PyQt6.QtWidgets import QMessageBox
+        QMessageBox.warning(None, "Password Vault",
+                            "Password Vault is already running.\n\nClose the other window first.")
+        return
     
     # Set Global Application Icon (Title Bar + Taskbar)
     from core.app_context import get_resource_path
@@ -89,7 +109,7 @@ def main():
     except Exception:
         try:
             ctypes.windll.user32.SetProcessDPIAware()
-        except:
+        except Exception:
             pass
 
     # Ensure high DPI scaling attributes are set for the application
@@ -149,14 +169,16 @@ def main():
         _now = datetime.now(timezone.utc)
         _cutoff = (_now - timedelta(days=29)).isoformat()  # entries with < 1 day left get reset
         _conn = _sqlite3.connect(DB_FILE)
-        _c = _conn.cursor()
-        for _tbl in ["entries", "entries_aux"]:
-            _c.execute(
-                f"UPDATE {_tbl} SET updated_at = ? WHERE is_deleted = 1 AND (updated_at IS NULL OR updated_at <= ?)",
-                (_now.isoformat(), _cutoff)
-            )
-        _conn.commit()
-        _conn.close()
+        try:
+            _c = _conn.cursor()
+            for _tbl in ["entries", "entries_aux"]:
+                _c.execute(
+                    f"UPDATE {_tbl} SET updated_at = ? WHERE is_deleted = 1 AND (updated_at IS NULL OR updated_at <= ?)",
+                    (_now.isoformat(), _cutoff)
+                )
+            _conn.commit()
+        finally:
+            _conn.close()
     except Exception as _fix_err:
         logger.warning(f"Recycle bin date reset skipped: {_fix_err}")
 
@@ -179,6 +201,7 @@ def main():
         # 🎭 2. DECOY CHECK
         # =================================================
         if check_decoy_password(password):
+             unbind_session_key()
              from core.decoy import log_decoy_access
              log_decoy_access(source="login_screen")
              log_event("DECOY_LOGIN", "Decoy vault opened from the login screen")
@@ -215,6 +238,11 @@ def main():
             secret_was_typed = False
             if kdf_params.get("sk"):
                 login_secret = secretkey.load_local_secret()
+                if not login_secret:
+                    staged = secretkey.load_staged_secret()      # crash-window recovery
+                    if staged and _secret_opens_vault(password, current_salt, kdf_params, staged):
+                        login_secret = staged
+                        secret_was_typed = True                  # cache it properly after sign-in
                 if not login_secret:
                     secret_was_typed = True
                     target = main_container.centralWidget() or main_container
@@ -289,6 +317,11 @@ def main():
                     auto_export_backup(fernet)        # rolling backup must not stay on the weak KDF
                 except Exception:
                     logger.warning("Backup refresh after KDF upgrade failed")
+            bind_session_key(fernet)             # encrypted metadata (e-mail, name, categories) opens now
+            try:
+                encrypt_plain_meta(fernet)       # one-time migration of older plaintext values
+            except Exception:
+                logger.warning("Metadata encryption migration skipped", exc_info=True)
             rows = fetch_all_entries(fake=False)
             is_first_run = len(all_rows) == 0
 
@@ -306,7 +339,7 @@ def main():
                             toast_type="error", 
                             duration=4000
                         ))
-                    except:
+                    except Exception:
                         pass
 
                 threading.Thread(
@@ -440,7 +473,8 @@ def main():
     def handle_logout():
         """Handle logout - return to login screen"""
         nonlocal current_vault_gui
-        
+
+        unbind_session_key()                 # the metadata key must not outlive the session
         try:
             from core.audit import log_event
             log_event("LOGOUT", "User logged out")
@@ -564,6 +598,6 @@ if __name__ == "__main__":
             msg_box.setWindowTitle("Critical Error")
             msg_box.setText(f"Application crashed:\n{e}")
             msg_box.exec()
-        except:
+        except Exception:
             pass
         raise

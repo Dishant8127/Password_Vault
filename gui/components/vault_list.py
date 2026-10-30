@@ -373,7 +373,7 @@ class VaultRow(QFrame):
                     try:
                         payload = safe_decrypt_fake(fernet, blob) if fake_mode else decrypt_entry(fernet, blob)
                         pwd = payload.get("password", "")
-                    except:
+                    except Exception:
                         pwd = ""
             
             if pwd:
@@ -832,7 +832,7 @@ class VaultList(QWidget):
                         "age_days": age_days,
                         "is_reused": is_reused
                     }
-                except:
+                except Exception:
                     pass
             self._metadata = filtered_metadata
             self.total_count = len(self._metadata)
@@ -898,7 +898,7 @@ class VaultList(QWidget):
                     "is_reused": is_reused
                 }
                 self._details_cache[eid] = info
-            except: pass
+            except Exception: pass
             
         for row in self.row_pool:
             if not row.isHidden() and row.entry_data:

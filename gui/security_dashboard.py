@@ -540,7 +540,7 @@ class SecurityDashboardScreen(QWidget):
             if val_lbl:
                 try:
                     val = int(val_lbl.text())
-                except:
+                except Exception:
                     val = 0
                 
                 if card == self.card_total:

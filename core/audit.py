@@ -1,3 +1,5 @@
+from core.timeutil import utc_now_iso
+import logging
 import sqlite3
 import platform
 import socket
@@ -17,9 +19,9 @@ def get_or_create_device_secret():
     secret_file = os.path.join(str(APP_DIR), "device.secret")
     if os.path.exists(secret_file):
         try:
-            with open(secret_file, "r") as f:   
+            with open(secret_file, "r") as f:
                 return f.read().strip()
-        except:
+        except OSError:
             pass
     
     new_secret = str(uuid.uuid4())
@@ -28,10 +30,14 @@ def get_or_create_device_secret():
             f.write(new_secret)
         if platform.system().lower() == "windows":
             import subprocess
-            subprocess.run(['attrib', '+h', secret_file], capture_output=True)
-    except:
-        pass
-        
+            subprocess.run(['attrib', '+h', secret_file], capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError:
+        # Could not persist. A random value would change on every call and trigger a "new device"
+        # alert at every sign-in, so fall back to a value that is stable for this machine.
+        logging.getLogger("Password_Vault").warning("device.secret could not be written; using a machine-stable fallback")
+        return hashlib.sha256(f"{platform.node()}|{uuid.getnode()}".encode()).hexdigest()
+
     return new_secret
 
 def get_device_hash(device_info_str):
@@ -50,7 +56,7 @@ def get_device_info():
         uname = platform.uname()
         # e.g. "Windows 11 (AMD64) - DISHANTPC"
         return f"{uname.system} {uname.release} ({uname.machine}) - {uname.node}"
-    except:
+    except Exception:
         return "Unknown Device"
 
 def get_local_ip():
@@ -64,7 +70,7 @@ def get_local_ip():
         ip = s.getsockname()[0]
         s.close()
         return ip
-    except:
+    except Exception:
         return "127.0.0.1"
 
 def log_login_event(event_type="LOGIN", fernet=None, failed_callback=None):
@@ -74,7 +80,7 @@ def log_login_event(event_type="LOGIN", fernet=None, failed_callback=None):
     """
     try:
         user_id = "local_admin"
-        timestamp = datetime.utcnow().isoformat() + "Z"
+        timestamp = utc_now_iso()
         ip = get_local_ip()
         device = get_device_info()
         location = "Local Device"

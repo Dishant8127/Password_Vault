@@ -26,7 +26,7 @@ Please report suspected vulnerabilities privately through GitHub's **Report a vu
 
 - Backups are encrypted; restore verifies the wrapper KDF bounds and requires the backup's OTP or an unused recovery code when 2FA is enabled. Restore/import accept only the documented settings keys.
 - A decoy session can never create, export or import real backups.
-- `REQUIRE_SECRET_KEY_FOR_CLOUD_BACKUP` (core/config.py, default off) lets a high-security deployment refuse to write password-only backups into a cloud-synced (OneDrive) folder. Without the Secret Key the Settings backup card warns that a cloud copy is protected by the master password only.
+- `REQUIRE_SECRET_KEY_FOR_CLOUD_BACKUP` (core/config.py, default off) lets a high-security deployment refuse to write password-only backups into a cloud-synced folder (OneDrive, Dropbox, Google Drive, iCloud, MEGA, pCloud, Nextcloud and similar). Without the Secret Key the Settings backup card warns that a cloud copy is protected by the master password only.
 - Master-password rotation, Secret Key enabling and backup restore keep database changes in one transaction and roll back if protected data cannot be re-encrypted or restored.
 - Permanent deletion and the 30-day auto-purge also delete an entry's password history.
 - After a master-password change or enabling the Secret Key the app lists other `.vault` backup files that are still protected only by the previous key and offers to delete them.
@@ -41,6 +41,10 @@ Please report suspected vulnerabilities privately through GitHub's **Report a vu
 **Process and supply chain**
 
 - A rotating `app.log` in the protected app-data folder is written by every build (including the packaged, console-less one). A redaction layer removes encrypted tokens, Secret Keys and `password=`/`otp:`-style values before anything reaches the file.
+- **Only one copy of the app can run at a time** (an operating-system file lock, released automatically if the process dies; the installer sees the app through a named mutex). A second copy that stayed unlocked could otherwise keep writing with an old key after the first one re-keyed the vault.
+- Metadata (alert e-mail, SMTP user name, display name, custom category names) is sealed with the vault key (`enc1:` + Fernet token), migrated automatically at the first sign-in, re-sealed on every re-key, and carried inside the encrypted backup payload.
+- After importing a CSV the app offers a best-effort secure delete of the plain-text file (copies on SSDs, cloud-synced folders and the Recycle Bin may remain).
+- Every SQLite connection is closed in a `try/finally` (a regression test enforces it), so an error cannot leave the database locked.
 - Idle lock returns to the login flow and drops GUI references to the master password and key; Python does not guarantee memory zeroization.
 - `python -m unittest discover -s tests -v` runs the isolated security regression suite.
 - `requirements.lock.txt` and `requirements-ci.lock.txt` pin transitive versions with artifact hashes; install them with `pip install --require-hashes -r <lockfile>`.
@@ -58,7 +62,7 @@ Settings -> Security -> **Add a Secret Key** mixes a second, random 128-bit valu
 - It is shown once (the Emergency Kit screen); to continue, the person must re-type the last 8 characters, so a blind click is not enough. Settings -> Secret Key offers **Show Emergency Kit** (master password + 2FA required) and **Verify my copy** (checks that the saved copy really is the key). The key is otherwise kept in a small local file protected with **Windows DPAPI** (bound to your Windows account), so day-to-day unlocks need only the master password.
 - **The app fails closed.** If DPAPI is not available, or the file's access rights cannot be restricted, the Secret Key is not saved at all and the setup is refused before anything is changed. (Older builds could fall back to a plaintext copy; such a file is upgraded to DPAPI automatically at the next unlock when possible.) The unprotected file format exists only on non-Windows development machines.
 - On a new PC, after a Windows reinstall, or if the local file is lost, the app asks for the Emergency Kit key and then re-caches it on that device (if it cannot be cached safely it asks again next time).
-- Enabling it and every later master-password change re-encrypt the whole vault in one transaction; the new key file is staged first and only replaces the old one after the database commit.
+- Enabling it and every later master-password change re-encrypt the whole vault in one transaction; the new key file is staged first and only replaces the old one after the database commit. If activating the key file fails AFTER the commit (antivirus or sync lock), the app keeps working with the new key, tells the user to keep the Emergency Kit, and the next sign-in can use the staged key or asks for the kit.
 - Backup headers record that a Secret Key is required (`"kdf":{"sk":1,...}`); stripping that flag does not help an attacker because the key would still be wrong.
 
 **It is irreversible without the kit.** Losing the Emergency Kit key *and* every device that has it cached means the vault can never be opened again, not even by its owner. There is deliberately no "forgot my Secret Key" path, because any such path would also work for an attacker holding the stolen files.
@@ -71,7 +75,7 @@ Settings -> Security -> **Add a Secret Key** mixes a second, random 128-bit valu
 - **Old backups keep opening with the old password / old key.** The app offers to delete other backup files in its backup folder, but copies elsewhere and cloud version history (e.g. OneDrive) must be cleared by you.
 - **The Secret Key's local file protects against a copied app folder and other Windows accounts, not against malware running as the same Windows user.**
 - **The decoy vault is not forensically deniable.** Its tables use neutral names, but the structure is still recognisable and its key is derived from the public salt.
-- **Metadata is visible without the key:** number of entries, update timestamps and ciphertext lengths.
+- **Some metadata is visible without the key:** number of entries, update timestamps and ciphertext lengths. (The alert e-mail, SMTP user name, display name and custom category names are sealed with the vault key.)
 - `anti_debug()` only checks `sys.gettrace()` and is not a security boundary; Python cannot guarantee key zeroization in memory.
 
 ## Scope and limits

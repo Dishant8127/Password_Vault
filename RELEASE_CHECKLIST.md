@@ -31,6 +31,11 @@ packaged EXE or a clean machine. Do these steps on Windows before shipping.
 - [ ] Backup now, restore on a second machine: asks for the Emergency Kit key and the 2FA code.
 - [ ] Decoy login: Settings has no Backup / Export / Import cards; nothing real can be exported.
 - [ ] Check `app.log` (app data folder) has entries and contains no passwords, tokens or keys.
+- [ ] Start a second copy while the first is open: it must refuse with "already running".
+- [ ] Open `vault.db` in a text/hex viewer: your e-mail, display name and category names must not appear.
+- [ ] Import a CSV: the app offers to delete the plain-text file; check it is gone.
+- [ ] Re-run the Secret Key setup while an antivirus is active: the vault must stay usable even if it shows the
+      "keep your kit" warning.
 
 ## 4. Upgrade test with REAL v1 data
 - [ ] Copy a real vault folder created by the previous version (`password_vault` + `Password_vault_backups`).

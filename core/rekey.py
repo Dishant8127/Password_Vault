@@ -66,6 +66,23 @@ def rekey_vault(conn, old_f, new_f, old_salt, new_salt, new_params):
         c.execute("UPDATE meta SET v = ? WHERE k = 'smtp_password'",
                   (new_f.encrypt(plain.encode()).decode(),))
 
+    # metadata sealed with the vault key ("enc1:"): a value we cannot open is dropped, never blocks a re-key
+    from core.database import ENC_PREFIX, ENCRYPTED_META_KEYS
+    for meta_key in ENCRYPTED_META_KEYS:
+        c.execute("SELECT v FROM meta WHERE k = ?", (meta_key,))
+        row = c.fetchone()
+        if not row or row[0] is None:
+            continue
+        raw = row[0].decode("utf-8", "replace") if isinstance(row[0], (bytes, bytearray)) else row[0]
+        if not raw.startswith(ENC_PREFIX):
+            continue
+        try:
+            plain = old_f.decrypt(raw[len(ENC_PREFIX):].encode("ascii"))
+            c.execute("UPDATE meta SET v = ? WHERE k = ?",
+                      (ENC_PREFIX + new_f.encrypt(plain).decode("ascii"), meta_key))
+        except Exception:
+            c.execute("DELETE FROM meta WHERE k = ?", (meta_key,))
+
     c.execute("SELECT id, password_enc FROM auth_aux")
     for d_id, d_blob in c.fetchall():
         d_payload = decrypt_entry(old_f, d_blob)
@@ -79,6 +96,17 @@ def rekey_vault(conn, old_f, new_f, old_salt, new_salt, new_params):
         c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_iterations', ?)", (str(new_params["i"]),))
     else:
         c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_params', ?)", (dump_kdf_params(new_params),))
+
+
+class SecretKeyNotCached(Exception):
+    """
+    The vault WAS re-keyed (committed) but this device could not activate the new key file.
+    Carries the new Fernet so the caller can keep working with the CORRECT key.
+    """
+    def __init__(self, fernet, cause=None):
+        super().__init__("The Secret Key could not be saved on this device")
+        self.fernet = fernet
+        self.cause = cause
 
 
 def upgrade_kdf_if_needed(password, fernet, db_file, current_params, current_salt, log=None, secret=None):
@@ -136,17 +164,29 @@ def enable_secret_key(password, fernet, db_file, current_params, current_salt, n
     new_salt = os.urandom(16)
     new_f = build_fernet(derive_key(password, new_salt, params=new_params, secret=new_secret))
     secretkey.stage_local_secret(new_secret)               # verified read-back, not active yet
-    conn = sqlite3.connect(db_file)
     try:
-        rekey_vault(conn, fernet, new_f, current_salt, new_salt, new_params)
-        conn.commit()
-    except Exception:
+        conn = sqlite3.connect(db_file)
         try:
-            conn.rollback()
-        finally:
-            conn.close()
-            secretkey.discard_staged_secret()
-        raise
-    conn.close()
-    secretkey.commit_staged_secret()
-    return new_f
+            rekey_vault(conn, fernet, new_f, current_salt, new_salt, new_params)
+            conn.commit()
+        except Exception:
+            try:
+                conn.rollback()
+            finally:
+                conn.close()
+                secretkey.discard_staged_secret()
+            raise
+        conn.close()
+        # The database is committed from here on: NEVER raise a plain error, because the caller would
+        # then keep using the old key and everything it saves afterwards would be unreadable.
+        try:
+            secretkey.commit_staged_secret()
+        except Exception as first:
+            try:
+                secretkey.stage_local_secret(new_secret)        # one more try; a staged copy survives a failed commit
+                secretkey.commit_staged_secret()
+            except Exception:
+                raise SecretKeyNotCached(new_f, first) from first
+        return new_f
+    finally:
+        conn.close()

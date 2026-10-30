@@ -692,7 +692,8 @@ class SettingsScreen(QWidget):
 
         # ── ☁️ Backup & Data ──────────────────────────────────────
         sl.addWidget(_section_header("☁️  Backup & Data", self.theme_colors))
-        is_cloud = "OneDrive" in BACKUP_DIR
+        from core.config import is_cloud_synced_path
+        is_cloud = is_cloud_synced_path(BACKUP_DIR)
         if not self.fake_mode:      # a decoy session must never touch real backups
             add(card(
                 title="Vault Backup",

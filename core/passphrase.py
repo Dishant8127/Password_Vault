@@ -1162,8 +1162,6 @@ def generate_passphrase(word_count=4, separator="-") -> str:
     Includes words, a random number, and a special character.
     Example: blue-horse-mountain-42@
     """
-    import random
-    
     # Pick words and capitalize them
     words = [secrets.choice(EFF_WORDLIST).capitalize() for _ in range(word_count)]
     

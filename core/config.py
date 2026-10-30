@@ -78,7 +78,7 @@ def detect_onedrive_path():
                     path, _ = winreg.QueryValueEx(key, "UserFolder")
                     if path and os.path.isdir(path):
                         return os.path.normpath(path)
-            except: pass
+            except Exception: pass
 
             # 2. Check Business OneDrive
             try:
@@ -86,8 +86,8 @@ def detect_onedrive_path():
                     path, _ = winreg.QueryValueEx(key, "UserFolder")
                     if path and os.path.isdir(path):
                         return os.path.normpath(path)
-            except: pass
-        except:
+            except Exception: pass
+        except Exception:
             pass
 
     # Fallback to Env Vars
@@ -128,6 +128,19 @@ def detect_onedrive_path():
 # =========================================================
 # ☁️ BACKUP DIRECTORY (OneDrive preferred)
 # =========================================================
+
+CLOUD_FOLDER_MARKERS = (
+    "onedrive", "dropbox", "google drive", "googledrive", "icloud", "box sync", "box ", "pcloud",
+    "mega", "sync.com", "nextcloud", "tresorit", "owncloud",
+)
+
+
+def is_cloud_synced_path(path) -> bool:
+    """True when any folder in `path` belongs to a well-known cloud-sync client (not just OneDrive)."""
+    import re
+    parts = [p.lower() for p in re.split(r"[\\/]+", str(path)) if p]      # works for Windows and POSIX paths
+    return any(part.startswith(marker) for part in parts for marker in CLOUD_FOLDER_MARKERS)
+
 
 def adopt_legacy_dir(new, old, marker_suffixes=()):
     """

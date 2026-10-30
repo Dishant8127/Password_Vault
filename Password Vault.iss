@@ -3,6 +3,11 @@
 AppId={{5D2B4A1D-7C38-4E82-9B11-F5E245228D91}
 AppName=Password Vault
 AppVersion=2.0
+AppMutex=PasswordVaultSingleInstance
+CloseApplications=yes
+ArchitecturesInstallIn64BitMode=x64
+; Code signing (set up signtool in Inno Setup, then enable):
+; SignTool=signtool
 AppPublisher=Dishant
 AppPublisherURL=https://github.com/Dishant8127
 AppSupportURL=https://github.com/Dishant8127

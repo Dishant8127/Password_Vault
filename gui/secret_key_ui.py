@@ -17,7 +17,7 @@ from gui.components.buttons import ModernButton
 from core.utils import copy_and_clear
 from core import secretkey
 from core.database import get_kdf_params, load_salt, DB_FILE
-from core.rekey import enable_secret_key
+from core.rekey import enable_secret_key, SecretKeyNotCached
 
 
 def _win(controller):
@@ -139,6 +139,11 @@ class EmergencyKitDialog(ModernDialog):
 def _propagate_fernet(controller, new_f):
     """Every screen keeps its own `fernet`; all of them must switch to the new key at once."""
     controller.fernet = new_f
+    try:
+        from core.database import bind_session_key
+        bind_session_key(new_f)
+    except Exception:
+        pass
     if hasattr(controller, "findChildren"):
         from PyQt6.QtCore import QObject
         for obj in controller.findChildren(QObject):
@@ -194,8 +199,11 @@ def enable_secret_key_flow(controller):
         show_warning(win, "Cancelled", "Secret Key setup was cancelled. Nothing was changed.")
         return
 
+    cached = True
     try:
         new_f = enable_secret_key(pw, controller.fernet, DB_FILE, get_kdf_params(), load_salt(), secret)
+    except SecretKeyNotCached as partial:
+        new_f, cached = partial.fernet, False        # vault IS protected now; continue with the NEW key
     except Exception as exc:
         show_error(win, "Failed", f"Could not enable the Secret Key: {exc}\nYour vault was not changed.")
         return
@@ -211,8 +219,14 @@ def enable_secret_key_flow(controller):
         auto_export_backup(new_f)
     except Exception:
         pass
-    show_info(win, "Secret Key enabled",
-             "Your vault is now protected by your master password AND this Secret Key.")
+    if cached:
+        show_info(win, "Secret Key enabled",
+                 "Your vault is now protected by your master password AND this Secret Key.")
+    else:
+        show_warning(win, "Secret Key enabled - keep your kit",
+                    "Your vault IS now protected by your master password AND the Secret Key, but this "
+                    "device could not save the key (an antivirus or sync program may have locked the "
+                    "file). You will be asked for the Emergency Kit key at your next sign-in. Keep it safe.")
     try:
         from gui.backup_cleanup import offer_stale_backup_cleanup
         offer_stale_backup_cleanup(win, "adding the Secret Key")

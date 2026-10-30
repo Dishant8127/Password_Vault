@@ -566,6 +566,6 @@ class VaultGUI(QMainWindow):
             QApplication.clipboard().clear()
             from core.database import clear_all_sessions
             clear_all_sessions()
-        except:
+        except Exception:
             pass
         super().closeEvent(event)

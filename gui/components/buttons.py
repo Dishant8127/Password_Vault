@@ -22,7 +22,7 @@ def get_contrast_color(bg_color):
             
         luminance = (0.299 * r + 0.587 * g + 0.114 * b)
         return "black" if luminance > 160 else "white"
-    except:
+    except Exception:
         return "white"
 
 class StyledButton(QPushButton):

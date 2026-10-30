@@ -6,6 +6,7 @@ Backup & Restore layer for Password_Vault
 - Safe restore after DB loss
 """
 
+from core.timeutil import utc_now_iso
 import os
 import json
 import base64
@@ -109,7 +110,7 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
     """
     _refuse_decoy_session(fernet)
     from core import config as _cfg
-    if (_cfg.REQUIRE_SECRET_KEY_FOR_CLOUD_BACKUP and "OneDrive" in str(out_dir)
+    if (_cfg.REQUIRE_SECRET_KEY_FOR_CLOUD_BACKUP and _cfg.is_cloud_synced_path(out_dir)
             and not get_kdf_params().get("sk")):
         return None          # policy: no password-only backups in a cloud-synced folder
     os.makedirs(out_dir, exist_ok=True)
@@ -134,7 +135,7 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
 
     payload = json.dumps(
         {
-            "exported_at": datetime.utcnow().isoformat() + "Z",
+            "exported_at": utc_now_iso(),
             "entries": export_list,
             "security_export": security_blob
         },
@@ -256,7 +257,7 @@ def export_encrypted_file(fernet, out_file):
 
     payload = json.dumps(
         {
-            "exported_at": datetime.utcnow().isoformat() + "Z",
+            "exported_at": utc_now_iso(),
             "entries": export_list,
             "security_export": security_blob
         },
@@ -295,62 +296,65 @@ def export_encrypted_selected_entries(fernet, entry_ids, out_file, fake=False):
     _refuse_decoy_session(fernet)
     if not entry_ids: return
     table = "entries_aux" if fake else "entries"
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    placeholders = ",".join("?" for _ in entry_ids)
-    c.execute(f"SELECT id, service, data, is_deleted, updated_at FROM {table} WHERE id IN ({placeholders})", entry_ids)
-    rows = c.fetchall()
-    conn.close()
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        placeholders = ",".join("?" for _ in entry_ids)
+        c.execute(f"SELECT id, service, data, is_deleted, updated_at FROM {table} WHERE id IN ({placeholders})", entry_ids)
+        rows = c.fetchall()
+        conn.close()
 
-    export_list = []
-    for id_, service, blob, is_deleted, updated_at in rows:
-        try:
-            service = decrypt_entry(fernet, blob).get("service", "")
-        except Exception:
-            service = ""
-        export_list.append({
-            "id": id_,
-            "service": service,
-            "data_b64": base64.b64encode(blob).decode("ascii"),
-            "is_deleted": is_deleted,
-            "updated_at": updated_at
-        })
+        export_list = []
+        for id_, service, blob, is_deleted, updated_at in rows:
+            try:
+                service = decrypt_entry(fernet, blob).get("service", "")
+            except Exception:
+                service = ""
+            export_list.append({
+                "id": id_,
+                "service": service,
+                "data_b64": base64.b64encode(blob).decode("ascii"),
+                "is_deleted": is_deleted,
+                "updated_at": updated_at
+            })
 
-    security_blob = get_full_security_export()
+        security_blob = get_full_security_export()
 
-    payload = json.dumps(
-        {
-            "exported_at": datetime.utcnow().isoformat() + "Z",
-            "entries": export_list,
-            "security_export": security_blob
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":")
-    ).encode("utf-8")
+        payload = json.dumps(
+            {
+                "exported_at": utc_now_iso(),
+                "entries": export_list,
+                "security_export": security_blob
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":")
+        ).encode("utf-8")
 
-    token = fernet.encrypt(payload)
-    salt = load_salt()
+        token = fernet.encrypt(payload)
+        salt = load_salt()
 
-    wrapper = {
-        "salt_b64": base64.b64encode(salt).decode("ascii"),
-        **_wrapper_kdf_fields(),
-        "token_b64": base64.b64encode(token).decode("ascii")
-    }
+        wrapper = {
+            "salt_b64": base64.b64encode(salt).decode("ascii"),
+            **_wrapper_kdf_fields(),
+            "token_b64": base64.b64encode(token).decode("ascii")
+        }
 
-    with open(out_file, "wb") as fh:
-        fh.write(
-            json.dumps(
-                wrapper,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":")
-            ).encode("utf-8")
-        )
+        with open(out_file, "wb") as fh:
+            fh.write(
+                json.dumps(
+                    wrapper,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":")
+                ).encode("utf-8")
+            )
 
-    if not secure_file_permissions(out_file, hide=False):
-        raise PermissionError("Could not restrict access to the encrypted backup")
-    return out_file
+        if not secure_file_permissions(out_file, hide=False):
+            raise PermissionError("Could not restrict access to the encrypted backup")
+        return out_file
+    finally:
+        conn.close()
 
 
 # =========================================================
@@ -596,7 +600,7 @@ def import_encrypted_file(fernet, in_file, otp_code=None, backup_password=None, 
 
             item_updated_at = item.get("updated_at")
             is_deleted = item.get("is_deleted", 0) or 0
-            updated_at = item_updated_at or payload.get("updated_at") or datetime.utcnow().isoformat() + "Z"
+            updated_at = item_updated_at or payload.get("updated_at") or utc_now_iso()
             fp = _entry_fingerprint(payload)
             if fp in seen:
                 continue
@@ -728,98 +732,101 @@ def restore_from_vault(master_password, vault_path, clear_existing=False, otp_co
 
         clear_failed_otp_attempts()
 
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
 
-    if clear_existing:
-        # Full replace: wipe everything the backup is about to recreate, so no
-        # leftover entries, settings, history or sessions of the CURRENT vault
-        # survive the restore. Runs before the salt is written, and inside the
-        # transaction that gets committed at the end (a failure = no change).
-        c.execute("DELETE FROM entries")
-        c.execute("DELETE FROM security")
-        for optional in ("password_history", "sessions", "meta",
-                         "entries_aux", "auth_aux", "recovery_codes",
-                         "audit_log", "login_events"):
-            try:
-                c.execute(f"DELETE FROM {optional}")
-            except sqlite3.Error:
-                pass
-
-    c.execute(
-        "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
-        (SALT_KEY, salt)
-    )
-    if kdf_params["kdf"] == "pbkdf2" and not kdf_params.get("sk"):
-        c.execute("DELETE FROM meta WHERE k = 'kdf_params'")
-        c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_iterations', ?)",
-                  (str(kdf_params["i"]),))
-    else:
-        c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_params', ?)",
-                  (dump_kdf_params(kdf_params),))
-
-    entry_id_map = {}
-
-    for item in entries:
-        name = item.get("service")
-        blob = base64.b64decode(item.get("data_b64"))
-        is_deleted = item.get("is_deleted", 0)
-        # Use updated_at from item (DB column) if available, otherwise from payload
-        item_updated_at = item.get("updated_at")
-        
-        # Populating optimized columns
-        updated_at = ""
-        category = "All"
-        is_favorite = 0
-        try:
-            p = decrypt_entry(fernet, blob)
-            # Use item_updated_at if it exists (captured deletion time), otherwise payload/now
-            updated_at = item_updated_at or p.get("updated_at") or datetime.utcnow().isoformat() + "Z"
-            category = p.get("category", "All")
-            is_favorite = 1 if p.get("favorite", False) else 0
-        except:
-            updated_at = item_updated_at or datetime.utcnow().isoformat() + "Z"
-
-        updated_at = _refresh_bin_timestamp(is_deleted, updated_at)
+        if clear_existing:
+            # Full replace: wipe everything the backup is about to recreate, so no
+            # leftover entries, settings, history or sessions of the CURRENT vault
+            # survive the restore. Runs before the salt is written, and inside the
+            # transaction that gets committed at the end (a failure = no change).
+            c.execute("DELETE FROM entries")
+            c.execute("DELETE FROM security")
+            for optional in ("password_history", "sessions", "meta",
+                             "entries_aux", "auth_aux", "recovery_codes",
+                             "audit_log", "login_events"):
+                try:
+                    c.execute(f"DELETE FROM {optional}")
+                except sqlite3.Error:
+                    pass
 
         c.execute(
-            "INSERT INTO entries (service, data, updated_at, category, is_favorite, is_deleted) VALUES (?, ?, ?, ?, ?, ?)",
-            ("", blob, updated_at, "All", 0, is_deleted)
+            "INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)",
+            (SALT_KEY, salt)
         )
-        entry_id_map[item.get("id")] = c.lastrowid
+        if kdf_params["kdf"] == "pbkdf2" and not kdf_params.get("sk"):
+            c.execute("DELETE FROM meta WHERE k = 'kdf_params'")
+            c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_iterations', ?)",
+                      (str(kdf_params["i"]),))
+        else:
+            c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('kdf_params', ?)",
+                      (dump_kdf_params(kdf_params),))
 
-    try:
-        if security_export:
-            restore_security_import(
-                security_export, entry_id_map, conn=conn, commit=False,
-                strict=True, restore_files=False,
+        entry_id_map = {}
+
+        for item in entries:
+            name = item.get("service")
+            blob = base64.b64decode(item.get("data_b64"))
+            is_deleted = item.get("is_deleted", 0)
+            # Use updated_at from item (DB column) if available, otherwise from payload
+            item_updated_at = item.get("updated_at")
+        
+            # Populating optimized columns
+            updated_at = ""
+            category = "All"
+            is_favorite = 0
+            try:
+                p = decrypt_entry(fernet, blob)
+                # Use item_updated_at if it exists (captured deletion time), otherwise payload/now
+                updated_at = item_updated_at or p.get("updated_at") or utc_now_iso()
+                category = p.get("category", "All")
+                is_favorite = 1 if p.get("favorite", False) else 0
+            except Exception:
+                updated_at = item_updated_at or utc_now_iso()
+
+            updated_at = _refresh_bin_timestamp(is_deleted, updated_at)
+
+            c.execute(
+                "INSERT INTO entries (service, data, updated_at, category, is_favorite, is_deleted) VALUES (?, ?, ?, ?, ?, ?)",
+                ("", blob, updated_at, "All", 0, is_deleted)
             )
-        if used_recovery_hash:
-            c.execute("DELETE FROM recovery_codes WHERE code_hash = ?", (used_recovery_hash,))
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        conn.close()
-        raise
-    conn.close()
+            entry_id_map[item.get("id")] = c.lastrowid
 
-    if secret:
         try:
-            secretkey.save_local_secret(secret)   # this device can now unlock without the kit
-        except OSError:
-            pass                                  # cannot cache safely: login will ask for the Emergency Kit
+            if security_export:
+                restore_security_import(
+                    security_export, entry_id_map, conn=conn, commit=False,
+                    strict=True, restore_files=False,
+                )
+            if used_recovery_hash:
+                c.execute("DELETE FROM recovery_codes WHERE code_hash = ?", (used_recovery_hash,))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            conn.close()
+            raise
+        conn.close()
 
-    if security_export:
-        restore_security_preferences(security_export)
+        if secret:
+            try:
+                secretkey.save_local_secret(secret)   # this device can now unlock without the kit
+            except OSError:
+                pass                                  # cannot cache safely: login will ask for the Emergency Kit
 
-    # The rolling cloud backup still holds the pre-restore vault — refresh it
-    # so a reset right after this restore would bring back THIS state.
-    try:
-        auto_export_backup(fernet)
-    except Exception as e:
-        print(f"WARNING: Backup after restore failed: {e}")
+        if security_export:
+            restore_security_preferences(security_export)
 
-    return len(entries)
+        # The rolling cloud backup still holds the pre-restore vault — refresh it
+        # so a reset right after this restore would bring back THIS state.
+        try:
+            auto_export_backup(fernet)
+        except Exception as e:
+            print(f"WARNING: Backup after restore failed: {e}")
+
+        return len(entries)
+    finally:
+        conn.close()
 
 
 # =========================================================

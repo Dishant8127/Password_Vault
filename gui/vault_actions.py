@@ -124,7 +124,7 @@ def refresh_list(controller):
     finally:
         controller._is_refreshing = False
         try: reset_idle_timer(controller)
-        except: pass
+        except Exception: pass
 
 
 # -----------------------------------------------------
@@ -254,106 +254,109 @@ def edit_selected(controller):
     if not entry_id:
         return
 
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    table = "entries_aux" if getattr(controller, 'fake_mode', False) else "entries"
-    c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
-    blob = c.fetchone()[0]
-    conn.close()
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        table = "entries_aux" if getattr(controller, 'fake_mode', False) else "entries"
+        c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
+        blob = c.fetchone()[0]
+        conn.close()
 
-    payload = (
-        safe_decrypt_fake(controller.fernet, blob)
-        if getattr(controller, 'fake_mode', False) and safe_decrypt_fake
-        else decrypt_entry(controller.fernet, blob)
-    )
+        payload = (
+            safe_decrypt_fake(controller.fernet, blob)
+            if getattr(controller, 'fake_mode', False) and safe_decrypt_fake
+            else decrypt_entry(controller.fernet, blob)
+        )
 
-    dlg = AddEditDialog(controller.root_window, payload, controller.fernet)
-    dlg._entry_id = entry_id  # used by "View History" button
-    dlg.exec()
-    if dlg.result:
-        has_changes = False
-        common_keys = ["service", "login", "password", "url", "category", "notes", "tags", "favorite"]
+        dlg = AddEditDialog(controller.root_window, payload, controller.fernet)
+        dlg._entry_id = entry_id  # used by "View History" button
+        dlg.exec()
+        if dlg.result:
+            has_changes = False
+            common_keys = ["service", "login", "password", "url", "category", "notes", "tags", "favorite"]
         
-        for key in common_keys:
-            old_val = payload.get(key)
-            new_val = dlg.result.get(key)
+            for key in common_keys:
+                old_val = payload.get(key)
+                new_val = dlg.result.get(key)
             
-            if old_val is None: old_val = ""
-            if new_val is None: new_val = ""
+                if old_val is None: old_val = ""
+                if new_val is None: new_val = ""
             
-            if key == "tags":
-                if old_val != new_val:
-                    has_changes = True
-                    break
-            else:
-                 if str(old_val) != str(new_val):
-                     has_changes = True
-                     break
+                if key == "tags":
+                    if old_val != new_val:
+                        has_changes = True
+                        break
+                else:
+                     if str(old_val) != str(new_val):
+                         has_changes = True
+                         break
         
-        if not has_changes:
-             show_toast(
+            if not has_changes:
+                 show_toast(
+                    controller.root_window,
+                    "No changes made",
+                    "info",
+                    duration=2000
+                 )
+                 return
+
+            password = dlg.result.get("password", "")
+        
+            if password:
+                from core.utils import password_strength_score
+                strength = password_strength_score(password)
+                if strength < 50:
+                    show_toast(
+                        controller.root_window,
+                        "⚠ Weak password detected",
+                        "warning",
+                        duration=4000
+                    )
+            
+                duplicates = check_duplicate_password(controller, password, exclude_id=entry_id)
+                if duplicates:
+                    count = len(duplicates)
+                    services = ", ".join(duplicates[:3])
+                    if count > 3:
+                        services += f" and {count - 3} more"
+                    show_toast(
+                        controller.root_window,
+                        "⚠ This password is already used",
+                        "warning",
+                        duration=5000
+                    )
+        
+            # Save old password to history if it changed
+            old_password = payload.get("password", "")
+            new_password = dlg.result.get("password", "")
+            if old_password and new_password and old_password != new_password and not getattr(controller, 'fake_mode', False):
+                try:
+                    from core.database import save_password_history
+                    save_password_history(controller.fernet, entry_id, old_password)
+                except Exception:
+                    pass
+
+            update_entry_db(
+                entry_id,
+                controller.fernet,
+                dlg.result,
+                fake=getattr(controller, 'fake_mode', False),
+            )
+        
+            controller.data_stale = True
+            refresh_list(controller)
+        
+            if not getattr(controller, 'fake_mode', False):
+                 run_backup_silent(controller)
+
+            show_toast(
                 controller.root_window,
-                "No changes made",
-                "info",
+                "✅ Entry updated successfully",
+                "success",
                 duration=2000
-             )
-             return
-
-        password = dlg.result.get("password", "")
-        
-        if password:
-            from core.utils import password_strength_score
-            strength = password_strength_score(password)
-            if strength < 50:
-                show_toast(
-                    controller.root_window,
-                    "⚠ Weak password detected",
-                    "warning",
-                    duration=4000
-                )
-            
-            duplicates = check_duplicate_password(controller, password, exclude_id=entry_id)
-            if duplicates:
-                count = len(duplicates)
-                services = ", ".join(duplicates[:3])
-                if count > 3:
-                    services += f" and {count - 3} more"
-                show_toast(
-                    controller.root_window,
-                    "⚠ This password is already used",
-                    "warning",
-                    duration=5000
-                )
-        
-        # Save old password to history if it changed
-        old_password = payload.get("password", "")
-        new_password = dlg.result.get("password", "")
-        if old_password and new_password and old_password != new_password and not getattr(controller, 'fake_mode', False):
-            try:
-                from core.database import save_password_history
-                save_password_history(controller.fernet, entry_id, old_password)
-            except Exception:
-                pass
-
-        update_entry_db(
-            entry_id,
-            controller.fernet,
-            dlg.result,
-            fake=getattr(controller, 'fake_mode', False),
-        )
-        
-        controller.data_stale = True
-        refresh_list(controller)
-        
-        if not getattr(controller, 'fake_mode', False):
-             run_backup_silent(controller)
-
-        show_toast(
-            controller.root_window,
-            "✅ Entry updated successfully",
-            "success",
-            duration=2000
-        )
+            )
+    finally:
+        conn.close()
 
 
 def delete_selected(controller):
@@ -361,54 +364,57 @@ def delete_selected(controller):
     if not entry_id:
         return
 
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    table = "entries_aux" if getattr(controller, 'fake_mode', False) else "entries"
-    c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
-    row = c.fetchone()
-    conn.close()
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        table = "entries_aux" if getattr(controller, 'fake_mode', False) else "entries"
+        c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
+        row = c.fetchone()
+        conn.close()
     
-    if not row:
-        return
+        if not row:
+            return
 
-    blob = row[0]
-    payload = (
-        safe_decrypt_fake(controller.fernet, blob)
-        if getattr(controller, 'fake_mode', False) and safe_decrypt_fake
-        else decrypt_entry(controller.fernet, blob)
-    )
+        blob = row[0]
+        payload = (
+            safe_decrypt_fake(controller.fernet, blob)
+            if getattr(controller, 'fake_mode', False) and safe_decrypt_fake
+            else decrypt_entry(controller.fernet, blob)
+        )
     
-    service = payload.get("service", "Unknown Service")
-    login = payload.get("login", "")
+        service = payload.get("service", "Unknown Service")
+        login = payload.get("login", "")
     
-    msg = f"Move \"{service}\" to Recycle Bin?\n\nIt will be permanently deleted after 30 days."
+        msg = f"Move \"{service}\" to Recycle Bin?\n\nIt will be permanently deleted after 30 days."
     
-    from gui.modern_dialogs import ask_yesno
-    confirm = ask_yesno(
-        controller.root_window, 
-        "Move to Recycle Bin", 
-        msg,
-        yes_label="Move to Bin",
-        no_label="Cancel",
-        accent_type="warning"
-    )
-    if not confirm:
-        return
+        from gui.modern_dialogs import ask_yesno
+        confirm = ask_yesno(
+            controller.root_window, 
+            "Move to Recycle Bin", 
+            msg,
+            yes_label="Move to Bin",
+            no_label="Cancel",
+            accent_type="warning"
+        )
+        if not confirm:
+            return
 
-    delete_entry_db(entry_id, fake=getattr(controller, 'fake_mode', False))
+        delete_entry_db(entry_id, fake=getattr(controller, 'fake_mode', False))
     
-    controller.data_stale = True
-    refresh_list(controller)
+        controller.data_stale = True
+        refresh_list(controller)
     
-    if not getattr(controller, 'fake_mode', False):
-         run_backup_silent(controller)
+        if not getattr(controller, 'fake_mode', False):
+             run_backup_silent(controller)
 
-    show_toast(
-        controller.root_window,
-        "🗑️ Entry moved to Recycle Bin",
-        "success",
-        duration=2000
-    )
+        show_toast(
+            controller.root_window,
+            "🗑️ Entry moved to Recycle Bin",
+            "success",
+            duration=2000
+        )
+    finally:
+        conn.close()
 
 
 def _post_change(controller):
@@ -633,7 +639,7 @@ class EntryDetailsDialog(QDialog):
             try:
                 dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
                 created = dt.strftime("%B %d, %Y at %I:%M %p")
-            except:
+            except Exception:
                 pass
                 
         if updated_raw and updated_raw != "—":
@@ -731,36 +737,39 @@ def view_selected(controller):
     if not entry_id:
         return
 
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    table = "entries_aux" if getattr(controller, "fake_mode", False) else "entries"
-    c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
-    row = c.fetchone()
-    conn.close()
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        table = "entries_aux" if getattr(controller, "fake_mode", False) else "entries"
+        c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
+        row = c.fetchone()
+        conn.close()
     
-    if not row:
-        show_error(controller.root_window, "Error", "Entry not found in database.")
-        return
+        if not row:
+            show_error(controller.root_window, "Error", "Entry not found in database.")
+            return
         
-    blob = row[0]
-    payload = (
-        safe_decrypt_fake(controller.fernet, blob)
-        if getattr(controller, "fake_mode", False) and safe_decrypt_fake
-        else decrypt_entry(controller.fernet, blob)
-    )
+        blob = row[0]
+        payload = (
+            safe_decrypt_fake(controller.fernet, blob)
+            if getattr(controller, "fake_mode", False) and safe_decrypt_fake
+            else decrypt_entry(controller.fernet, blob)
+        )
 
-    from gui.theme import get_theme, get_theme_colors
-    current_theme = get_theme()
-    colors = get_theme_colors(current_theme)
+        from gui.theme import get_theme, get_theme_colors
+        current_theme = get_theme()
+        colors = get_theme_colors(current_theme)
 
-    def on_edit():
-        edit_selected(controller)
+        def on_edit():
+            edit_selected(controller)
 
-    def on_delete():
-        delete_selected(controller)
+        def on_delete():
+            delete_selected(controller)
 
-    dlg = EntryDetailsDialog(controller.root_window, payload, current_theme, colors, on_edit, on_delete)
-    dlg.exec()
+        dlg = EntryDetailsDialog(controller.root_window, payload, current_theme, colors, on_edit, on_delete)
+        dlg.exec()
+    finally:
+        conn.close()
 
 
 def copy_password_selected(controller):
@@ -768,26 +777,29 @@ def copy_password_selected(controller):
     if not entry_id:
         return
 
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    table = "entries_aux" if getattr(controller, 'fake_mode', False) else "entries"
-    c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
-    blob = c.fetchone()[0]
-    conn.close()
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        table = "entries_aux" if getattr(controller, 'fake_mode', False) else "entries"
+        c.execute(f"SELECT data FROM {table} WHERE id = ?", (entry_id,))
+        blob = c.fetchone()[0]
+        conn.close()
 
-    payload = (
-        safe_decrypt_fake(controller.fernet, blob)
-        if getattr(controller, 'fake_mode', False) and safe_decrypt_fake
-        else decrypt_entry(controller.fernet, blob)
-    )
+        payload = (
+            safe_decrypt_fake(controller.fernet, blob)
+            if getattr(controller, 'fake_mode', False) and safe_decrypt_fake
+            else decrypt_entry(controller.fernet, blob)
+        )
 
-    copy_and_clear(payload.get("password", ""))
-    show_toast(
-        controller.root_window,
-        "Copied! Will clear in 15s",
-        "success",
-        duration=15000
-    )
+        copy_and_clear(payload.get("password", ""))
+        show_toast(
+            controller.root_window,
+            "Copied! Will clear in 15s",
+            "success",
+            duration=15000
+        )
+    finally:
+        conn.close()
 
 
 # -----------------------------------------------------

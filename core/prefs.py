@@ -11,14 +11,14 @@ def _load_prefs():
     try:
         with open(PREFS_FILE, 'r') as f:
             return json.load(f)
-    except:
+    except Exception:
         return {}
 
 def _save_prefs(data):
     try:
         with open(PREFS_FILE, 'w') as f:
             json.dump(data, f)
-    except:
+    except Exception:
         pass
 
 def save_last_login():

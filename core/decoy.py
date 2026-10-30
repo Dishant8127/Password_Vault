@@ -7,6 +7,7 @@ Responsibilities:
 - Auto-heal fake vault when password changes
 """
 
+from core.timeutil import utc_now_iso
 import sqlite3
 from datetime import datetime
 
@@ -50,13 +51,16 @@ def reset_fake_vault(fernet):
     Delete all fake vault data and reseed it.
     Used when decoy password changes.
     """
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("DELETE FROM entries_aux")
-    conn.commit()
-    conn.close()
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        c.execute("DELETE FROM entries_aux")
+        conn.commit()
+        conn.close()
 
-    ensure_fake_vault_seeded(fernet)
+        ensure_fake_vault_seeded(fernet)
+    finally:
+        conn.close()
 
 
 def safe_decrypt_fake(fernet, blob):
@@ -73,11 +77,14 @@ def safe_decrypt_fake(fernet, blob):
 
 def log_decoy_access(source="login"):
     """Record a decoy login without retaining the password used."""
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute(
-        "INSERT INTO access_aux (used_password, timestamp_utc, source) VALUES (NULL, ?, ?)",
-        (datetime.utcnow().isoformat() + "Z", source)
-    )
-    conn.commit()
-    conn.close()
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        c.execute(
+            "INSERT INTO access_aux (used_password, timestamp_utc, source) VALUES (NULL, ?, ?)",
+            (utc_now_iso(), source)
+        )
+        conn.commit()
+        conn.close()
+    finally:
+        conn.close()

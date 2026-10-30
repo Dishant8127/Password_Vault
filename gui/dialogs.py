@@ -1,3 +1,4 @@
+from core.timeutil import utc_now_iso
 from datetime import datetime
 from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QGroupBox,
                              QPushButton, QLineEdit, QWidget, QApplication, QFrame,
@@ -736,8 +737,8 @@ class AddEditDialog(QDialog):
             "tags": tags,
             "notes": self.notes_txt.toPlainText().strip(),
             "favorite": self.favorite,
-            "created_at": self.payload.get("created_at") if self.payload and self.payload.get("created_at") else datetime.utcnow().isoformat() + "Z",
-            "updated_at": datetime.utcnow().isoformat() + "Z",
+            "created_at": self.payload.get("created_at") if self.payload and self.payload.get("created_at") else utc_now_iso(),
+            "updated_at": utc_now_iso(),
         }
         if self.payload and self.payload.get("label"):
             self.result["label"] = self.payload.get("label")

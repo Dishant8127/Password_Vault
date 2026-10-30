@@ -131,7 +131,7 @@ def apply_title_bar_theme(window, is_dark=False):
         
         try:
             ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(color), 4)
-        except:
+        except Exception:
             pass
 
         SWP_NOMOVE       = 0x0002
