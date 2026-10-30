@@ -1,8 +1,10 @@
 import time
 import threading
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-                             QPushButton, QFrame, QScrollArea, QProgressBar, QGridLayout)
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QSize, QVariantAnimation, QRectF
+                             QPushButton, QFrame, QScrollArea, QProgressBar, QGridLayout,
+                             QGraphicsDropShadowEffect)
+from PyQt6.QtCore import (Qt, pyqtSignal, QTimer, QSize, QVariantAnimation, QRectF,
+                          QPropertyAnimation, QEasingCurve)
 from PyQt6.QtGui import QFont, QIcon, QColor, QPainter, QPen
 
 class HealthScoreRing(QWidget):
@@ -66,6 +68,44 @@ class HealthScoreRing(QWidget):
 
 from gui.theme import get_theme_colors
 from gui.components.buttons import ModernButton
+
+
+class SecurityStatCard(QFrame):
+    """Security metric card with a restrained hover lift."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self._shadow = QGraphicsDropShadowEffect(self)
+        self._shadow.setBlurRadius(12)
+        self._shadow.setOffset(0, 2)
+        self._shadow.setColor(QColor(0, 0, 0, 38))
+        self.setGraphicsEffect(self._shadow)
+
+        self._blur_anim = QPropertyAnimation(self._shadow, b"blurRadius", self)
+        self._blur_anim.setDuration(180)
+        self._blur_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._offset_anim = QPropertyAnimation(self._shadow, b"yOffset", self)
+        self._offset_anim.setDuration(180)
+        self._offset_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def _animate_lift(self, hovered):
+        self._blur_anim.stop()
+        self._blur_anim.setStartValue(self._shadow.blurRadius())
+        self._blur_anim.setEndValue(24 if hovered else 12)
+        self._blur_anim.start()
+        self._offset_anim.stop()
+        self._offset_anim.setStartValue(self._shadow.yOffset())
+        self._offset_anim.setEndValue(7 if hovered else 2)
+        self._offset_anim.start()
+
+    def enterEvent(self, event):
+        self._animate_lift(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._animate_lift(False)
+        super().leaveEvent(event)
 from core.database import fetch_all_entries
 from core.crypto import decrypt_entry
 from core.hibp import check_hibp_pwned
@@ -118,15 +158,16 @@ class SecurityDashboardScreen(QWidget):
         )
         self.audit_btn.setStyleSheet(f"""
             QPushButton {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00E5FF, stop:1 #7000FF);
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #087f8c, stop:1 #5b21b6);
                 color: white;
                 border-radius: 8px;
                 font-weight: bold;
                 font-size: 14px;
             }}
             QPushButton:hover {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00b8cc, stop:1 #5a00cc);
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #066d78, stop:1 #4c1d95);
             }}
+            QPushButton:focus {{ border: 2px solid {self.colors['fg']}; }}
         """)
         header_layout.addWidget(self.audit_btn)
         self.main_layout.addLayout(header_layout)
@@ -147,6 +188,10 @@ class SecurityDashboardScreen(QWidget):
         self.card_reused = self._create_stat_card("Reused", "0", "🔄", "#2ecc71")
         
         cards_layout.addWidget(self.card_total, 0, 0)
+        self.total_accent = "#00E5FF" if self.is_dark else "#087f8c"
+        self.card_total.findChild(QLabel, "value").setStyleSheet(
+            f"color: {self.total_accent}; border: none; background: transparent;"
+        )
         cards_layout.addWidget(self.card_breached, 0, 1)
         cards_layout.addWidget(self.card_weak, 1, 0)
         cards_layout.addWidget(self.card_reused, 1, 1)
@@ -155,6 +200,14 @@ class SecurityDashboardScreen(QWidget):
         top_section.setStretchFactor(cards_layout, 1)
         
         self.main_layout.addLayout(top_section)
+
+        self.priority_lbl = QLabel("Run an audit to see which passwords need attention first.")
+        self.priority_lbl.setWordWrap(True)
+        self.priority_lbl.setAccessibleName("Security audit priority")
+        self.priority_lbl.setStyleSheet(
+            f"color: {self.colors['fg_secondary']}; background: transparent; padding: 2px 0;"
+        )
+        self.main_layout.addWidget(self.priority_lbl)
 
         # ── Progress Bar ────────────────────────────────────────
         self.progress_container = QWidget()
@@ -218,7 +271,7 @@ class SecurityDashboardScreen(QWidget):
         self.main_layout.addWidget(self.scroll, 1)
 
     def _create_stat_card(self, title, value, icon, accent_color):
-        card = QFrame()
+        card = SecurityStatCard()
         card.setMinimumHeight(100)
         card.setStyleSheet(f"""
             QFrame {{
@@ -353,10 +406,15 @@ class SecurityDashboardScreen(QWidget):
         self.progress_lbl.setText(f"Auditing item {current} of {total}...")
 
     def _update_summary(self, stats):
+        good_color = "#86efac" if self.is_dark else "#15803d"
+        risk_color = "#f87171" if self.is_dark else "#b42318"
+        warning_color = "#fbbf24" if self.is_dark else "#9a6700"
+        self.total_accent = "#00E5FF" if self.is_dark else "#087f8c"
+
         def update_card(card, value, is_good):
-            color = "#2ecc71" if is_good else "#e74c3c"
+            color = good_color if is_good else risk_color
             if value > 0 and card == self.card_weak:
-                color = "#f39c12" # Orange for weak
+                color = warning_color
             
             lbl = card.findChild(QLabel, "value")
             lbl.setText(str(value))
@@ -374,7 +432,9 @@ class SecurityDashboardScreen(QWidget):
 
         # Total is always cyan
         self.card_total.findChild(QLabel, "value").setText(str(stats["total"]))
-        self.card_total.findChild(QLabel, "value").setStyleSheet(f"color: #00E5FF; border: none; background: transparent;")
+        self.card_total.findChild(QLabel, "value").setStyleSheet(
+            f"color: {self.total_accent}; border: none; background: transparent;"
+        )
         
         update_card(self.card_breached, stats["breached"], is_good=(stats["breached"]==0))
         update_card(self.card_weak, stats["weak"], is_good=(stats["weak"]==0))
@@ -389,8 +449,30 @@ class SecurityDashboardScreen(QWidget):
             
         self.health_ring.set_score(safe_pct)
 
+        if stats["breached"]:
+            message = f"Start here: change {stats['breached']} breached password(s) first."
+            priority_color = risk_color
+        elif stats["weak"]:
+            message = f"Next: strengthen {stats['weak']} weak password(s)."
+            priority_color = warning_color
+        elif stats["reused"]:
+            message = f"Next: replace reused passwords for {stats['reused']} account(s)."
+            priority_color = warning_color
+        else:
+            message = "No risky passwords found. Your vault looks good."
+            priority_color = good_color
+        self.priority_lbl.setText(message)
+        self.priority_lbl.setStyleSheet(
+            f"color: {priority_color}; background: transparent; padding: 2px 0; font-weight: 600;"
+        )
+
     def _add_risky_item(self, item):
         row = QFrame()
+        issue_priority = {"breached": 0, "weak": 1, "reused": 2}
+        row.setProperty(
+            "risk_priority",
+            min((issue_priority.get(issue_type, 3) for issue_type, _ in item["issues"]), default=3),
+        )
         row.setStyleSheet(f"""
             QFrame {{
                 background-color: {self.colors['bg_secondary']};
@@ -417,9 +499,10 @@ class SecurityDashboardScreen(QWidget):
         tag_layout = QHBoxLayout()
         tag_layout.setSpacing(5)
         for type_, msg in item["issues"]:
-            color = "#e74c3c" if type_ in ("breached", "weak") else "#f39c12"
+            color = "#b42318" if type_ == "breached" else "#9a6700"
             tag = QLabel(msg)
             tag.is_tag = True # Mark as tag to protect colors during theme update
+            tag.setProperty("risk_type", type_)
             tag.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
             tag.setStyleSheet(f"color: {color}; border: 1px solid {color}; border-radius: 4px; padding: 2px 6px; background: transparent;")
             tag_layout.addWidget(tag)
@@ -432,13 +515,13 @@ class SecurityDashboardScreen(QWidget):
         edit_btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: transparent;
-                color: {self.colors['button_bg']};
-                border: 1px solid {self.colors['button_bg']};
+                color: {'#087f8c' if not self.is_dark else '#00b8cc'};
+                border: 1px solid {'#087f8c' if not self.is_dark else '#00b8cc'};
                 border-radius: 4px;
                 font-weight: bold;
             }}
             QPushButton:hover {{
-                background-color: {self.colors['button_bg']};
+                background-color: #087f8c;
                 color: white;
             }}
         """)
@@ -446,7 +529,15 @@ class SecurityDashboardScreen(QWidget):
         edit_btn.clicked.connect(lambda: self._trigger_fix(item))
         layout.addWidget(edit_btn)
         
-        self.list_layout.insertWidget(self.list_layout.count() - 1, row)
+        insert_at = self.list_layout.count() - 1
+        for index in range(insert_at):
+            existing = self.list_layout.itemAt(index).widget()
+            if existing is not None:
+                existing_priority = existing.property("risk_priority")
+                if existing_priority is not None and existing_priority > row.property("risk_priority"):
+                    insert_at = index
+                    break
+        self.list_layout.insertWidget(insert_at, row)
 
     def _trigger_fix(self, item):
         if self.controller:
@@ -496,11 +587,13 @@ class SecurityDashboardScreen(QWidget):
             self.list_layout.insertWidget(0, celebration_container)
         else:
             # Add a summary alert card at the top of the issues list to fill the gap nicely
+            alert_color = "#ff7b72" if self.is_dark else "#b42318"
             summary_card = QFrame()
+            summary_card.setProperty("security_summary_alert", True)
             summary_card.setStyleSheet(f"""
                 QFrame {{
-                    background-color: rgba(231, 76, 60, 0.1);
-                    border: 1px solid #e74c3c;
+                    background-color: rgba(180, 35, 24, 0.12);
+                    border: 1px solid {alert_color};
                     border-radius: 8px;
                 }}
             """)
@@ -513,8 +606,10 @@ class SecurityDashboardScreen(QWidget):
             summary_layout.addWidget(icon_lbl)
             
             text_lbl = QLabel(f"Audit Complete: Found {issues_count} critical security issue{'s' if issues_count > 1 else ''} that require attention.")
+            text_lbl.is_tag = True
+            text_lbl.setProperty("risk_type", "breached")
             text_lbl.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-            text_lbl.setStyleSheet("color: #e74c3c; border: none; background: transparent;")
+            text_lbl.setStyleSheet(f"color: {alert_color}; border: none; background: transparent;")
             summary_layout.addWidget(text_lbl)
             summary_layout.addStretch()
             
@@ -589,16 +684,44 @@ class SecurityDashboardScreen(QWidget):
             if item and item.widget():
                 row = item.widget()
                 if isinstance(row, QFrame):
-                    row.setStyleSheet(f"""
-                        QFrame {{
-                            background-color: {self.colors['bg_secondary']};
-                            border: 1px solid {self.colors['border']};
-                            border-radius: 8px;
-                        }}
-                    """)
+                    if row.property("security_summary_alert"):
+                        alert_color = "#ff7b72" if self.is_dark else "#b42318"
+                        row.setStyleSheet(f"""
+                            QFrame {{ background-color: rgba(180, 35, 24, 0.12);
+                                border: 1px solid {alert_color}; border-radius: 8px; }}
+                        """)
+                    else:
+                        row.setStyleSheet(f"""
+                            QFrame {{
+                                background-color: {self.colors['bg_secondary']};
+                                border: 1px solid {self.colors['border']};
+                                border-radius: 8px;
+                            }}
+                        """)
                     for lbl in row.findChildren(QLabel):
-                        if not hasattr(lbl, "is_tag"): 
+                        if getattr(lbl, "is_tag", False):
+                            tag_color = (
+                                "#ff7b72" if self.is_dark and lbl.property("risk_type") == "breached"
+                                else "#f2c14e" if self.is_dark
+                                else "#b42318" if lbl.property("risk_type") == "breached"
+                                else "#9a6700"
+                            )
+                            lbl.setStyleSheet(
+                                f"color: {tag_color}; border: 1px solid {tag_color}; "
+                                "border-radius: 4px; padding: 2px 6px; background: transparent;"
+                            )
+                        else:
                              if lbl.font().bold():
                                  lbl.setStyleSheet(f"color: {self.colors['fg']}; border: none; background: transparent;")
                              else:
                                  lbl.setStyleSheet(f"color: {self.colors['fg_secondary']}; border: none; background: transparent;")
+
+        try:
+            self._update_summary({
+                "total": int(self.card_total.findChild(QLabel, "value").text()),
+                "breached": int(self.card_breached.findChild(QLabel, "value").text()),
+                "weak": int(self.card_weak.findChild(QLabel, "value").text()),
+                "reused": int(self.card_reused.findChild(QLabel, "value").text()),
+            })
+        except (AttributeError, TypeError, ValueError):
+            pass

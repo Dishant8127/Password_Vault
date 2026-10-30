@@ -485,7 +485,11 @@ def main():
             )
             # Re-init login screen in same container
             ModernLoginScreen(main_container, handle_login)
-            main_container.showMaximized()
+            # Return to the login screen in a regular, resizable window. The
+            # vault may have been maximized, but that should not force the
+            # login window to maximize again after a minimize/auto-lock cycle.
+            main_container.showNormal()
+            main_container.resize(900, 820)
 
     def handle_logout():
         """Handle logout - return to login screen"""
@@ -505,7 +509,11 @@ def main():
         ModernLoginScreen(main_container, handle_login, is_fresh_install=is_fresh_install, has_backup=False)
         
         # Show main container (login) BEFORE closing the vault to prevent app exit
-        main_container.showMaximized()
+        # Keep the login window independent from the maximized vault window.
+        # showMaximized() here made restoring a minimized vault unexpectedly
+        # maximize the login screen as well.
+        main_container.showNormal()
+        main_container.resize(900, 820)
         QApplication.processEvents()  # Force paint to happen immediately
         
         if current_vault_gui:

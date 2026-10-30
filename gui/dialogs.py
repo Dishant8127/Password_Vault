@@ -1038,8 +1038,24 @@ class PasswordHistoryDialog(QDialog):
                 masked = QLabel("●" * min(len(pwd), 12))
                 masked.setFont(QFont("Consolas", 11, QFont.Weight.Bold))
                 masked.setStyleSheet(f"color: {tc['fg']}; background: transparent;")
-                masked.setToolTip(pwd)
+                masked.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
                 c_row.addWidget(masked, 1)
+
+                reveal_btn = QPushButton("\U0001F441")
+                reveal_btn.setFixedSize(30, 30)
+                reveal_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+                reveal_btn.setCheckable(True)
+                reveal_btn.setToolTip("Show this password")
+                reveal_btn.setStyleSheet(
+                    f"background: transparent; border: none; font-size: 14pt; color: {tc['fg_secondary']};"
+                )
+
+                def toggle_history_password(visible, label=masked, password=pwd, button=reveal_btn):
+                    label.setText(password if visible else "\u2022" * min(len(password), 12))
+                    button.setToolTip("Hide this password" if visible else "Show this password")
+
+                reveal_btn.toggled.connect(toggle_history_password)
+                c_row.addWidget(reveal_btn)
 
                 # Date
                 date_lbl = QLabel(when_str)

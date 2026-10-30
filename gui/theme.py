@@ -17,7 +17,7 @@ THEMES = {
         "bg": "#ffffff",
         "fg": "#2c3e50",
         "bg_secondary": "#f5f7fa",
-        "fg_secondary": "#7f8c8d",
+        "fg_secondary": "#59636e",
         "bg_card": "#ffffff",
         "border": "#cccccc",
         "entry_bg": "#ffffff",

@@ -1,7 +1,8 @@
 import time
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-                             QFrame, QScrollArea, QSizePolicy, QCheckBox, QPushButton, QApplication)
-from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QSize, QEvent
+                             QFrame, QScrollArea, QSizePolicy, QCheckBox, QPushButton, QApplication,
+                             QGraphicsOpacityEffect)
+from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QSize, QEvent, QPropertyAnimation, QEasingCurve
 from PyQt6.QtGui import QFont, QColor, QCursor, QPixmap, QPainter, QBrush, QPen
 
 from gui.theme import get_theme_colors, get_theme
@@ -124,6 +125,7 @@ class VaultRow(QFrame):
         self.theme_colors = theme_colors
         self.selected = False
         self.hovered = False
+        self.new_entry_highlight = False
         self.is_dark = theme_colors.get('bg') == "#121212"
 
         self.default_bg = theme_colors['bg_card']
@@ -131,6 +133,7 @@ class VaultRow(QFrame):
 
         self.setFixedHeight(72)
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         self.main_layout = QHBoxLayout(self)
         self.main_layout.setContentsMargins(12, 8, 12, 8)
@@ -245,15 +248,20 @@ class VaultRow(QFrame):
         # Copy Action
         self.btn_copy = QPushButton("📋")
         self.btn_copy.setToolTip("Copy Password")
+        self.btn_copy.setAccessibleName("Copy password")
         self.btn_copy.setFixedSize(30, 30)
         self.btn_copy.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_copy.setStyleSheet(self._action_btn_style("#00b4d8"))
         self.btn_copy.clicked.connect(self._handle_copy_clicked)
+        self._copy_feedback_timer = QTimer(self)
+        self._copy_feedback_timer.setSingleShot(True)
+        self._copy_feedback_timer.timeout.connect(self._reset_copy_feedback)
         actions_layout.addWidget(self.btn_copy)
 
         # Edit Action
         self.btn_edit = QPushButton("✏️")
         self.btn_edit.setToolTip("Edit Entry")
+        self.btn_edit.setAccessibleName("Edit password entry")
         self.btn_edit.setFixedSize(30, 30)
         self.btn_edit.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_edit.setStyleSheet(self._action_btn_style("#a78bfa"))
@@ -263,6 +271,7 @@ class VaultRow(QFrame):
         # Delete Action
         self.btn_delete = QPushButton("🗑️")
         self.btn_delete.setToolTip("Delete Entry")
+        self.btn_delete.setAccessibleName("Delete password entry")
         self.btn_delete.setFixedSize(30, 30)
         self.btn_delete.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.btn_delete.setStyleSheet(self._action_btn_style("#ef4444"))
@@ -379,8 +388,15 @@ class VaultRow(QFrame):
             if pwd:
                 from core.utils import copy_and_clear
                 copy_and_clear(pwd)
+                self.btn_copy.setText("\u2713")
+                self.btn_copy.setStyleSheet(self._action_btn_style("#22c55e"))
+                self._copy_feedback_timer.start(1100)
                 from gui.toast import show_toast
                 show_toast(self.window(), "Copied! Will clear in 15s", "success", duration=15000)
+
+    def _reset_copy_feedback(self):
+        self.btn_copy.setText("\U0001F4CB")
+        self.btn_copy.setStyleSheet(self._action_btn_style("#00b4d8"))
 
     def apply_theme(self, theme_colors):
         self.theme_colors = theme_colors
@@ -409,6 +425,10 @@ class VaultRow(QFrame):
         raw_service = data.get('service', 'Unknown')
         display_service = smart_capitalize(raw_service)
         self.service_lbl.setText(display_service)
+        self.setAccessibleName(f"{display_service} password entry")
+        self.setAccessibleDescription(
+            f"Login {data.get('login', 'not shown')}. Press Enter to open, Space to select, or Delete to remove."
+        )
         self.fav_lbl.setText("⭐" if data.get('favorite') else "")
         self.avatar.service_name = raw_service
         self.avatar.render_avatar()
@@ -524,7 +544,11 @@ class VaultRow(QFrame):
     def _update_style(self):
         bg = self.hover_bg if self.hovered or self.selected else self.default_bg
         is_dark = self.theme_colors.get('bg') == "#121212"
-        if self.selected:
+        if self.selected or self.new_entry_highlight:
+            border = self.theme_colors['button_bg']
+            if self.new_entry_highlight and not self.selected:
+                bg = "#1b3540" if is_dark else "#e8f8ff"
+        elif self.hasFocus():
             border = self.theme_colors['button_bg']
         elif self.hovered:
             border = "#3b4a6b" if is_dark else "#c7d2fe"
@@ -552,6 +576,14 @@ class VaultRow(QFrame):
             self.right_col.show()
         super().leaveEvent(event)
 
+    def focusInEvent(self, event):
+        self._update_style()
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self._update_style()
+        super().focusOutEvent(event)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
             if self.entry_data:
@@ -560,6 +592,29 @@ class VaultRow(QFrame):
             if self.entry_data:
                 self.rightClicked.emit(event.globalPosition().toPoint(), self.entry_data['id'])
         super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        parent = self.parent()
+        while parent and not hasattr(parent, "_move_selection"):
+            parent = parent.parent()
+        if parent and self.entry_data:
+            entry_id = self.entry_data.get("id")
+            if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+                parent._move_selection(-1 if event.key() == Qt.Key.Key_Up else 1)
+                return
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                parent.rowDoubleClicked.emit(entry_id)
+                return
+            if event.key() == Qt.Key.Key_Delete:
+                if parent.checked_ids:
+                    parent.deleteCheckedRequested.emit()
+                else:
+                    parent.deleteRequested.emit(entry_id)
+                return
+            if event.key() == Qt.Key.Key_Space:
+                self.chk.toggle()
+                return
+        super().keyPressEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.entry_data:
@@ -570,13 +625,24 @@ class VaultRow(QFrame):
         self.selected = is_selected
         self._update_style()
 
+    def highlight_new_entry(self):
+        self.new_entry_highlight = True
+        self._update_style()
+        QTimer.singleShot(1300, self._clear_new_entry_highlight)
+
+    def _clear_new_entry_highlight(self):
+        self.new_entry_highlight = False
+        self._update_style()
+
 
 class VaultList(QWidget):
     rowSelected = pyqtSignal(int)
     rowDoubleClicked = pyqtSignal(int)
     rowRightClicked = pyqtSignal(object, int)
     deleteRequested = pyqtSignal(int)
+    deleteCheckedRequested = pyqtSignal()
     checkedItemsChanged = pyqtSignal(list)
+    emptyActionRequested = pyqtSignal(bool)
 
 
     def __init__(self, parent=None, theme_colors=None, fernet=None, fake_mode=False):
@@ -663,9 +729,34 @@ class VaultList(QWidget):
         self.empty_subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_subtitle.setStyleSheet("color: #888888; background: transparent; border: none;")
         empty_layout.addWidget(self.empty_subtitle)
+
+        self.empty_action_btn = QPushButton()
+        self.empty_action_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+        self.empty_action_btn.setMinimumHeight(38)
+        self.empty_action_btn.setStyleSheet(
+            f"QPushButton {{ background: {self.theme_colors['button_bg']}; "
+            f"color: {self.theme_colors.get('button_fg', '#ffffff')}; "
+            "border: none; border-radius: 8px; padding: 8px 16px; font-weight: 600; }"
+            f"QPushButton:hover {{ background: {self.theme_colors['button_hover']}; }}"
+            f"QPushButton:focus {{ border: 2px solid {self.theme_colors['fg']}; }}"
+        )
+        self.empty_action_btn.clicked.connect(
+            lambda: self.emptyActionRequested.emit(self._has_vault_entries)
+        )
+        empty_layout.addWidget(self.empty_action_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
         
         self.main_layout.addWidget(self.empty_widget)
         self.empty_widget.hide()
+        self._has_vault_entries = False
+        self._empty_icon_opacity = QGraphicsOpacityEffect(self.empty_icon)
+        self.empty_icon.setGraphicsEffect(self._empty_icon_opacity)
+        self._empty_icon_pulse = QPropertyAnimation(self._empty_icon_opacity, b"opacity", self)
+        self._empty_icon_pulse.setDuration(1800)
+        self._empty_icon_pulse.setStartValue(0.68)
+        self._empty_icon_pulse.setKeyValueAt(0.5, 1.0)
+        self._empty_icon_pulse.setEndValue(0.68)
+        self._empty_icon_pulse.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self._empty_icon_pulse.setLoopCount(-1)
         
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.row_pool = []
@@ -673,6 +764,13 @@ class VaultList(QWidget):
 
     def apply_theme(self, theme):
         self.theme_colors = get_theme_colors(theme)
+        self.empty_action_btn.setStyleSheet(
+            f"QPushButton {{ background: {self.theme_colors['button_bg']}; "
+            f"color: {self.theme_colors.get('button_fg', '#ffffff')}; "
+            "border: none; border-radius: 8px; padding: 8px 16px; font-weight: 600; }"
+            f"QPushButton:hover {{ background: {self.theme_colors['button_hover']}; }}"
+            f"QPushButton:focus {{ border: 2px solid {self.theme_colors['fg']}; }}"
+        )
         
         # Update scrollbar
         self.scroll_area.verticalScrollBar().setStyleSheet(f"""
@@ -755,14 +853,33 @@ class VaultList(QWidget):
         self.checkedItemsChanged.emit([])
         
         self._fetch_all_metadata()
+        self._has_vault_entries = bool(
+            self.total_count or count_vault_entries(self.fake_mode)
+        )
         self.top_index = 0
         self._details_cache.clear()
         
         if self.total_count == 0:
             self.scroll_area.hide()
             self.empty_widget.show()
+            if self._has_vault_entries:
+                self.empty_icon.setText("\U0001F50D")
+                self.empty_title.setText("No passwords match these filters")
+                self.empty_subtitle.setText("Adjust your search or clear the active filters.")
+                self.empty_action_btn.setText("Clear search and filters")
+                self.empty_action_btn.setAccessibleName("Clear search and filters")
+            else:
+                self.empty_icon.setText("\U0001F511")
+                self.empty_title.setText("Your vault is ready")
+                self.empty_subtitle.setText("Add your first login to keep it safe here.")
+                self.empty_action_btn.setText("Add your first password")
+                self.empty_action_btn.setAccessibleName("Add your first password")
+            if self._empty_icon_pulse.state() != QPropertyAnimation.State.Running:
+                self._empty_icon_pulse.start()
         else:
             self.empty_widget.hide()
+            self._empty_icon_pulse.stop()
+            self._empty_icon_opacity.setOpacity(1.0)
             self.scroll_area.show()
         
         total_height = self.total_count * self.row_height
@@ -770,6 +887,41 @@ class VaultList(QWidget):
         self.scroll_area.verticalScrollBar().setValue(0)
         
         self._refresh_viewport()
+
+    def reveal_visible_rows(self):
+        """Play a short, one-shot entrance for the rows currently on screen."""
+        rows = [row for row in self.row_pool if not row.isHidden() and row.entry_data]
+        for index, row in enumerate(rows):
+            effect = getattr(row, "_reveal_effect", None)
+            if effect is None:
+                effect = QGraphicsOpacityEffect(row)
+                row.setGraphicsEffect(effect)
+                row._reveal_effect = effect
+
+            animation = QPropertyAnimation(effect, b"opacity", row)
+            animation.setDuration(280)
+            animation.setStartValue(0.0)
+            animation.setEndValue(1.0)
+            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            row._reveal_animation = animation  # keep a Python reference while it runs
+            effect.setOpacity(0.0)
+            QTimer.singleShot(index * 38, animation.start)
+
+    def highlight_entry(self, entry_id):
+        """Briefly accent a newly created entry if it is in the active results."""
+        index = next(
+            (i for i, item in enumerate(self._metadata) if item.get("id") == entry_id),
+            None,
+        )
+        if index is None:
+            return
+        self.scroll_area.verticalScrollBar().setValue(index * self.row_height)
+        self.top_index = self.scroll_area.verticalScrollBar().value() // self.row_height
+        self._refresh_viewport()
+        for row in self.row_pool:
+            if not row.isHidden() and row.entry_data and row.entry_data.get("id") == entry_id:
+                row.highlight_new_entry()
+                break
 
     def _fetch_all_metadata(self):
         has_search = self.search_query and self.search_query.strip()
@@ -916,8 +1068,26 @@ class VaultList(QWidget):
     def _handle_row_click(self, entry_id):
         self.selected_id = entry_id
         for row in self.row_pool:
-            row.set_selected(not row.isHidden() and row.entry_data and row.entry_data.get('id') == entry_id)
+            is_selected = not row.isHidden() and row.entry_data and row.entry_data.get('id') == entry_id
+            row.set_selected(is_selected)
+            if is_selected:
+                row.setFocus(Qt.FocusReason.MouseFocusReason)
         self.rowSelected.emit(entry_id)
+
+    def _move_selection(self, offset):
+        if not self._metadata:
+            return
+        current = next(
+            (i for i, item in enumerate(self._metadata) if item.get("id") == self.selected_id),
+            -1,
+        )
+        index = max(0, min(len(self._metadata) - 1, current + offset))
+        entry_id = self._metadata[index]["id"]
+        self.selected_id = entry_id
+        self.scroll_area.verticalScrollBar().setValue(index * self.row_height)
+        self.top_index = self.scroll_area.verticalScrollBar().value() // self.row_height
+        self._refresh_viewport()
+        self._handle_row_click(entry_id)
 
     def set_sort(self, sort_by):
         """Change sort order and refresh. sort_by: 'recent'|'alpha_asc'|'alpha_desc'"""
@@ -932,7 +1102,9 @@ class VaultList(QWidget):
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Delete:
-            if self.selected_id:
+            if self.checked_ids:
+                self.deleteCheckedRequested.emit()
+            elif self.selected_id:
                 self.deleteRequested.emit(self.selected_id)
         else:
             super().keyPressEvent(event)

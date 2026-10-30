@@ -326,6 +326,7 @@ class VaultGUI(QMainWindow):
         def _post():
             self._apply_pending_theme("vault")
             self.views["vault"].refresh_list()
+            self.views["vault"].play_entry_reveal_once()
 
         self.sidebar.set_active("vault")
         self._switch_screen(self.views["vault"], post_switch=_post)

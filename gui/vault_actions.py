@@ -1,7 +1,7 @@
 import sqlite3
 import threading
 from PyQt6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QPushButton, QSizePolicy
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal, QTimer
 from PyQt6.QtGui import QFont, QCursor
 
 from gui.modern_dialogs import ask_yesno, show_error, show_generated_password_dialog
@@ -235,6 +235,13 @@ def add_dialog(controller):
             
             controller.data_stale = True
             refresh_list(controller)
+            current_screen = (
+                controller.content_stack.currentWidget()
+                if hasattr(controller, "content_stack") else None
+            )
+            vault_list = getattr(current_screen, "vault_list", None)
+            if vault_list is not None:
+                QTimer.singleShot(40, lambda: vault_list.highlight_entry(new_id))
             
             if not getattr(controller, 'fake_mode', False):
                 run_backup_silent(controller)

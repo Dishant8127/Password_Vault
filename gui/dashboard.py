@@ -147,7 +147,10 @@ class StatCard(QFrame):
         self.setGraphicsEffect(self._shadow)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 28, 24, 24)
+        # Leave enough room for the large metric text at Windows display
+        # scaling factors (125% / 150%), where point-sized fonts occupy more
+        # vertical pixels than the default 96-DPI layout assumes.
+        layout.setContentsMargins(20, 20, 20, 18)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         layout.setSpacing(0)
 
@@ -164,7 +167,7 @@ class StatCard(QFrame):
 
         # Large number
         self.value_lbl = QLabel("0" if self.target_val.isdigit() else self.target_val)
-        self.value_lbl.setFont(QFont("Segoe UI", 36, QFont.Weight.Bold))
+        self.value_lbl.setFont(QFont("Segoe UI", 32, QFont.Weight.Bold))
         self.value_lbl.setStyleSheet(
             f"color: {self._accent}; border: none; background: transparent;"
         )
@@ -544,7 +547,7 @@ class DashboardScreen(QWidget):
 
         for i, data in enumerate(cards):
             card = StatCard(self, data, self.theme_colors)
-            card.setMinimumHeight(160)
+            card.setMinimumHeight(190)
             card.clicked.connect(self._handle_card_click)
             cards_layout.addWidget(card, i // 2, i % 2)
             self.stat_cards[data["title"]] = card
