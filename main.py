@@ -508,12 +508,10 @@ def main():
         
         ModernLoginScreen(main_container, handle_login, is_fresh_install=is_fresh_install, has_backup=False)
         
-        # Show main container (login) BEFORE closing the vault to prevent app exit
-        # Keep the login window independent from the maximized vault window.
-        # showMaximized() here made restoring a minimized vault unexpectedly
-        # maximize the login screen as well.
-        main_container.showNormal()
-        main_container.resize(900, 820)
+        # Every logout/lock path returns through this callback. Keep the
+        # unlock screen maximized regardless of the state reported by the
+        # vault window during its close transition.
+        main_container.showMaximized()
         QApplication.processEvents()  # Force paint to happen immediately
         
         if current_vault_gui:
@@ -523,7 +521,10 @@ def main():
             QTimer.singleShot(100, vault_to_close.hide)
             QTimer.singleShot(150, vault_to_close.close)
             
-        QTimer.singleShot(50, main_container.activateWindow)
+        # Closing the old maximized vault can cause Windows to rearrange
+        # top-level windows. Reassert the login window state after it closes.
+        QTimer.singleShot(200, main_container.showMaximized)
+        QTimer.singleShot(220, main_container.activateWindow)
 
     # Initial screen — tell it whether a cloud backup was found
     backup_path = find_latest_backup() if is_fresh_install else None

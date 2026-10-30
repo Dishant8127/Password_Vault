@@ -449,7 +449,7 @@ def utc_to_ist_display(utc_str: str) -> str:
         return utc_str
 
 
-def time_ago(utc_str: str) -> str:
+def time_ago(utc_str: str, verbose: bool = False) -> str:
     """
     Convert UTC ISO string to relative time:
     2025-12-15T17:41:46.888251Z → "2d ago", "5m ago", etc.
@@ -466,16 +466,24 @@ def time_ago(utc_str: str) -> str:
         diff = now - utc_dt
         
         if diff.total_seconds() < 60:
-            return "Just now"
+            return f"{int(diff.total_seconds())} sec ago" if verbose else "Just now"
         elif diff.total_seconds() < 3600:
             minutes = int(diff.total_seconds() / 60)
+            if verbose:
+                return f"{minutes} minute{'s' if minutes != 1 else ''} ago"
             return f"{minutes}m ago"
         elif diff.total_seconds() < 86400:
             hours = int(diff.total_seconds() / 3600)
+            if verbose:
+                return f"{hours} hour{'s' if hours != 1 else ''} ago"
             return f"{hours}h ago"
         elif diff.days < 30:
             days = diff.days
+            if verbose:
+                return f"{days} day{'s' if days != 1 else ''} ago"
             return f"{days}d ago"
+        elif verbose:
+            return f"{diff.days} days ago"
         elif diff.days < 365:
             months = diff.days // 30
             return f"{months}mo ago"
@@ -529,25 +537,8 @@ def is_password_old(date_str: str) -> bool:
     Check if a password is older than PASSWORD_AGE_LIMIT_DAYS.
     Handles various ISO formats and timezones safely.
     """
-    try:
-        from core.config import PASSWORD_AGE_LIMIT_DAYS
-        if not date_str or not isinstance(date_str, str):
-            return False
-            
-        if date_str.endswith("Z"):
-            date_str = date_str.replace("Z", "+00:00")
-            
-        dt = datetime.fromisoformat(date_str)
-        
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-            
-        now = datetime.now(timezone.utc)
-        age_days = (now - dt).days
-        
-        return age_days >= PASSWORD_AGE_LIMIT_DAYS
-    except Exception:
-        return False
+    from core.config import PASSWORD_AGE_LIMIT_DAYS
+    return get_password_age_days(date_str) >= PASSWORD_AGE_LIMIT_DAYS
 
 
 def get_password_age_days(date_str: str) -> int:
@@ -573,18 +564,14 @@ def get_duplicate_passwords_map(fernet, fake_mode=False) -> set:
     Get set of all duplicate passwords in the vault.
     """
     from core.database import fetch_all_entries
-    from core.crypto import decrypt_entry
-    try:
-        from core.decoy import safe_decrypt_fake
-    except ImportError:
-        safe_decrypt_fake = None
+    from core.crypto import decrypt_vault_entry
         
     rows = fetch_all_entries(fake=fake_mode)
     pwd_counts = {}
     for r in rows:
         eid, svc, blob = r
         try:
-            payload = safe_decrypt_fake(fernet, blob) if fake_mode else decrypt_entry(fernet, blob)
+            payload = decrypt_vault_entry(fernet, blob, fake=fake_mode)
             pwd = payload.get("password", "")
             if pwd:
                 pwd_counts[pwd] = pwd_counts.get(pwd, 0) + 1

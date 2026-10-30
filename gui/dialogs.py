@@ -6,15 +6,15 @@ from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QGroupBo
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QEvent, QSize
 from PyQt6.QtGui import QFont, QColor, QKeyEvent, QIcon, QClipboard, QCursor
 
-from core.utils import generate_password, password_strength_score, copy_and_clear, set_app_icon
-from core.config import DEFAULT_PWD_LENGTH, CLIPBOARD_CLEAR_SEC
+from core.utils import generate_password, password_strength_score, set_app_icon
+from core.config import DEFAULT_PWD_LENGTH
 from gui.theme import get_theme, get_theme_colors, apply_title_bar_theme
 from core.database import get_all_categories, get_custom_categories, save_custom_categories
 
 from gui.toast import show_toast
 from gui.modern_dialogs import show_error, ModernInputDialog, ModernDialog, ask_string
 from gui.components.buttons import ModernButton, ModernCheckbutton
-from gui.components.entries import NativePlaceholderEntry
+from gui.components.entries import NativePlaceholderEntry, toggle_password_visibility
 from gui.components.scroll_frame import ScrollableFrame
 from core.passphrase import generate_passphrase
 from core.ai_categorizer import predict_category
@@ -47,12 +47,19 @@ class AddEditDialog(QDialog):
         self.setWindowTitle("Add Entry" if payload is None else "Edit Entry")
         self.setModal(True)
         
-        screen = QApplication.primaryScreen().geometry()
-        w = min(620, int(screen.width() * 0.92))
-        h = min(720, int(screen.height() * 0.90))
+        screen = QApplication.primaryScreen().availableGeometry()
+        w = min(620, max(420, int(screen.width() * 0.92)))
+        h = min(720, max(460, int(screen.height() * 0.90)))
         self.resize(w, h)
-        self.setMinimumWidth(w)
-        self.setMaximumHeight(int(screen.height() * 0.95))
+        self.setMinimumSize(min(w, 520), min(h, 460))
+        self.setMaximumHeight(max(h, int(screen.height() * 0.95)))
+
+        # A modal dialog should follow its owner when the main vault window is
+        # minimized/restored. Otherwise Windows can leave this dialog visible
+        # by itself, often at a compact size that clips the form.
+        self._owner_window = parent
+        if parent is not None:
+            parent.installEventFilter(self)
         
         set_app_icon(self)
         
@@ -85,6 +92,7 @@ class AddEditDialog(QDialog):
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.setStyleSheet("background: transparent;")
         
         self.scroll_content = QWidget()
@@ -111,6 +119,19 @@ class AddEditDialog(QDialog):
         # Trigger initial AI check if creating new entry
         if not self.payload:
             self._run_ai_categorizer()
+
+    def eventFilter(self, watched, event):
+        if watched is self._owner_window and event.type() == QEvent.Type.WindowStateChange:
+            minimized = bool(
+                self._owner_window.windowState() & Qt.WindowState.WindowMinimized
+            )
+            if minimized:
+                self.hide()
+            elif self._owner_window.isVisible():
+                self.show()
+                self.raise_()
+                self.activateWindow()
+        return super().eventFilter(watched, event)
 
     def _create_entry(self, placeholder="", is_password=False):
         entry = QLineEdit()
@@ -608,15 +629,13 @@ class AddEditDialog(QDialog):
         dlg.exec()
 
     def toggle_password(self):
-        self._showing = not self._showing
-        if self._showing:
-            self.pwd_entry.setEchoMode(QLineEdit.EchoMode.Normal)
-            self.toggle_btn.setText("🙈")
-            self.toggle_btn.setStyleSheet(f"background: transparent; border: none; color: {self.theme_colors['fg_secondary']};")
-        else:
-            self.pwd_entry.setEchoMode(QLineEdit.EchoMode.Password)
-            self.toggle_btn.setText("👁")
-            self.toggle_btn.setStyleSheet(f"background: transparent; border: none; color: {self.theme_colors['button_bg']};")
+        self._showing = toggle_password_visibility(
+            self.pwd_entry, self.toggle_btn, self._showing
+        )
+        self.toggle_btn.setStyleSheet(
+            f"background: transparent; border: none; color: "
+            f"{self.theme_colors['fg_secondary'] if self._showing else self.theme_colors['button_bg']};"
+        )
 
 
     def _on_gen_mode_changed(self):
@@ -649,8 +668,6 @@ class AddEditDialog(QDialog):
             )
         self.gen_pwd_entry.setText(pwd)
         self._update_strength_for_password(pwd, is_gen=True)
-        if self.auto_copy.isChecked() and PYPERCLIP_AVAILABLE:
-            copy_and_clear(pwd)
 
     def _use_generated_password(self):
         gen_pwd = self.gen_pwd_entry.text()
@@ -658,8 +675,8 @@ class AddEditDialog(QDialog):
             self.pwd_entry.setText(gen_pwd)
             self.pwd_entry.setFocus()
             if PYPERCLIP_AVAILABLE and self.auto_copy.isChecked():
-                copy_and_clear(gen_pwd)
-                show_toast(self, "Copied! Will clear in 15s", "success", duration=15000)
+                from gui.toast import copy_with_feedback
+                copy_with_feedback(self, gen_pwd)
             else:
                 show_toast(self, "✅ Password set", "success", duration=2000)
 
@@ -1071,10 +1088,10 @@ class PasswordHistoryDialog(QDialog):
                 copy_btn.setStyleSheet(f"background: transparent; border: none; font-size: 14pt; color: {tc['button_bg']};")
                 _pwd = pwd
                 _parent = self
-                copy_btn.clicked.connect(lambda _, p=_pwd: [
-                    copy_and_clear(p),
-                    show_toast(_parent, "Copied! Will clear in 15s", "success", duration=15000)
-                ])
+                from gui.toast import copy_with_feedback
+                copy_btn.clicked.connect(
+                    lambda _, p=_pwd: copy_with_feedback(_parent, p)
+                )
                 c_row.addWidget(copy_btn)
 
                 c_layout.addWidget(card)

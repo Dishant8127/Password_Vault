@@ -6,61 +6,9 @@ from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QSize, QEvent, QPropertyAnimati
 from PyQt6.QtGui import QFont, QColor, QCursor, QPixmap, QPainter, QBrush, QPen
 
 from gui.theme import get_theme_colors, get_theme
-from core.crypto import decrypt_entry
+from core.crypto import decrypt_vault_entry
 from core.database import fetch_vault_entries_paged, count_vault_entries, fetch_entry_details
-
-# Known brand capitalizations
-_BRAND_MAP = {
-    "linkedin": "LinkedIn",
-    "youtube": "YouTube",
-    "github": "GitHub",
-    "gmail": "Gmail",
-    "facebook": "Facebook",
-    "instagram": "Instagram",
-    "twitter": "Twitter",
-    "whatsapp": "WhatsApp",
-    "paypal": "PayPal",
-    "netflix": "Netflix",
-    "spotify": "Spotify",
-    "amazon": "Amazon",
-    "microsoft": "Microsoft",
-    "google": "Google",
-    "apple": "Apple",
-    "discord": "Discord",
-    "reddit": "Reddit",
-    "snapchat": "Snapchat",
-    "tiktok": "TikTok",
-    "pinterest": "Pinterest",
-    "dropbox": "Dropbox",
-    "slack": "Slack",
-    "zoom": "Zoom",
-    "shopify": "Shopify",
-    "wordpress": "WordPress",
-    "twitch": "Twitch",
-    "ebay": "eBay",
-    "stackoverflow": "Stack Overflow",
-    "bitbucket": "Bitbucket",
-    "gitlab": "GitLab",
-    "heroku": "Heroku",
-    "digitalocean": "DigitalOcean",
-}
-
-
-def smart_capitalize(name: str) -> str:
-    """Capitalize a service name, respecting known brand names."""
-    if not name:
-        return name
-    key = name.strip().lower().replace(" ", "")
-    if key in _BRAND_MAP:
-        return _BRAND_MAP[key]
-    # Title-case each word
-    return " ".join(w.capitalize() for w in name.split())
-
-try:
-    from core.decoy import safe_decrypt_fake
-except ImportError:
-    safe_decrypt_fake = None
-
+from gui.service_names import format_service_name as smart_capitalize
 
 _avatar_cache = {}
 
@@ -380,19 +328,17 @@ class VaultRow(QFrame):
                 if rows:
                     _, _, blob = rows[0]
                     try:
-                        payload = safe_decrypt_fake(fernet, blob) if fake_mode else decrypt_entry(fernet, blob)
+                        payload = decrypt_vault_entry(fernet, blob, fake=fake_mode)
                         pwd = payload.get("password", "")
                     except Exception:
                         pwd = ""
             
             if pwd:
-                from core.utils import copy_and_clear
-                copy_and_clear(pwd)
+                from gui.toast import copy_with_feedback
+                copy_with_feedback(self.window(), pwd)
                 self.btn_copy.setText("\u2713")
                 self.btn_copy.setStyleSheet(self._action_btn_style("#22c55e"))
                 self._copy_feedback_timer.start(1100)
-                from gui.toast import show_toast
-                show_toast(self.window(), "Copied! Will clear in 15s", "success", duration=15000)
 
     def _reset_copy_feedback(self):
         self.btn_copy.setText("\U0001F4CB")
@@ -950,7 +896,7 @@ class VaultList(QWidget):
             for d in details:
                 eid, updated_time, blob = d
                 try:
-                    payload = safe_decrypt_fake(self.fernet, blob) if self.fake_mode else decrypt_entry(self.fernet, blob)
+                    payload = decrypt_vault_entry(self.fernet, blob, fake=self.fake_mode)
                     pwd = payload.get("password", "")
                     login = payload.get("login", "")
                     service_name = payload.get("service", "")
@@ -1031,7 +977,7 @@ class VaultList(QWidget):
         for d in details:
             eid, updated_time, blob = d
             try:
-                payload = safe_decrypt_fake(self.fernet, blob) if self.fake_mode else decrypt_entry(self.fernet, blob)
+                payload = decrypt_vault_entry(self.fernet, blob, fake=self.fake_mode)
                 pwd = payload.get("password", "")
                 score = password_strength_score(pwd)
                 emoji, text = get_strength_display(score)

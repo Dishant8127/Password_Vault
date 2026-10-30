@@ -11,6 +11,7 @@ from PyQt6.QtGui import (QFont, QPixmap, QImage, QIcon, QCursor, QPainter, QColo
 
 from gui.theme import get_theme, get_theme_colors, apply_title_bar_theme
 from gui.components.buttons import ModernButton
+from gui.components.entries import toggle_password_visibility
 
 
 class AnimatedLogoLabel(QLabel):
@@ -618,22 +619,16 @@ class ModernLoginScreen(QWidget):
             pass
 
     def _toggle_password(self):
-        if self._showing:
-            self.pw_entry.setEchoMode(QLineEdit.EchoMode.Password)
-            self.toggle_btn.setText("👁")
-        else:
-            self.pw_entry.setEchoMode(QLineEdit.EchoMode.Normal)
-            self.toggle_btn.setText("🙈")
-        self._showing = not self._showing
+        self._showing = toggle_password_visibility(
+            self.pw_entry, self.toggle_btn, self._showing
+        )
 
     def _toggle_confirm_password(self):
         if self.confirm_entry is None:
             return
-        self._confirm_showing = not self._confirm_showing
-        self.confirm_entry.setEchoMode(
-            QLineEdit.EchoMode.Normal if self._confirm_showing else QLineEdit.EchoMode.Password
+        self._confirm_showing = toggle_password_visibility(
+            self.confirm_entry, self.confirm_toggle, self._confirm_showing
         )
-        self.confirm_toggle.setText("🙈" if self._confirm_showing else "👁")
         self.confirm_toggle.setStyleSheet(
             f"background: transparent; color: {self.theme_colors['fg']}; border: none;"
         )

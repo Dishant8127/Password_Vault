@@ -18,6 +18,7 @@ from core.database import (verify_and_track_otp, get_otp_lockout_remaining,
 from core.crypto import decrypt_entry
 from core.mailer import send_verification_email
 from gui.components.buttons import ModernButton
+from gui.components.entries import toggle_password_visibility
 
 class NotificationConfigDialog(ModernDialog):
     """
@@ -418,15 +419,13 @@ class SmtpConfigDialog(ModernDialog):
         self.container_layout.addLayout(btn_layout)
 
     def _toggle_password(self):
-        self.show_pwd = not self.show_pwd
-        if self.show_pwd:
-            self.pwd_entry.setEchoMode(QLineEdit.EchoMode.Normal)
-            self.toggle_btn.setText("🙈")
-            self.toggle_btn.setStyleSheet(f"background: transparent; border: none; color: {self.theme_colors['button_bg']};")
-        else:
-            self.pwd_entry.setEchoMode(QLineEdit.EchoMode.Password)
-            self.toggle_btn.setText("👁")
-            self.toggle_btn.setStyleSheet(f"background: transparent; border: none; color: {self.theme_colors['fg']};")
+        self.show_pwd = toggle_password_visibility(
+            self.pwd_entry, self.toggle_btn, self.show_pwd
+        )
+        color = self.theme_colors['button_bg'] if self.show_pwd else self.theme_colors['fg']
+        self.toggle_btn.setStyleSheet(
+            f"background: transparent; border: none; color: {color};"
+        )
 
     def _test_connection(self):
         email = self.email_entry.text().strip()

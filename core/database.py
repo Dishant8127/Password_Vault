@@ -721,50 +721,40 @@ def fetch_entry_details(entry_ids: list[int], fake: bool = False):
 # ✍️ CRUD
 # =========================================================
 
-def add_entry_db(fernet, payload, fake: bool = False):
+def _store_entry_db(entry_id, fernet, payload, fake=False):
     blob = encrypt_entry(fernet, payload)
     table = "entries_aux" if fake else "entries"
-
     service_name = ""
     updated_at = payload.get("updated_at", "")
     category = "All"
     is_favorite = 0
-
     try:
         conn = sqlite3.connect(DB_FILE)
         c = conn.cursor()
-        c.execute(
-            f"INSERT INTO {table} (service, data, updated_at, category, is_favorite) VALUES (?, ?, ?, ?, ?)",
-            (service_name, blob, updated_at, category, is_favorite)
-        )
-        new_id = c.lastrowid
+        if entry_id is None:
+            c.execute(
+                f"INSERT INTO {table} (service, data, updated_at, category, is_favorite) VALUES (?, ?, ?, ?, ?)",
+                (service_name, blob, updated_at, category, is_favorite),
+            )
+            result = c.lastrowid
+        else:
+            c.execute(
+                f"UPDATE {table} SET service = ?, data = ?, updated_at = ?, category = ?, is_favorite = ? WHERE id = ?",
+                (service_name, blob, updated_at, category, is_favorite, entry_id),
+            )
+            result = None
         conn.commit()
-        conn.close()
-        return new_id
+        return result
     finally:
         conn.close()
+
+
+def add_entry_db(fernet, payload, fake: bool = False):
+    return _store_entry_db(None, fernet, payload, fake)
 
 
 def update_entry_db(entry_id, fernet, payload, fake: bool = False):
-    blob = encrypt_entry(fernet, payload)
-    table = "entries_aux" if fake else "entries"
-    
-    service_name = ""
-    updated_at = payload.get("updated_at", "")
-    category = "All"
-    is_favorite = 0
-
-    try:
-        conn = sqlite3.connect(DB_FILE)
-        c = conn.cursor()
-        c.execute(
-            f"UPDATE {table} SET service = ?, data = ?, updated_at = ?, category = ?, is_favorite = ? WHERE id = ?",
-            (service_name, blob, updated_at, category, is_favorite, entry_id)
-        )
-        conn.commit()
-        conn.close()
-    finally:
-        conn.close()
+    _store_entry_db(entry_id, fernet, payload, fake)
 
 
 def delete_entry_db(entry_id, fake: bool = False):

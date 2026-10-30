@@ -48,6 +48,24 @@ from gui.toast import show_toast
 from core.config import MAX_OTP_ATTEMPTS
 
 
+def propagate_fernet(controller, new_fernet):
+    """Switch the controller, its child views and DB helpers to one active key."""
+    controller.fernet = new_fernet
+    try:
+        from core.database import bind_session_key
+        bind_session_key(new_fernet)
+    except Exception:
+        pass
+    if hasattr(controller, "findChildren"):
+        from PyQt6.QtCore import QObject
+        for obj in controller.findChildren(QObject):
+            if hasattr(obj, "fernet"):
+                try:
+                    obj.fernet = new_fernet
+                except RuntimeError:
+                    pass
+
+
 def _verify_entered_master_password(password):
     """Verify a re-entered master password without retaining it in the UI."""
     if not password:
@@ -314,20 +332,7 @@ def change_master_password(root_window, fernet, controller):
         conn.close()
         conn = None
 
-        controller.fernet = new_f
-        try:
-            from core.database import bind_session_key
-            bind_session_key(new_f)
-        except Exception:
-            pass
-        if hasattr(controller, "findChildren"):
-            from PyQt6.QtCore import QObject
-            for obj in controller.findChildren(QObject):
-                if hasattr(obj, "fernet"):
-                    try:
-                        obj.fernet = new_f
-                    except RuntimeError:
-                        pass
+        propagate_fernet(controller, new_f)
         post_commit_warnings = []
         try:
             auto_export_backup(controller.fernet)

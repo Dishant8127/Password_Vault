@@ -99,6 +99,42 @@ def _write_sha(path, out_bytes):
         fh.write(hashlib.sha256(out_bytes).hexdigest())
 
 
+def _build_encrypted_backup_bytes(fernet, rows):
+    """Serialize vault rows and security metadata into the shared backup format."""
+    export_list = []
+    for id_, _service, blob, is_deleted, updated_at in rows:
+        try:
+            service = decrypt_entry(fernet, blob).get("service", "")
+        except Exception:
+            service = ""
+        export_list.append({
+            "id": id_,
+            "service": service,
+            "data_b64": base64.b64encode(blob).decode("ascii"),
+            "is_deleted": is_deleted,
+            "updated_at": updated_at,
+        })
+
+    payload = json.dumps(
+        {
+            "exported_at": utc_now_iso(),
+            "entries": export_list,
+            "security_export": get_full_security_export(),
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    wrapper = {
+        "salt_b64": base64.b64encode(load_salt()).decode("ascii"),
+        **_wrapper_kdf_fields(),
+        "token_b64": base64.b64encode(fernet.encrypt(payload)).decode("ascii"),
+    }
+    return json.dumps(
+        wrapper, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+
+
 # =========================================================
 # 🔄 AUTO BACKUP (ROLLING + SAFE WRITE)
 # =========================================================
@@ -116,49 +152,7 @@ def auto_export_backup(fernet, out_dir=BACKUP_DIR):
     os.makedirs(out_dir, exist_ok=True)
 
     rows = fetch_entries_for_backup(fake=False)
-    export_list = []
-
-    for id_, service, blob, is_deleted, updated_at in rows:
-        try:
-            service = decrypt_entry(fernet, blob).get("service", "")
-        except Exception:
-            service = ""
-        export_list.append({
-            "id": id_,
-            "service": service,
-            "data_b64": base64.b64encode(blob).decode("ascii"),
-            "is_deleted": is_deleted,
-            "updated_at": updated_at
-        })
-
-    security_blob = get_full_security_export()
-
-    payload = json.dumps(
-        {
-            "exported_at": utc_now_iso(),
-            "entries": export_list,
-            "security_export": security_blob
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":")
-    ).encode("utf-8")
-
-    token = fernet.encrypt(payload)
-
-    salt = load_salt()
-    wrapper = {
-        "salt_b64": base64.b64encode(salt).decode("ascii"),
-        **_wrapper_kdf_fields(),
-        "token_b64": base64.b64encode(token).decode("ascii")
-    }
-
-    out_bytes = json.dumps(
-        wrapper,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":")
-    ).encode("utf-8")
+    out_bytes = _build_encrypted_backup_bytes(fernet, rows)
 
     final_path = os.path.join(out_dir, "Password_vault.vault")
     _atomic_write(final_path, out_bytes)
@@ -238,52 +232,9 @@ def export_encrypted_file(fernet, out_file):
     """
     _refuse_decoy_session(fernet)
     rows = fetch_entries_for_backup(fake=False)
-    export_list = []
-
-    for id_, service, blob, is_deleted, updated_at in rows:
-        try:
-            service = decrypt_entry(fernet, blob).get("service", "")
-        except Exception:
-            service = ""
-        export_list.append({
-            "id": id_,
-            "service": service,
-            "data_b64": base64.b64encode(blob).decode("ascii"),
-            "is_deleted": is_deleted,
-            "updated_at": updated_at
-        })
-
-    security_blob = get_full_security_export()
-
-    payload = json.dumps(
-        {
-            "exported_at": utc_now_iso(),
-            "entries": export_list,
-            "security_export": security_blob
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":")
-    ).encode("utf-8")
-
-    token = fernet.encrypt(payload)
-    salt = load_salt()
-
-    wrapper = {
-        "salt_b64": base64.b64encode(salt).decode("ascii"),
-        **_wrapper_kdf_fields(),
-        "token_b64": base64.b64encode(token).decode("ascii")
-    }
-
+    out_bytes = _build_encrypted_backup_bytes(fernet, rows)
     with open(out_file, "wb") as fh:
-        fh.write(
-            json.dumps(
-                wrapper,
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":")
-            ).encode("utf-8")
-        )
+        fh.write(out_bytes)
 
     if not secure_file_permissions(out_file, hide=False):
         raise PermissionError("Could not restrict access to the encrypted backup")
@@ -304,51 +255,9 @@ def export_encrypted_selected_entries(fernet, entry_ids, out_file, fake=False):
         rows = c.fetchall()
         conn.close()
 
-        export_list = []
-        for id_, service, blob, is_deleted, updated_at in rows:
-            try:
-                service = decrypt_entry(fernet, blob).get("service", "")
-            except Exception:
-                service = ""
-            export_list.append({
-                "id": id_,
-                "service": service,
-                "data_b64": base64.b64encode(blob).decode("ascii"),
-                "is_deleted": is_deleted,
-                "updated_at": updated_at
-            })
-
-        security_blob = get_full_security_export()
-
-        payload = json.dumps(
-            {
-                "exported_at": utc_now_iso(),
-                "entries": export_list,
-                "security_export": security_blob
-            },
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":")
-        ).encode("utf-8")
-
-        token = fernet.encrypt(payload)
-        salt = load_salt()
-
-        wrapper = {
-            "salt_b64": base64.b64encode(salt).decode("ascii"),
-            **_wrapper_kdf_fields(),
-            "token_b64": base64.b64encode(token).decode("ascii")
-        }
-
+        out_bytes = _build_encrypted_backup_bytes(fernet, rows)
         with open(out_file, "wb") as fh:
-            fh.write(
-                json.dumps(
-                    wrapper,
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    separators=(",", ":")
-                ).encode("utf-8")
-            )
+            fh.write(out_bytes)
 
         if not secure_file_permissions(out_file, hide=False):
             raise PermissionError("Could not restrict access to the encrypted backup")

@@ -1,5 +1,16 @@
-from PyQt6.QtWidgets import QLineEdit
+from PyQt6.QtWidgets import QLineEdit, QPushButton
 from PyQt6.QtGui import QColor, QPalette
+
+
+def toggle_password_visibility(entry: QLineEdit, button: QPushButton,
+                               currently_visible: bool) -> bool:
+    """Toggle a password field and its standard eye/hidden-eye indicator."""
+    visible = not currently_visible
+    entry.setEchoMode(
+        QLineEdit.EchoMode.Normal if visible else QLineEdit.EchoMode.Password
+    )
+    button.setText("\U0001F648" if visible else "\U0001F441")
+    return visible
 
 class PlaceholderEntry(QLineEdit):
     """

@@ -9,15 +9,9 @@ from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QPropertyAnimation, QEasingCurv
 from PyQt6.QtGui import QFont, QColor, QCursor, QPixmap, QPainter, QLinearGradient, QPainterPath
 
 from gui.theme import get_theme_colors, get_theme
-from core.crypto import decrypt_entry
+from core.crypto import decrypt_vault_entry
 from core.database import fetch_vault_entries_paged, fetch_entry_details
 from core.utils import password_strength_score, mask_login, time_ago
-
-try:
-    from core.decoy import safe_decrypt_fake
-except ImportError:
-    safe_decrypt_fake = None
-
 
 class RecentEntryCard(QFrame):
     """A mini card showing a recent password entry with quick actions."""
@@ -137,10 +131,8 @@ class RecentEntryCard(QFrame):
 
     def _on_copy(self):
         if self._password:
-            from core.utils import copy_and_clear
-            copy_and_clear(self._password)
-            from gui.toast import show_toast
-            show_toast(self.window(), "📋 Password copied! Clears in 15s", "success", duration=3000)
+            from gui.toast import copy_with_feedback
+            copy_with_feedback(self.window(), self._password)
             # Flash the button green briefly
             self.copy_btn.setStyleSheet("""
                 QPushButton {
@@ -272,7 +264,7 @@ class RecentPasswordsWidget(QWidget):
             detail_map = {}
             for eid, updated, blob in details:
                 try:
-                    payload = safe_decrypt_fake(self.fernet, blob) if self.fake_mode else decrypt_entry(self.fernet, blob)
+                    payload = decrypt_vault_entry(self.fernet, blob, fake=self.fake_mode)
                     detail_map[eid] = {
                         "service": payload.get("service", "Unknown"),
                         "login": payload.get("login", ""),

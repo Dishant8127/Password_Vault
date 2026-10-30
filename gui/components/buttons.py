@@ -1,7 +1,30 @@
 from PyQt6.QtWidgets import QPushButton, QCheckBox
-from PyQt6.QtGui import QCursor, QIcon, QColor
+from PyQt6.QtGui import QCursor, QIcon, QColor, QFont
 from PyQt6.QtCore import Qt, pyqtSignal
 from gui.theme import get_theme_colors
+
+
+def outline_button(parent, text, command, color, width=120, height=34,
+                  hover_background="rgba(0,180,216,0.10)",
+                  disabled_style=None):
+    """Create the app's compact transparent, colored-outline action button."""
+    button = QPushButton(text, parent)
+    button.setFixedSize(width, height)
+    button.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+    button.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+    button.setStyleSheet(f"""
+        QPushButton {{
+            background: transparent;
+            color: {color};
+            border: 1.5px solid {color};
+            border-radius: 8px;
+        }}
+        QPushButton:hover {{ background: {hover_background}; }}
+        {disabled_style or ""}
+    """)
+    if command:
+        button.clicked.connect(command)
+    return button
 
 def get_contrast_color(bg_color):
     """

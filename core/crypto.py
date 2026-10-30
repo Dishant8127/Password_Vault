@@ -194,6 +194,15 @@ def decrypt_entry(f: Fernet, blob: bytes) -> dict:
     return data
 
 
+def decrypt_vault_entry(f: Fernet, blob: bytes, fake: bool = False) -> dict:
+    """Decrypt an entry through the correct real or decoy vault path."""
+    if fake:
+        # Lazy import avoids a module cycle: decoy setup uses this crypto module.
+        from core.decoy import safe_decrypt_fake
+        return safe_decrypt_fake(f, blob)
+    return decrypt_entry(f, blob)
+
+
 # =========================================================
 # 🔧 FERNET FACTORY
 # =========================================================

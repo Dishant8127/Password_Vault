@@ -1,10 +1,10 @@
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-                             QFrame, QScrollArea, QComboBox, QPushButton)
+                             QFrame, QScrollArea, QComboBox)
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QFont, QColor, QCursor
+from PyQt6.QtGui import QFont, QColor
 
 from gui.theme import get_theme, get_theme_colors
-from gui.components.buttons import ModernButton
+from gui.components.buttons import ModernButton, outline_button
 from gui.components.toggle import ToggleSwitch
 from gui.auth_controller import change_master_password, open_decoy_settings
 from gui.modern_dialogs import show_error, ask_yesno, ask_string
@@ -52,26 +52,6 @@ def _section_header(text, theme_colors):
     """)
     layout.addWidget(line)
     return container
-
-
-def _ghost_outline_btn(parent, text, command, color="#00b4d8", width=160, height=34):
-    btn = QPushButton(text, parent)
-    btn.setFixedSize(width, height)
-    btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-    btn.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-    btn.setStyleSheet(f"""
-        QPushButton {{
-            background: transparent;
-            color: {color};
-            border: 1.5px solid {color};
-            border-radius: 8px;
-        }}
-        QPushButton:hover {{
-            background: rgba(0,180,216,0.10);
-        }}
-    """)
-    btn.clicked.connect(command)
-    return btn
 
 
 class SettingsCard(QFrame):
@@ -166,7 +146,7 @@ class SettingsCard(QFrame):
                     )
                 elif a_type == "secondary":
                     # Outlined teal
-                    btn = _ghost_outline_btn(
+                    btn = outline_button(
                         self, action["text"], action["cmd"],
                         color="#00BCD4", width=160, height=34
                     )
@@ -175,7 +155,7 @@ class SettingsCard(QFrame):
                     )
                 elif a_type == "danger":
                     # Outlined red
-                    btn = _ghost_outline_btn(
+                    btn = outline_button(
                         self, action["text"], action["cmd"],
                         color="#ef4444", width=160, height=34
                     )
@@ -276,7 +256,7 @@ class SettingsCard(QFrame):
             self.otp_container, alignment=Qt.AlignmentFlag.AlignRight
         )
 
-        self.regen_btn = _ghost_outline_btn(
+        self.regen_btn = outline_button(
             self, "Regenerate Codes",
             lambda: regenerate_recovery_codes(self.controller),
             color="#00BCD4", width=160, height=34
@@ -293,7 +273,7 @@ class SettingsCard(QFrame):
 
         if enabled:
             # Disable is "Danger" -> Outlined Red
-            self.otp_btn = _ghost_outline_btn(
+            self.otp_btn = outline_button(
                 self, "Disable 2FA", self._handle_2fa_toggle,
                 color="#ef4444", width=160, height=34
             )
@@ -395,7 +375,7 @@ class SettingsCard(QFrame):
             self.refresh()
 
         if is_on:
-            self.toggle_btn = _ghost_outline_btn(
+            self.toggle_btn = outline_button(
                 self, "Disable Auto Lock", _on_lock_toggle,
                 color="#ef4444", width=160, height=34
             )
@@ -465,7 +445,7 @@ class DangerCard(QFrame):
         info.addWidget(d)
         layout.addLayout(info, 2)
 
-        btn = _ghost_outline_btn(parent, btn_text, btn_cmd, color="#ef4444")
+        btn = outline_button(parent, btn_text, btn_cmd, color="#ef4444")
         layout.addWidget(btn, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
 

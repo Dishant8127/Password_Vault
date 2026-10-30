@@ -9,8 +9,8 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPropertyAnimation, QEasingCurv
 from PyQt6.QtGui import QFont, QColor, QCursor, QPixmap, QPainter, QLinearGradient, QPainterPath
 
 from core.database import fetch_all_entries
-from core.crypto import decrypt_entry
-from core.utils import password_strength_score, is_password_old
+from core.crypto import decrypt_vault_entry
+from core.utils import password_strength_score, is_password_old, time_ago
 from core.config import BACKUP_DIR, PASSWORD_AGE_LIMIT_DAYS
 from core.backup import find_latest_backup
 from gui.theme import get_theme, get_theme_colors
@@ -48,7 +48,7 @@ def get_dashboard_stats(fernet, fake_mode=False):
     entries = []
     for _, _, blob in rows:
         try:
-            payload = decrypt_entry(fernet, blob)
+            payload = decrypt_vault_entry(fernet, blob, fake=fake_mode)
             entries.append(payload)
         except Exception:
             continue
@@ -92,19 +92,8 @@ def get_last_backup_time():
         backup_path = find_latest_backup(BACKUP_DIR)
         if backup_path and os.path.exists(backup_path):
             mtime = os.path.getmtime(backup_path)
-            now = datetime.now().timestamp()
-            diff_seconds = int(now - mtime)
-            if diff_seconds < 60:
-                return f"{diff_seconds} sec ago"
-            elif diff_seconds < 3600:
-                minutes = diff_seconds // 60
-                return f"{minutes} min ago"
-            elif diff_seconds < 86400:
-                hours = diff_seconds // 3600
-                return f"{hours} hour{'s' if hours > 1 else ''} ago"
-            else:
-                days = diff_seconds // 86400
-                return f"{days} day{'s' if days > 1 else ''} ago"
+            backup_time = datetime.fromtimestamp(mtime, timezone.utc).isoformat()
+            return time_ago(backup_time, verbose=True)
         return "Never"
     except Exception:
         return "Never"

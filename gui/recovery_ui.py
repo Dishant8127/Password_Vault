@@ -10,7 +10,6 @@ from core.database import save_recovery_codes, load_security_value
 from core.recovery_pdf import export_recovery_codes_pdf
 from gui.theme import get_theme, get_theme_colors
 from gui.components.buttons import ModernButton, ModernCheckbutton
-from core.utils import copy_and_clear
 
 
 def regenerate_recovery_codes(controller):
@@ -273,13 +272,8 @@ class RecoveryCodesDialog(QDialog):
 
     def _copy_all(self):
         codes_text = "\n".join(self.codes)
-        try:
-            from gui.toast import show_toast
-            if not copy_and_clear(codes_text):
-                raise RuntimeError("Secure clipboard copy failed")
-            show_toast(self, "✅ Copied", "success", duration=2000)
-        except Exception as e:
-            show_error(self, "Error", f"Failed to copy: {e}")
+        from gui.toast import copy_with_feedback
+        copy_with_feedback(self, codes_text, item_label="Recovery codes")
 
     def _save_pdf(self):
         out, _ = QFileDialog.getSaveFileName(

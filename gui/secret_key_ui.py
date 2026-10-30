@@ -14,7 +14,6 @@ from PyQt6.QtGui import QFont
 from gui.modern_dialogs import ModernDialog, show_error, show_info, show_warning, ask_yesno, ask_string
 from gui.theme import get_theme, get_theme_colors
 from gui.components.buttons import ModernButton
-from core.utils import copy_and_clear
 from core import secretkey
 from core.database import get_kdf_params, load_salt, DB_FILE
 from core.rekey import enable_secret_key, SecretKeyNotCached
@@ -121,7 +120,8 @@ class EmergencyKitDialog(ModernDialog):
         layout.addLayout(btn_row)
 
     def _copy(self):
-        copy_and_clear(self.secret_text, timeout=30)
+        from gui.toast import copy_with_feedback
+        copy_with_feedback(self, self.secret_text, item_label="Secret key", timeout=30)
 
     def _confirm(self):
         if self.mode != "setup":
@@ -134,24 +134,6 @@ class EmergencyKitDialog(ModernDialog):
             show_error(self, "Does not match",
                        "Those characters do not match the end of the key. "
                        "Check your saved copy and try again.")
-
-
-def _propagate_fernet(controller, new_f):
-    """Every screen keeps its own `fernet`; all of them must switch to the new key at once."""
-    controller.fernet = new_f
-    try:
-        from core.database import bind_session_key
-        bind_session_key(new_f)
-    except Exception:
-        pass
-    if hasattr(controller, "findChildren"):
-        from PyQt6.QtCore import QObject
-        for obj in controller.findChildren(QObject):
-            if hasattr(obj, "fernet"):
-                try:
-                    obj.fernet = new_f
-                except RuntimeError:
-                    pass
 
 
 def _show_kit(controller, secret: bytes) -> bool:
@@ -208,7 +190,8 @@ def enable_secret_key_flow(controller):
         show_error(win, "Failed", f"Could not enable the Secret Key: {exc}\nYour vault was not changed.")
         return
 
-    _propagate_fernet(controller, new_f)
+    from gui.auth_controller import propagate_fernet
+    propagate_fernet(controller, new_f)
     # Settings cards are cached after the page is first opened. Refresh the page
     # now so the "Add a Secret Key" action disappears immediately after setup.
     settings_view = getattr(controller, "views", {}).get("settings")

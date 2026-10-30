@@ -107,7 +107,7 @@ class SecurityStatCard(QFrame):
         self._animate_lift(False)
         super().leaveEvent(event)
 from core.database import fetch_all_entries
-from core.crypto import decrypt_entry
+from core.crypto import decrypt_vault_entry
 from core.hibp import check_hibp_pwned
 from core.utils import password_strength_score
 
@@ -333,14 +333,9 @@ class SecurityDashboardScreen(QWidget):
             stats = {"total": total, "breached": 0, "weak": 0, "reused": 0}
             passwords_seen = {} # pwd -> list of service names
             
-            try:
-                from core.decoy import safe_decrypt_fake
-            except ImportError:
-                safe_decrypt_fake = None
-
             for i, (id_, service, blob) in enumerate(rows):
                 try:
-                    payload = safe_decrypt_fake(self.fernet, blob) if fake_mode and safe_decrypt_fake else decrypt_entry(self.fernet, blob)
+                    payload = decrypt_vault_entry(self.fernet, blob, fake=fake_mode)
                     service = payload.get("service", "Unknown Service")
                     pwd = payload.get("password", "")
                     

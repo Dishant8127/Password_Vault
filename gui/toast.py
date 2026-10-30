@@ -138,8 +138,12 @@ class _ToastWidget(QWidget):
             elif "lock" in ml:
                 self.image_file = "icon_lock.png"
 
-        self.resize(_TOAST_WIDTH, _TOAST_HEIGHT)
+        # Keep a predictable width, but let the built layout determine height.
+        # On Windows with display scaling, the old fixed height could be below
+        # the platform-scaled minimum size of the wrapped message and controls.
+        self.setFixedWidth(_TOAST_WIDTH)
         self._build_ui()
+        self.adjustSize()
 
         # Enforce max limit
         while len(_ToastWidget._active_toasts) >= _MAX_TOASTS:
@@ -157,14 +161,6 @@ class _ToastWidget(QWidget):
         self._bar_timer.setInterval(30)
         self._bar_timer.timeout.connect(self._tick_bar)
         self._bar_timer.start()
-
-        # If it is a copy clipboard toast, run a 1-second countdown
-        if "will clear in" in self.message.lower():
-            self._seconds_remaining = 15
-            self._countdown_timer = QTimer(self)
-            self._countdown_timer.setInterval(1000)
-            self._countdown_timer.timeout.connect(self._tick_countdown)
-            self._countdown_timer.start()
 
         QTimer.singleShot(self.duration, self._slide_out)
 
@@ -260,14 +256,6 @@ class _ToastWidget(QWidget):
         except RuntimeError:
             pass
 
-    def _tick_countdown(self):
-        if hasattr(self, "_seconds_remaining"):
-            self._seconds_remaining -= 1
-            if self._seconds_remaining >= 0:
-                self._msg_lbl.setText(f"Password copied! Will clear in {self._seconds_remaining}s")
-            else:
-                self._countdown_timer.stop()
-
     # ── Badge sync ────────────────────────────────────────────────────────────
     @classmethod
     def _update_all_badges(cls):
@@ -286,10 +274,12 @@ class _ToastWidget(QWidget):
             screen = QApplication.primaryScreen().geometry()
         except Exception:
             return
-        base_y = screen.height() - _TOAST_HEIGHT - _MARGIN
-        for i, t in enumerate(list(cls._active_toasts)):
+        next_bottom = screen.bottom() - _MARGIN + 1
+        for t in list(cls._active_toasts):
             try:
-                t.move(_MARGIN, base_y - i * (_TOAST_HEIGHT + _GAP))
+                y = next_bottom - t.height()
+                t.move(_MARGIN, y)
+                next_bottom = y - _GAP
             except Exception:
                 pass
 
@@ -301,9 +291,13 @@ class _ToastWidget(QWidget):
             return
         idx   = (self._active_toasts.index(self)
                  if self in self._active_toasts else 0)
-        end_y = screen.height() - _TOAST_HEIGHT - _MARGIN - idx * (_TOAST_HEIGHT + _GAP)
+        preceding_height = sum(
+            toast.height() + _GAP
+            for toast in self._active_toasts[:idx]
+        )
+        end_y = screen.bottom() - _MARGIN + 1 - self.height() - preceding_height
 
-        self.move(-(_TOAST_WIDTH + 20), end_y)
+        self.move(-(self.width() + 20), end_y)
         self.setWindowOpacity(0.0)
 
         self._op_in = QPropertyAnimation(self, b"windowOpacity")
@@ -315,7 +309,7 @@ class _ToastWidget(QWidget):
 
         self._pos_in = QPropertyAnimation(self, b"pos")
         self._pos_in.setDuration(340)
-        self._pos_in.setStartValue(QPoint(-(_TOAST_WIDTH + 20), end_y))
+        self._pos_in.setStartValue(QPoint(-(self.width() + 20), end_y))
         self._pos_in.setEndValue(QPoint(_MARGIN, end_y))
         self._pos_in.setEasingCurve(QEasingCurve.Type.OutBack)   # bouncy finish
         self._pos_in.start()
@@ -337,7 +331,7 @@ class _ToastWidget(QWidget):
         self._pos_out = QPropertyAnimation(self, b"pos")
         self._pos_out.setDuration(280)
         self._pos_out.setStartValue(self.pos())
-        self._pos_out.setEndValue(QPoint(-(_TOAST_WIDTH + 20), self.y()))
+        self._pos_out.setEndValue(QPoint(-(self.width() + 20), self.y()))
         self._pos_out.setEasingCurve(QEasingCurve.Type.InCubic)
         self._pos_out.finished.connect(self._remove)
         self._pos_out.start()
@@ -398,3 +392,23 @@ def show_toast(parent, message, toast_type="info", duration=3000, icon=None, ima
         _ToastWidget(parent, clean_msg, toast_type, duration, icon, image)
     except Exception as e:
         print(f"[Toast error] {e}")
+
+
+def copy_with_feedback(parent, text, item_label="Password", timeout=None):
+    """Copy text securely and show the app's standard clipboard notification."""
+    from core.config import CLIPBOARD_CLEAR_SEC
+    from core.utils import copy_and_clear
+
+    timeout = CLIPBOARD_CLEAR_SEC if timeout is None else int(timeout)
+    if not text or not copy_and_clear(text, timeout=timeout):
+        show_toast(parent, f"{item_label} could not be copied.", "warning", duration=3000)
+        return False
+
+    label = f"{item_label} copied. Clipboard will clear in {timeout}s."
+    show_toast(
+        parent,
+        label,
+        "success",
+        duration=3000,
+    )
+    return True

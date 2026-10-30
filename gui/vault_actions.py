@@ -15,16 +15,9 @@ from core.database import (
     delete_entry_db,
 )
 
-from core.crypto import encrypt_entry, decrypt_entry
-
-# Optional decoy support
-try:
-    from core.decoy import safe_decrypt_fake
-except ImportError:
-    safe_decrypt_fake = None
+from core.crypto import encrypt_entry, decrypt_vault_entry
 
 from core.utils import (
-    copy_and_clear,
     generate_password,
     utc_to_ist_display,
     time_ago,
@@ -36,7 +29,6 @@ from core.utils import (
 from core.config import (
     BACKUP_DIR,
     BACKUP_KEEP,
-    CLIPBOARD_CLEAR_SEC,
 )
 
 from core.backup import auto_export_backup, rotate_backups
@@ -146,9 +138,7 @@ def check_duplicate_password(controller, password, exclude_id=None):
         
         try:
             payload = (
-                safe_decrypt_fake(controller.fernet, blob)
-                if getattr(controller, 'fake_mode', False) and safe_decrypt_fake
-                else decrypt_entry(controller.fernet, blob)
+                decrypt_vault_entry(controller.fernet, blob, fake=getattr(controller, 'fake_mode', False))
             )
             
             entry_password = payload.get("password", "")
@@ -270,9 +260,7 @@ def edit_selected(controller):
         conn.close()
 
         payload = (
-            safe_decrypt_fake(controller.fernet, blob)
-            if getattr(controller, 'fake_mode', False) and safe_decrypt_fake
-            else decrypt_entry(controller.fernet, blob)
+            decrypt_vault_entry(controller.fernet, blob, fake=getattr(controller, 'fake_mode', False))
         )
 
         dlg = AddEditDialog(controller.root_window, payload, controller.fernet)
@@ -384,9 +372,7 @@ def delete_selected(controller):
 
         blob = row[0]
         payload = (
-            safe_decrypt_fake(controller.fernet, blob)
-            if getattr(controller, 'fake_mode', False) and safe_decrypt_fake
-            else decrypt_entry(controller.fernet, blob)
+            decrypt_vault_entry(controller.fernet, blob, fake=getattr(controller, 'fake_mode', False))
         )
     
         service = payload.get("service", "Unknown Service")
@@ -725,8 +711,8 @@ class EntryDetailsDialog(QDialog):
         
     def _copy_text(self, text, type_str):
         if text:
-            copy_and_clear(text)
-            show_toast(self.parent(), f"{type_str} copied ({CLIPBOARD_CLEAR_SEC}s)", "success", 2000)
+            from gui.toast import copy_with_feedback
+            copy_with_feedback(self.parent(), text, item_label=type_str)
             
     def _handle_edit(self):
         self.accept()
@@ -758,9 +744,7 @@ def view_selected(controller):
         
         blob = row[0]
         payload = (
-            safe_decrypt_fake(controller.fernet, blob)
-            if getattr(controller, "fake_mode", False) and safe_decrypt_fake
-            else decrypt_entry(controller.fernet, blob)
+            decrypt_vault_entry(controller.fernet, blob, fake=getattr(controller, "fake_mode", False))
         )
 
         from gui.theme import get_theme, get_theme_colors
@@ -793,18 +777,11 @@ def copy_password_selected(controller):
         conn.close()
 
         payload = (
-            safe_decrypt_fake(controller.fernet, blob)
-            if getattr(controller, 'fake_mode', False) and safe_decrypt_fake
-            else decrypt_entry(controller.fernet, blob)
+            decrypt_vault_entry(controller.fernet, blob, fake=getattr(controller, 'fake_mode', False))
         )
 
-        copy_and_clear(payload.get("password", ""))
-        show_toast(
-            controller.root_window,
-            "Copied! Will clear in 15s",
-            "success",
-            duration=15000
-        )
+        from gui.toast import copy_with_feedback
+        copy_with_feedback(controller.root_window, payload.get("password", ""))
     finally:
         conn.close()
 
@@ -815,10 +792,5 @@ def copy_password_selected(controller):
 def show_generated(controller):
     pwd = generate_password()
     if show_generated_password_dialog(controller.root_window, pwd):
-        copy_and_clear(pwd)
-        show_toast(
-            controller.root_window,
-            "Copied! Will clear in 15s",
-            "success",
-            duration=15000
-        )
+        from gui.toast import copy_with_feedback
+        copy_with_feedback(controller.root_window, pwd)

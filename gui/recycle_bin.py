@@ -1,74 +1,18 @@
 import sys
 from datetime import datetime, timezone
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-                             QFrame, QScrollArea, QSizePolicy, QPushButton,
+                             QFrame, QScrollArea, QSizePolicy,
                              QProgressBar)
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QFont, QColor, QCursor, QPainter, QLinearGradient
+from PyQt6.QtGui import QFont, QColor, QPainter, QLinearGradient
 
 from core.database import fetch_deleted_entries, restore_entry_db, hard_delete_entry_db, fetch_entry_details
-from core.crypto import decrypt_entry
+from core.crypto import decrypt_vault_entry
 from gui.modern_dialogs import ask_yesno, show_error
 from gui.toast import show_toast
-from gui.components.buttons import ModernButton
+from gui.components.buttons import ModernButton, outline_button
 from gui.theme import get_theme, get_theme_colors
-
-try:
-    from core.decoy import safe_decrypt_fake
-except ImportError:
-    safe_decrypt_fake = None
-
-
-# ── Smart title helper — preserves brand capitalisation ──────────────────────
-_BRAND_MAP = {
-    "instagram": "Instagram", "linkedin": "LinkedIn", "youtube": "YouTube",
-    "github": "GitHub", "gitlab": "GitLab", "paypal": "PayPal",
-    "whatsapp": "WhatsApp", "ios": "iOS", "macos": "macOS",
-    "icloud": "iCloud", "netflix": "Netflix", "spotify": "Spotify",
-    "facebook": "Facebook", "twitter": "Twitter", "tiktok": "TikTok",
-    "amazon": "Amazon", "gmail": "Gmail", "outlook": "Outlook",
-    "discord": "Discord", "slack": "Slack", "reddit": "Reddit",
-    "snapchat": "Snapchat", "twitch": "Twitch", "dropbox": "Dropbox",
-    "microsoft": "Microsoft", "google": "Google", "apple": "Apple",
-    "pinterest": "Pinterest", "tumblr": "Tumblr", "shopify": "Shopify",
-}
-
-
-def _smart_title(name: str) -> str:
-    """Capitalise service names without mangling mixed-case brands like LinkedIn."""
-    if not name:
-        return name
-    lower = name.strip().lower()
-    if lower in _BRAND_MAP:
-        return _BRAND_MAP[lower]
-    # Capitalise only the very first letter; leave the rest untouched
-    s = name.strip()
-    return s[0].upper() + s[1:] if len(s) > 1 else s.upper()
-
-def _outline_btn(parent, text, command, color, width=120, height=34):
-    """Outlined button — transparent bg, colored border & text."""
-    btn = QPushButton(text, parent)
-    btn.setFixedSize(width, height)
-    btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-    btn.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-    btn.setStyleSheet(f"""
-        QPushButton {{
-            background: transparent;
-            color: {color};
-            border: 1.5px solid {color};
-            border-radius: 8px;
-        }}
-        QPushButton:hover {{
-            background: rgba(255,255,255,0.07);
-        }}
-        QPushButton:disabled {{
-            color: rgba(150,150,150,0.5);
-            border-color: rgba(150,150,150,0.3);
-        }}
-    """)
-    btn.clicked.connect(command)
-    return btn
-
+from gui.service_names import format_service_name as _smart_title
 
 class RecycleBinRow(QFrame):
     def __init__(self, parent=None, entry_id=None, service="", login="",
@@ -172,9 +116,11 @@ class RecycleBinRow(QFrame):
         )
         actions.addWidget(restore_btn)
 
-        delete_btn = _outline_btn(
+        delete_btn = outline_button(
             self, "Delete Forever", self._handle_hard_delete,
-            color="#ef4444", width=130, height=32
+            color="#ef4444", width=130, height=32,
+            hover_background="rgba(255,255,255,0.07)",
+            disabled_style="QPushButton:disabled { color: rgba(150,150,150,0.5); border-color: rgba(150,150,150,0.3); }",
         )
         actions.addWidget(delete_btn)
 
@@ -269,10 +215,12 @@ class RecycleBinScreen(QWidget):
         header.addWidget(title_lbl)
         header.addStretch()
 
-        self.empty_btn = _outline_btn(
+        self.empty_btn = outline_button(
             self, "Empty Recycle Bin",
             self.empty_bin, color="#ef4444",
-            width=190, height=38
+            width=190, height=38,
+            hover_background="rgba(255,255,255,0.07)",
+            disabled_style="QPushButton:disabled { color: rgba(150,150,150,0.5); border-color: rgba(150,150,150,0.3); }",
         )
         header.addWidget(self.empty_btn)
 
@@ -404,11 +352,7 @@ class RecycleBinScreen(QWidget):
                 continue
 
             try:
-                payload = (
-                    safe_decrypt_fake(self.fernet, blob)
-                    if self.fake_mode and safe_decrypt_fake
-                    else decrypt_entry(self.fernet, blob)
-                )
+                payload = decrypt_vault_entry(self.fernet, blob, fake=self.fake_mode)
             except Exception:
                 continue
 

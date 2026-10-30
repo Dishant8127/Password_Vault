@@ -8,7 +8,7 @@ from gui.theme import get_theme, get_theme_colors, apply_title_bar_theme
 
 from core.utils import set_app_icon
 from gui.components.buttons import ModernButton
-from gui.components.entries import NativePlaceholderEntry
+from gui.components.entries import NativePlaceholderEntry, toggle_password_visibility
 
 class ModernDialog(QDialog):
     def __init__(self, parent=None, title="Dialog", width=400, height=200, step=None, step_color=None):
@@ -44,12 +44,27 @@ class ModernDialog(QDialog):
             step_lbl.setStyleSheet(f"color: {fg_color}; background: transparent;")
             self.container_layout.addWidget(step_lbl)
 
+    def reject(self):
+        """Keep the legacy `result` value consistent when Escape/Cancel closes a dialog."""
+        if hasattr(self, "result"):
+            self.result = False if isinstance(self.result, bool) else None
+        super().reject()
 
-class ModernConfirmDialog(ModernDialog):
+
+class ModernBooleanResultDialog(ModernDialog):
+    """Modern dialog whose accepted/cancelled result is a boolean."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.result = False
+
+    def accept(self):
+        self.result = True
+        super().accept()
+
+
+class ModernConfirmDialog(ModernBooleanResultDialog):
     def __init__(self, parent, title, message, width=480, height=240, icon="⚠", icon_color="#f39c12", yes_label="Yes", no_label="No", accent_type="primary"):
         super().__init__(parent, title, width, height)
-        self.result = False
-        
         icon_label = QLabel(icon)
         icon_label.setFont(QFont("Segoe UI", 36))
         icon_label.setStyleSheet(f"color: {icon_color}; background: transparent; margin-bottom: -5px;")
@@ -93,15 +108,6 @@ class ModernConfirmDialog(ModernDialog):
         self.yes_btn.setDefault(True)
         self.container_layout.addLayout(btn_layout)
         
-    def accept(self):
-        self.result = True
-        super().accept()
-        
-    def reject(self):
-        self.result = False
-        super().reject()
-
-
 class ModernInputDialog(ModernDialog):
     def __init__(self, parent, title, prompt, password=False, width=450, height=None, allow_empty=True, ok_label="OK", danger=False, warning=None, validation_match=None, placeholder=None, show_strength=False, confirm_password=False, step=None, step_color=None):
         if height is None:
@@ -387,11 +393,6 @@ class ModernInputDialog(ModernDialog):
             self.result = self.input_entry.text()
             super().accept()
             
-    def reject(self):
-        self.result = None
-        super().reject()
-
-
 class OTPFrame(QWidget):
     changed = pyqtSignal()
     otpChanged = pyqtSignal(str)
@@ -622,11 +623,6 @@ class ModernOTPDialog(ModernDialog):
             self.result = otp
             super().accept()
             
-    def reject(self):
-        self.result = None
-        super().reject()
-
-
 class ModernMessageDialog(ModernDialog):
     def __init__(self, parent, title, message, type="info", width=420, height=240, ok_label="OK"):
         super().__init__(parent, title, width, height)
@@ -677,10 +673,9 @@ class ModernMessageDialog(ModernDialog):
         self.container_layout.addLayout(btn_layout)
 
 
-class ModernGeneratedPasswordDialog(ModernDialog):
+class ModernGeneratedPasswordDialog(ModernBooleanResultDialog):
     def __init__(self, parent, password, icon="🔐", icon_color="#3498db"):
         super().__init__(parent, "Generated Password", width=500, height=420)
-        self.result = False
         self.password = password
         
         icon_label = QLabel(icon)
@@ -744,23 +739,13 @@ class ModernGeneratedPasswordDialog(ModernDialog):
         self.container_layout.addLayout(btn_layout)
 
     def _toggle_password(self):
-        self.show_pwd = not self.show_pwd
-        if self.show_pwd:
-            self.pwd_entry.setEchoMode(QLineEdit.EchoMode.Normal)
-            self.toggle_btn.setText("🙈")
-            self.toggle_btn.setStyleSheet(f"background: transparent; color: {self.theme_colors['fg_secondary']}; border: none;")
-        else:
-            self.pwd_entry.setEchoMode(QLineEdit.EchoMode.Password)
-            self.toggle_btn.setText("👁")
-            self.toggle_btn.setStyleSheet(f"background: transparent; color: {self.theme_colors['button_bg']}; border: none;")
-
-    def accept(self):
-        self.result = True
-        super().accept()
-        
-    def reject(self):
-        self.result = False
-        super().reject()
+        self.show_pwd = toggle_password_visibility(
+            self.pwd_entry, self.toggle_btn, self.show_pwd
+        )
+        color = self.theme_colors['fg_secondary'] if self.show_pwd else self.theme_colors['button_bg']
+        self.toggle_btn.setStyleSheet(
+            f"background: transparent; color: {color}; border: none;"
+        )
 
 
 # API functions mapping
