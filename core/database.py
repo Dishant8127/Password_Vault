@@ -1547,6 +1547,9 @@ def encrypt_plain_meta(fernet) -> int:
     sealed = 0
     conn = sqlite3.connect(DB_FILE)
     try:
+        # The replaced cell may contain the old plaintext e-mail/name/category
+        # values. Ask SQLite to scrub deleted cell content during the update.
+        conn.execute("PRAGMA secure_delete = ON")
         for key in ENCRYPTED_META_KEYS:
             row = conn.execute("SELECT v FROM meta WHERE k = ?", (key,)).fetchone()
             if not row or row[0] is None:

@@ -53,7 +53,7 @@ class SmtpTlsEverywhereTests(unittest.TestCase):
         offenders = []
         for path in glob.glob(str(ROOT / "**" / "*.py"), recursive=True):
             rel = os.path.relpath(path, ROOT).replace("\\", "/")
-            if rel.startswith("tests/") or rel == "core/mailer.py" or rel in ("check_smtp.py",):
+            if rel.startswith(("tests/", "venv/", "build/", "dist/")) or rel == "core/mailer.py" or rel in ("check_smtp.py",):
                 continue
             text = open(path, encoding="utf-8").read()
             if re.search(r"smtplib\.SMTP(_SSL)?\(", text) or re.search(r"\.starttls\(\s*\)", text):

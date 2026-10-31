@@ -99,8 +99,8 @@ def _write_sha(path, out_bytes):
         fh.write(hashlib.sha256(out_bytes).hexdigest())
 
 
-def _build_encrypted_backup_bytes(fernet, rows):
-    """Serialize vault rows and security metadata into the shared backup format."""
+def _build_encrypted_backup_bytes(fernet, rows, include_security_export=True):
+    """Serialize vault rows, optionally including settings for a full backup."""
     export_list = []
     for id_, _service, blob, is_deleted, updated_at in rows:
         try:
@@ -115,12 +115,15 @@ def _build_encrypted_backup_bytes(fernet, rows):
             "updated_at": updated_at,
         })
 
+    payload_data = {
+        "exported_at": utc_now_iso(),
+        "entries": export_list,
+    }
+    if include_security_export:
+        payload_data["security_export"] = get_full_security_export()
+
     payload = json.dumps(
-        {
-            "exported_at": utc_now_iso(),
-            "entries": export_list,
-            "security_export": get_full_security_export(),
-        },
+        payload_data,
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -255,7 +258,11 @@ def export_encrypted_selected_entries(fernet, entry_ids, out_file, fake=False):
         rows = c.fetchall()
         conn.close()
 
-        out_bytes = _build_encrypted_backup_bytes(fernet, rows)
+        # Selected-entry exports must never carry vault-wide settings,
+        # recovery data, SMTP credentials, or other security metadata.
+        out_bytes = _build_encrypted_backup_bytes(
+            fernet, rows, include_security_export=False
+        )
         with open(out_file, "wb") as fh:
             fh.write(out_bytes)
 

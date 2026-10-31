@@ -94,6 +94,47 @@ class CommitFailureSafetyTests(IsolatedVaultTest):
         self.assertFalse(app_main._secret_opens_vault(self.master_password, salt, params, secretkey.generate_secret()))
 
 
+class WindowsDpapiIntegrationTests(IsolatedVaultTest):
+    @unittest.skipUnless(os.name == "nt", "requires the Windows DPAPI service")
+    def test_enabling_secret_key_uses_real_dpapi_and_keeps_vault_readable(self):
+        import sqlite3
+
+        # Do not patch _IS_WINDOWS or either DPAPI function here: this is the
+        # integration check that must run under the real Windows account.
+        database.init_verifier(self.fernet)
+        entry_id = database.add_entry_db(
+            self.fernet,
+            {"service": "DPAPI smoke", "login": "test", "password": "synthetic-only"},
+        )
+        database.bind_session_key(self.fernet)
+        self.addCleanup(database.unbind_session_key)
+        database.set_alert_email("dpapi-smoke@example.test")
+
+        secret = secretkey.generate_secret()
+        new_fernet = enable_secret_key(
+            self.master_password, self.fernet, self.db_path,
+            database.get_kdf_params(), database.load_salt(), secret,
+        )
+        database.bind_session_key(new_fernet)
+
+        path = Path(secretkey.secret_path())
+        document = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_bytes()
+        self.assertEqual(document["mode"], "dpapi")
+        self.assertNotIn(secret, raw)
+        self.assertNotIn(secretkey.format_secret(secret).encode("ascii"), raw)
+        self.assertEqual(secretkey.load_local_secret(), secret)
+        self.assertTrue(database.vault_uses_secret_key())
+        rows = {row[0]: row for row in database.fetch_all_entries()}
+        self.assertEqual(decrypt_entry(new_fernet, rows[entry_id][2])["password"], "synthetic-only")
+        with sqlite3.connect(self.db_path) as conn:
+            sealed_email = conn.execute(
+                "SELECT v FROM meta WHERE k='alert_email'"
+            ).fetchone()[0]
+        self.assertTrue(sealed_email.startswith("enc1:"))
+        self.assertEqual(database.get_alert_email(), "dpapi-smoke@example.test")
+
+
 # ----------------------------------------------------------------------------- H2
 class SingleInstanceTests(unittest.TestCase):
     def setUp(self):
@@ -144,10 +185,12 @@ class SingleInstanceTests(unittest.TestCase):
     def test_a_second_copy_exits_before_it_can_touch_the_vault(self):
         import main as app_main
         with patch("core.instance_lock.SingleInstance.acquire", return_value=False), \
-             patch.object(app_main, "init_db") as init:
+             patch("core.database.init_db") as init, \
+             patch("core.database.migrate_old_db_if_any", create=True), \
+             patch("PyQt6.QtWidgets.QMessageBox.warning") as warning:
             app_main.main()
         init.assert_not_called()                                           # never reached the database
-        sys.modules["PyQt6.QtWidgets"].QMessageBox.warning.assert_called()  # and the person was told why
+        warning.assert_called()                                             # and the person was told why
 
     def test_main_takes_the_lock_before_touching_the_database(self):
         text = (ROOT / "main.py").read_text(encoding="utf-8")
@@ -255,8 +298,10 @@ class EncryptedMetadataTests(IsolatedVaultTest):
         main = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn("bind_session_key(fernet)", main)
         self.assertGreaterEqual(main.count("unbind_session_key()"), 2)    # logout + decoy login
-        self.assertIn("bind_session_key(new_f)", (ROOT / "gui" / "auth_controller.py").read_text(encoding="utf-8"))
-        self.assertIn("bind_session_key(new_f)", (ROOT / "gui" / "secret_key_ui.py").read_text(encoding="utf-8"))
+        auth = (ROOT / "gui" / "auth_controller.py").read_text(encoding="utf-8")
+        self.assertIn("bind_session_key(new_fernet)", auth)               # inside propagate_fernet
+        self.assertIn("propagate_fernet(controller, new_f)", auth)         # password change uses it
+        self.assertIn("propagate_fernet(", (ROOT / "gui" / "secret_key_ui.py").read_text(encoding="utf-8"))
 
 
 # ----------------------------------------------------------------------------- M3
@@ -298,7 +343,7 @@ class HygieneTests(IsolatedVaultTest):
         bare, utc = [], []
         for p in glob.glob(str(ROOT / "**" / "*.py"), recursive=True):
             rel = os.path.relpath(p, ROOT).replace("\\", "/")
-            if rel.startswith("tests/"):
+            if rel.startswith(("tests/", "venv/", "build/", "dist/")):
                 continue
             tree = ast.parse(open(p, encoding="utf-8").read())
             for n in ast.walk(tree):
@@ -323,7 +368,7 @@ class HygieneTests(IsolatedVaultTest):
         offenders = []
         for p in glob.glob(str(ROOT / "**" / "*.py"), recursive=True):
             rel = os.path.relpath(p, ROOT).replace("\\", "/")
-            if rel.startswith("tests/") or rel in ("update_smtp.py", "check_smtp.py"):
+            if rel.startswith(("tests/", "venv/", "build/", "dist/")) or rel in ("update_smtp.py", "check_smtp.py"):
                 continue
             text = open(p, encoding="utf-8").read()
             for fn in [n for n in ast.walk(ast.parse(text)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
@@ -365,6 +410,40 @@ class HygieneTests(IsolatedVaultTest):
         text = (ROOT / "gui" / "backup_ui.py").read_text(encoding="utf-8")
         self.assertIn("Delete the CSV file?", text)
         self.assertIn("secure_delete(infile)", text)
+
+
+class SharedDecryptHelperTests(IsolatedVaultTest):
+    """decrypt_vault_entry replaced many if/else pairs; both paths must keep their exact behaviour."""
+
+    def test_real_path_never_resets_the_decoy_vault(self):
+        from core.crypto import decrypt_vault_entry
+        bad = b"not-a-token"
+        with patch("core.decoy.reset_fake_vault") as reset:
+            with self.assertRaises(Exception):
+                decrypt_vault_entry(self.fernet, bad, fake=False)
+        reset.assert_not_called()
+
+    def test_decoy_path_auto_resets_the_decoy_vault_on_a_failed_decrypt(self):
+        from core.crypto import decrypt_vault_entry
+        with patch("core.decoy.reset_fake_vault") as reset:
+            with self.assertRaises(Exception):
+                decrypt_vault_entry(self.fernet, b"not-a-token", fake=True)
+        reset.assert_called_once_with(self.fernet)
+
+    def test_both_paths_return_the_same_data_for_a_good_blob(self):
+        from core.crypto import decrypt_vault_entry, encrypt_entry
+        blob = encrypt_entry(self.fernet, {"service": "S", "password": "p"})
+        self.assertEqual(decrypt_vault_entry(self.fernet, blob, fake=False)["password"], "p")
+        self.assertEqual(decrypt_vault_entry(self.fernet, blob, fake=True)["password"], "p")
+
+    def test_a_real_vault_blob_cannot_be_read_with_the_decoy_key(self):
+        from core import decoy
+        from core.crypto import decrypt_vault_entry, encrypt_entry
+        blob = encrypt_entry(self.fernet, {"service": "Real", "password": "secret"})
+        decoy_key = decoy.build_decoy_fernet("fake_vault", self.salt)
+        with patch("core.decoy.reset_fake_vault"):
+            with self.assertRaises(Exception):
+                decrypt_vault_entry(decoy_key, blob, fake=True)
 
 
 if __name__ == "__main__":
