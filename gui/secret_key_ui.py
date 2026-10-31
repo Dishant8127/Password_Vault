@@ -111,14 +111,16 @@ class EmergencyKitDialog(ModernDialog):
             layout.addWidget(self.confirm_input)
 
         btn_row = QHBoxLayout()
-        copy_btn = ModernButton(self, text="\U0001F4CB Copy", command=self._copy, width=140, height=38)
-        btn_row.addWidget(copy_btn)
-        save_btn = ModernButton(self, text="\U0001F4BE Save PDF", command=self._save_pdf, width=150, height=38)
-        btn_row.addWidget(save_btn)
         btn_row.addStretch()
+        btn_row.setSpacing(8)
+        copy_btn = ModernButton(self, text="\U0001F4CB Copy", command=self._copy, width=112, height=38)
+        btn_row.addWidget(copy_btn)
+        save_btn = ModernButton(self, text="\U0001F4BE Save PDF", command=self._save_pdf, width=130, height=38)
+        btn_row.addWidget(save_btn)
         label = "Confirm & Continue" if self.mode == "setup" else "Close"
-        done_btn = ModernButton(self, text=label, command=self._confirm, width=200, height=38)
+        done_btn = ModernButton(self, text=label, command=self._confirm, width=190, height=38)
         btn_row.addWidget(done_btn)
+        btn_row.addStretch()
         layout.addLayout(btn_row)
 
     def _copy(self):
