@@ -31,7 +31,7 @@ Please report suspected vulnerabilities privately through GitHub's **Report a vu
 - Permanent deletion and the 30-day auto-purge also delete an entry's password history.
 - After a master-password change or enabling the Secret Key the app lists other `.vault` backup files that are still protected only by the previous key and offers to delete them.
 - Startup refuses to use the vault database when its app-data directory or database ACL could not be restricted.
-- The data and backup folders were renamed (`password_vault` -> `simple_vault`, `Password_vault_backups` -> `simple_vault_backups`). Existing data is moved across on first start; if the move fails the old folder keeps being used so nothing is lost.
+- The app reads and writes vault data only in `Password_Vault` and backups only in `Password_Vault_Backups`. It does not search other folders. Copy data from a prior version into these folders before starting this version.
 
 **Network**
 

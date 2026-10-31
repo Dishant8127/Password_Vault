@@ -6,13 +6,11 @@ inter_font
 build
 dist
 *.egg-info
-Password_vault_backups
+Password_Vault_Backups
 Password_Vault.spec
 
 # --- user data & secrets must never be committed ---
-simple_vault
-simple_vault_backups
-password_vault
+Password_Vault
 *.db
 *.vault
 *.vault.sha256
@@ -21,3 +19,4 @@ secret.key.new
 device.secret
 app.log*
 _assets_stage
+info.txt

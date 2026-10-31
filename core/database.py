@@ -1,5 +1,5 @@
 """
-Database layer for SimpleVault
+ Database layer for Password Vault
 - Real vault
 - Decoy (fake) vault
 - Verifier support (stable)

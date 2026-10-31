@@ -1,5 +1,5 @@
 """
-Cryptographic utilities for SimpleVault
+ Cryptographic utilities for Password Vault
 - AES-256 (Fernet)
 - PBKDF2 key derivation
 - Best-effort memory hygiene

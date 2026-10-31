@@ -10,7 +10,7 @@ import time
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 from core import backup, config, database, mailer, secretkey, utils
 from core.crypto import derive_key, build_fernet
@@ -241,62 +241,6 @@ class OtpLockoutLogicTests(IsolatedVaultTest):
             conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('otp_lock_started', 'junk')")
             conn.commit()
         self.assertEqual(database.get_otp_lockout_remaining(), 0)
-
-
-class LegacyFolderMigrationTests(unittest.TestCase):
-    def setUp(self):
-        import tempfile
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.base = Path(self.tmp.name)
-
-    def _make(self, folder, names):
-        (self.base / folder).mkdir(parents=True, exist_ok=True)
-        for n in names:
-            (self.base / folder / n).write_text(n)
-
-    def test_existing_vault_is_moved_to_the_new_folder_with_all_its_files(self):
-        self._make("password_vault", ["vault.db", "secret.key", "device.secret"])
-        used = config.adopt_legacy_dir(self.base / "simple_vault", self.base / "password_vault",
-                                       marker_suffixes=("vault.db",))
-        self.assertEqual(used, self.base / "simple_vault")
-        self.assertEqual(sorted(os.listdir(used)), ["device.secret", "secret.key", "vault.db"])
-        self.assertFalse((self.base / "password_vault").exists())     # no stale copy left behind
-
-    def test_nothing_to_migrate_returns_the_new_folder(self):
-        used = config.adopt_legacy_dir(self.base / "simple_vault", self.base / "password_vault",
-                                       marker_suffixes=("vault.db",))
-        self.assertEqual(used, self.base / "simple_vault")
-        self.make_old = self._make("password_vault", ["notes.txt"])    # old folder without vault data
-        used = config.adopt_legacy_dir(self.base / "simple_vault", self.base / "password_vault",
-                                       marker_suffixes=("vault.db",))
-        self.assertEqual(used, self.base / "simple_vault")
-        self.assertTrue((self.base / "password_vault" / "notes.txt").exists())
-
-    def test_both_folders_exist_missing_files_are_brought_across_and_nothing_is_overwritten(self):
-        self._make("password_vault", ["vault.db", "secret.key"])
-        self._make("simple_vault", ["vault.db"])
-        (self.base / "simple_vault" / "vault.db").write_text("NEW")
-        used = config.adopt_legacy_dir(self.base / "simple_vault", self.base / "password_vault",
-                                       marker_suffixes=("vault.db",))
-        self.assertEqual((used / "vault.db").read_text(), "NEW")      # existing new data wins
-        self.assertTrue((used / "secret.key").exists())
-
-    def test_backup_folder_migration_moves_vault_and_checksum_files(self):
-        self._make("Password_vault_backups", ["Password_vault.vault", "Password_vault.vault.sha256", "x.txt"])
-        used = config.adopt_legacy_dir(self.base / "simple_vault_backups",
-                                       self.base / "Password_vault_backups",
-                                       marker_suffixes=(".vault", ".sha256"))
-        self.assertTrue((used / "Password_vault.vault").exists())
-        self.assertTrue((used / "Password_vault.vault.sha256").exists())
-
-    def test_failed_move_keeps_using_the_old_folder_so_the_vault_is_never_lost(self):
-        self._make("password_vault", ["vault.db"])
-        with patch("os.replace", side_effect=PermissionError("locked")):
-            used = config.adopt_legacy_dir(self.base / "simple_vault", self.base / "password_vault",
-                                           marker_suffixes=("vault.db",))
-        self.assertEqual(used, self.base / "password_vault")
-        self.assertTrue((used / "vault.db").exists())
 
 
 if __name__ == "__main__":

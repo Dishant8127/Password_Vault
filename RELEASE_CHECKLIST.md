@@ -38,8 +38,8 @@ packaged EXE or a clean machine. Do these steps on Windows before shipping.
       "keep your kit" warning.
 
 ## 4. Upgrade test with REAL v1 data
-- [ ] Copy a real vault folder created by the previous version (`password_vault` + `Password_vault_backups`).
-- [ ] Start the new version: data moves to `simple_vault` / `simple_vault_backups`; the "Security upgrade
+- [ ] Copy a real vault folder created by the previous version into `%APPDATA%\Password_Vault`; copy its backup folder into `Password_Vault_Backups` under OneDrive or the home folder before starting.
+- [ ] Start the new version: it uses only `Password_Vault` / `Password_Vault_Backups`; the "Security upgrade
       available" prompt appears; after upgrading all entries, history, 2FA and backups still work.
 - [ ] Confirm the old version can no longer open the upgraded vault (expected, one-way).
 
@@ -59,7 +59,7 @@ packaged EXE or a clean machine. Do these steps on Windows before shipping.
 | "I lost the kit and the PC" | Not recoverable. |
 | "App will not start" | Ask for `app.log` (secrets are redacted). Common cause: the app-data folder's permissions could not be restricted. |
 | "Secret Key cannot be enabled" | Windows data protection (DPAPI) is unavailable for that account; nothing was changed. |
-| Where is the data? | `%APPDATA%\simple_vault` (vault.db, secret.key, app.log) and the backup folder (OneDrive or home). |
+| Where is the data? | `%APPDATA%\Password_Vault` (vault.db, secret.key, app.log) and `Password_Vault_Backups` under OneDrive or the home folder. |
 
 ## 7. What to tell the client (accurate wording)
 "With the Secret Key enabled, a stolen database or backup file cannot be attacked by guessing the password,

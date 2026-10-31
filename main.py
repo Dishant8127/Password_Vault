@@ -1,5 +1,5 @@
 """
-SimpleVault - Secure Entry Point
+Password Vault - Secure Entry Point
 - Clean auth flow
 - DB-based decoy passwords (HASHED, restart-safe)
 - Auto DB migration + backfill

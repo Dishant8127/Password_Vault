@@ -142,47 +142,9 @@ def is_cloud_synced_path(path) -> bool:
     return any(part.startswith(marker) for part in parts for marker in CLOUD_FOLDER_MARKERS)
 
 
-def adopt_legacy_dir(new, old, marker_suffixes=()):
-    """
-    The data/backup folders were renamed (password_vault -> simple_vault,
-    Password_vault_backups -> simple_vault_backups). Move existing user data across so an
-    existing vault and its backups are neither lost nor left behind as stale copies.
-    Returns the directory the application must use. Never raises: if the move fails the
-    legacy folder keeps being used.
-    """
-    import shutil
-    new, old = Path(new), Path(old)
-
-    def has_data(folder):
-        try:
-            return folder.is_dir() and any(
-                p.is_file() and (not marker_suffixes or p.name.endswith(tuple(marker_suffixes)))
-                for p in folder.iterdir())
-        except OSError:
-            return False
-
-    try:
-        if not old.is_dir() or not has_data(old):
-            return new
-        if not new.exists():
-            os.replace(old, new)                      # same parent folder: an atomic rename
-            return new
-        for item in old.iterdir():                    # both exist: bring across what is missing
-            target = new / item.name
-            if not target.exists():
-                shutil.move(str(item), str(target))
-        return new
-    except Exception:
-        return old if old.is_dir() else new
-
-
 _ONE_DRIVE = detect_onedrive_path()
 _BACKUP_PARENT = _ONE_DRIVE if _ONE_DRIVE else str(Path.home())
-BACKUP_DIR = str(adopt_legacy_dir(
-    Path(_BACKUP_PARENT) / "simple_vault_backups",
-    Path(_BACKUP_PARENT) / "Password_vault_backups",
-    marker_suffixes=(".vault", ".sha256"),
-))
+BACKUP_DIR = str(Path(_BACKUP_PARENT) / "Password_Vault_Backups")
 
 os.makedirs(BACKUP_DIR, exist_ok=True)
 
@@ -204,8 +166,7 @@ def get_app_dir():
     else:
         base = home / ".local" / "share"
 
-    d = adopt_legacy_dir(base / "simple_vault", base / "password_vault",
-                         marker_suffixes=("vault.db",))
+    d = base / "Password_Vault"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
