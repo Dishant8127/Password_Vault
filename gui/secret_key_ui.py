@@ -51,7 +51,7 @@ class EmergencyKitDialog(ModernDialog):
     """
 
     def __init__(self, parent, secret_text, mode="setup"):
-        super().__init__(parent, "Your Emergency Kit", width=560, height=470 if mode == "setup" else 400)
+        super().__init__(parent, "Your Emergency Kit", width=560, height=510 if mode == "setup" else 440)
         self.secret_text = secret_text
         self.mode = mode
         self.acknowledged = False
@@ -113,6 +113,8 @@ class EmergencyKitDialog(ModernDialog):
         btn_row = QHBoxLayout()
         copy_btn = ModernButton(self, text="\U0001F4CB Copy", command=self._copy, width=140, height=38)
         btn_row.addWidget(copy_btn)
+        save_btn = ModernButton(self, text="\U0001F4BE Save PDF", command=self._save_pdf, width=150, height=38)
+        btn_row.addWidget(save_btn)
         btn_row.addStretch()
         label = "Confirm & Continue" if self.mode == "setup" else "Close"
         done_btn = ModernButton(self, text=label, command=self._confirm, width=200, height=38)
@@ -122,6 +124,49 @@ class EmergencyKitDialog(ModernDialog):
     def _copy(self):
         from gui.toast import copy_with_feedback
         copy_with_feedback(self, self.secret_text, item_label="Secret key", timeout=30)
+
+    def _save_pdf(self):
+        """Save an AES-256 encrypted PDF, using a caller-chosen filename."""
+        from PyQt6.QtWidgets import QFileDialog
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Emergency Kit PDF", "Password_Vault_Emergency_Kit.pdf", "PDF file (*.pdf)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".pdf"):
+            path += ".pdf"
+
+        password = ask_string(
+            self, "Protect Emergency Kit PDF",
+            "Set a strong password to encrypt this PDF. Keep it separately from the PDF:",
+            password=True, ok_label="Encrypt && Save", placeholder="Choose a strong PDF password"
+        )
+        if not password:
+            return
+        from core.utils import is_master_password_acceptable
+        if not is_master_password_acceptable(password):
+            show_error(
+                self, "PDF password is too weak",
+                "Choose a strong password that meets the app's master-password rules."
+            )
+            return
+        confirm = ask_string(
+            self, "Confirm PDF Password", "Enter the PDF password again:",
+            password=True, ok_label="Save PDF", placeholder="Repeat the PDF password"
+        )
+        if confirm is None:
+            return
+        if password != confirm:
+            show_error(self, "Passwords do not match", "The PDF was not saved. Please try again.")
+            return
+
+        try:
+            from core.recovery_pdf import export_emergency_kit_pdf
+            export_emergency_kit_pdf(self.secret_text, path, password)
+            show_info(self, "Emergency Kit saved", f"Encrypted PDF saved to:\n{path}")
+        except Exception as exc:
+            show_error(self, "Could not save PDF", str(exc))
 
     def _confirm(self):
         if self.mode != "setup":

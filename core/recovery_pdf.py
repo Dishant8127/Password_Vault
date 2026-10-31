@@ -6,6 +6,7 @@ from reportlab.lib.utils import ImageReader
 from datetime import datetime, timezone
 from pypdf import PdfReader, PdfWriter
 import os, tempfile, math
+from io import BytesIO
 
 # ── Palette ──────────────────────────────────────────────────────────────────
 C_BG           = colors.HexColor("#0F1117")   # deep dark background
@@ -78,6 +79,50 @@ def export_recovery_codes_pdf(codes, out_path, pdf_password):
     finally:
         try:
             os.remove(temp_path)
+        except FileNotFoundError:
+            pass
+
+
+def export_emergency_kit_pdf(secret_text, out_path, pdf_password):
+    """Write an AES-256 encrypted Emergency Kit PDF without writing plaintext to disk."""
+    from core.utils import is_master_password_acceptable
+
+    if not isinstance(pdf_password, str) or not is_master_password_acceptable(pdf_password):
+        raise ValueError("Choose a strong PDF password that meets the app's master-password rules")
+
+    plain_pdf = BytesIO()
+    output_dir = os.path.dirname(os.path.abspath(out_path))
+    fd, encrypted_path = tempfile.mkstemp(suffix=".pdf", dir=output_dir)
+    os.close(fd)
+    try:
+        c = canvas.Canvas(plain_pdf, pagesize=A4)
+        width, height = A4
+        c.setTitle("Password Vault Emergency Kit")
+        c.setAuthor("Password Vault")
+        c.setFont("Helvetica-Bold", 20)
+        c.drawCentredString(width / 2, height - 100, "Password Vault Emergency Kit")
+        c.setFont("Helvetica-Bold", 12)
+        c.drawCentredString(width / 2, height - 150, "Keep this key private and store it safely.")
+        c.setFont("Courier-Bold", 16)
+        c.drawCentredString(width / 2, height - 210, secret_text)
+        c.setFont("Helvetica", 10)
+        c.drawCentredString(width / 2, height - 250,
+                            "Required with your master password on a new or reset computer.")
+        c.save()
+
+        reader = PdfReader(BytesIO(plain_pdf.getvalue()))
+        writer = PdfWriter()
+        for page in reader.pages:
+            writer.add_page(page)
+        writer.add_metadata({"/Title": "Password Vault Emergency Kit"})
+        writer.encrypt(pdf_password, algorithm="AES-256")
+        with open(encrypted_path, "wb") as output_file:
+            writer.write(output_file)
+        os.replace(encrypted_path, out_path)
+    finally:
+        plain_pdf.close()
+        try:
+            os.remove(encrypted_path)
         except FileNotFoundError:
             pass
 

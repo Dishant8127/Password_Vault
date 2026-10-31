@@ -86,11 +86,12 @@ def main():
     app.processEvents()
 
     from gui.secret_key_ui import recover_with_secret_key, maybe_suggest_secret_key
-    from core.backup import restore_from_vault, find_latest_backup, auto_export_backup, Requires2FAError, Invalid2FAError
+    from core.backup import find_latest_backup, auto_export_backup
+    from gui.restore_flow import restore_backup_with_prompts
     from core.utils import anti_debug, set_app_icon
     app.processEvents()
 
-    from gui.modern_dialogs import show_error, show_info, ask_yesno, ask_string, ask_otp
+    from gui.modern_dialogs import show_error, show_info, ask_yesno, ask_string
     from gui.toast import show_toast
     from core.decoy import build_decoy_fernet
     app.processEvents()
@@ -545,74 +546,54 @@ def main():
     QTimer.singleShot(50, main_container.activateWindow)
 
     if is_fresh_install and _has_backup:
-             # ── Automatic Restore Flow ──────────────────────────
-             def start_restore():
-                 nonlocal login_screen
-                 msg = (
-                     "Welcome back! 🎉\n\n"
-                     "We detected a vault backup on your OneDrive.\n"
-                     "Would you like to restore your passwords from the cloud?"
-                 )
-                 if ask_yesno(main_container, "Cloud Backup Found", msg, 
-                              yes_label="Yes, Restore Now", no_label="No, Start Fresh",
-                              accent_type="info"):
-                     
-                     # Switch Login Screen to "Restore" mode
-                     def handle_restore_login(password):
-                         try:
-                             # We try to restore with the password
-                             count = restore_from_vault(password, backup_path)
-                             show_info(main_container, "Restore Successful", 
-                                       f"Successfully restored {count} entries from cloud! ✅", 
-                                       type="success")
-                             
-                             # Re-run login logic now that DB is restored
-                             handle_login(password)
-                         except ValueError:
-                             show_error(main_container, "Restore Failed", "Incorrect Master Password for this backup.")
-                         except SecretKeyRequired:
-                             sk = recover_with_secret_key(
-                                 main_container, "This cloud backup was protected with a Secret Key.")
-                             if sk:
-                                 try:
-                                     count = restore_from_vault(password, backup_path, secret_key=sk)
-                                     show_info(main_container, "Restore Successful",
-                                               f"Successfully restored {count} entries from cloud! ✅",
-                                               type="success")
-                                     handle_login(password)
-                                 except Exception as e:
-                                     show_error(main_container, "Restore Failed", str(e))
-                         except Requires2FAError:
-                             # Handle 2FA if backup is protected
-                             otp_code = ask_otp(main_container, "2FA Required", "This backup is protected by 2FA.\nEnter code:")
-                             if otp_code:
-                                 try:
-                                     count = restore_from_vault(password, backup_path, otp_code=otp_code)
-                                     show_info(main_container, "Restore Successful", 
-                                               f"Successfully restored {count} entries! ✅", type="success")
-                                     handle_login(password)
-                                 except Exception as e:
-                                     show_error(main_container, "Restore Failed", str(e))
-                         except Exception as e:
-                             show_error(main_container, "Error", f"Could not restore: {e}")
-                             # Fallback to onboarding if restore totally fails
-                             OnboardingScreen(main_container, None, on_complete=lambda: handle_login(password))
+        def start_restore():
+            nonlocal login_screen
+            msg = (
+                "Welcome back!\n\n"
+                f"We found a vault backup here:\n{backup_path}\n\n"
+                "Would you like to restore it now? You will need the backup's master password "
+                "and, if enabled, its Secret Key and 2FA code."
+            )
+            if ask_yesno(main_container, "Vault Backup Found", msg,
+                         yes_label="Yes, Restore Now", no_label="Start Fresh",
+                         accent_type="info"):
+                def handle_restore_login(password):
+                    try:
+                        count = restore_backup_with_prompts(
+                            main_container, password, backup_path
+                        )
+                        if count is None:
+                            return
+                        show_info(
+                            main_container,
+                            "Restore Successful",
+                            f"Successfully restored {count} entries!",
+                            type="success",
+                        )
+                        handle_login(password)
+                    except ValueError:
+                        show_error(
+                            main_container,
+                            "Restore Failed",
+                            "Incorrect master password for this backup.",
+                        )
+                    except Exception as exc:
+                        show_error(main_container, "Restore Failed", str(exc))
 
-                     # Re-init login screen or update it
-                     login_screen.login_btn.setText("  🔄  Restore & Unlock")
-                     login_screen.sub_lbl.setText("Cloud Restore Mode")
-                     login_screen.pw_lbl.setText("Enter Backup Password")
-                     # Update the callback
-                     login_screen.on_success = handle_restore_login
-                 else:
-                     # User said NO, start fresh
-                     login_screen = ModernLoginScreen(
-                         main_container, handle_login,
-                         is_fresh_install=True, has_backup=False
-                     )
-                     QTimer.singleShot(50, main_container.showMaximized)
-             
-             QTimer.singleShot(1000, start_restore)
+                login_screen.login_btn.setText("  Restore & Unlock")
+                login_screen.sub_lbl.setText("Backup Restore Mode")
+                login_screen.pw_lbl.setText("Enter Backup Password")
+                login_screen.on_success = handle_restore_login
+            else:
+                login_screen = ModernLoginScreen(
+                    main_container,
+                    handle_login,
+                    is_fresh_install=True,
+                    has_backup=False,
+                )
+                QTimer.singleShot(50, main_container.showMaximized)
+
+        QTimer.singleShot(1000, start_restore)
 
     try:
         sys.exit(app.exec())

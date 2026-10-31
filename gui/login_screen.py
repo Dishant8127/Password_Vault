@@ -445,7 +445,7 @@ class ModernLoginScreen(QWidget):
         # Sub-link: let the user browse for a backup file. Shown even when a
         # vault already exists (e.g. after a factory reset + new setup), so an
         # old backup can always be restored.
-        restore_lbl = QLabel("Already have a backup? Click here to Browse & Restore")
+        restore_lbl = QLabel("Have a backup file? Browse this PC, OneDrive, or an external drive to Restore")
         restore_lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
         restore_lbl.setStyleSheet("color: #2ecc71; border: none; background: transparent;")
         restore_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -724,68 +724,50 @@ class ModernLoginScreen(QWidget):
 
     def _handle_manual_restore(self):
         from PyQt6.QtWidgets import QFileDialog
-        from core.backup import restore_from_vault, Requires2FAError
-        from core.crypto import SecretKeyRequired
-        from gui.secret_key_ui import recover_with_secret_key
+        from gui.restore_flow import restore_backup_with_prompts
         from core.database import fetch_entries_for_backup
-        from gui.modern_dialogs import show_info, show_error, ask_otp, ask_yesno
+        from gui.modern_dialogs import show_info, show_error, ask_yesno
         from core.config import BACKUP_DIR
-        
+
         file_path, _ = QFileDialog.getOpenFileName(
             self, "Select Vault Backup", BACKUP_DIR, "Vault Files (*.vault);;All Files (*)"
         )
-        
-        if file_path:
-            password = self.pw_entry.text()
-            if not password:
-                show_error(self, "Password Required", "Please enter your previous Master Password first.")
-                self.pw_entry.setFocus()
-                return
-            
-            # A restore over an existing vault replaces its entries (and its
-            # salt), so make sure that is what the user actually wants.
-            # Include Recycle Bin entries too: restore changes the salt, so
-            # any existing encrypted row must be replaced or re-keyed.
-            clear_existing = (
-                not self.is_fresh_install
-                or bool(fetch_entries_for_backup(fake=False))
+        if not file_path:
+            return
+
+        password = self.pw_entry.text()
+        if not password:
+            show_error(self, "Password Required", "Please enter the master password used for this backup.")
+            self.pw_entry.setFocus()
+            return
+
+        clear_existing = (
+            not self.is_fresh_install
+            or bool(fetch_entries_for_backup(fake=False))
+        )
+        if clear_existing and not ask_yesno(
+            self,
+            "Replace Current Vault?",
+            "Restoring this backup will permanently replace everything currently in your vault "
+            "(entries, Recycle Bin, settings and history).\n\nContinue with the restore?",
+            yes_label="Yes, Restore",
+            no_label="Cancel",
+            accent_type="info",
+        ):
+            return
+
+        try:
+            count = restore_backup_with_prompts(
+                self, password, file_path, clear_existing=clear_existing
             )
-            if clear_existing:
-                if not ask_yesno(
-                    self, "Replace Current Vault?",
-                    "Restoring this backup will permanently replace everything "
-                    "currently in your vault — entries, Recycle Bin, settings "
-                    "and history.\n\nContinue with the restore?",
-                    yes_label="Yes, Restore", no_label="Cancel", accent_type="info"
-                ):
-                    return
-            
-            try:
-                count = restore_from_vault(password, file_path, clear_existing=clear_existing)
-                show_info(self, "Restore Successful", f"Successfully restored {count} entries! ✅", type="success")
-                self.on_success(password)
-            except ValueError:
-                show_error(self, "Restore Failed", "Incorrect Master Password for this backup.")
-            except SecretKeyRequired:
-                sk = recover_with_secret_key(self, "This backup was protected with a Secret Key.")
-                if sk:
-                    try:
-                        count = restore_from_vault(password, file_path, clear_existing=clear_existing, secret_key=sk)
-                        show_info(self, "Restore Successful", f"Successfully restored {count} entries! ✅", type="success")
-                        self.on_success(password)
-                    except Exception as e:
-                        show_error(self, "Restore Failed", str(e))
-            except Requires2FAError:
-                otp_code = ask_otp(self, "2FA Required", "This backup is protected by 2FA.\nEnter code:")
-                if otp_code:
-                    try:
-                        count = restore_from_vault(password, file_path, clear_existing=clear_existing, otp_code=otp_code)
-                        show_info(self, "Restore Successful", f"Successfully restored {count} entries! ✅", type="success")
-                        self.on_success(password)
-                    except Exception as e:
-                        show_error(self, "Restore Failed", str(e))
-            except Exception as e:
-                show_error(self, "Error", f"Could not restore: {e}")
+            if count is None:
+                return
+            show_info(self, "Restore Successful", f"Successfully restored {count} entries!", type="success")
+            self.on_success(password)
+        except ValueError:
+            show_error(self, "Restore Failed", "Incorrect master password for this backup.")
+        except Exception as exc:
+            show_error(self, "Restore Failed", f"Could not restore: {exc}")
 
     def _handle_cancel(self):
         if self.on_cancel:

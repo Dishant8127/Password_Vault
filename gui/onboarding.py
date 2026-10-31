@@ -281,13 +281,19 @@ class OnboardingScreen(QWidget):
         title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.card_layout.addWidget(title_lbl)
         
-        backup_location = "OneDrive" if "OneDrive" in BACKUP_DIR else "Local Storage"
+        is_cloud_backup = "OneDrive" in BACKUP_DIR
+        backup_location = "OneDrive" if is_cloud_backup else "this device"
+        recovery_note = (
+            "OneDrive must finish syncing before you reset or replace this PC."
+            if is_cloud_backup else
+            "This local backup will not survive a drive format or PC reset. Export/copy a backup to OneDrive or an external drive."
+        )
         desc_text = (
             "<div style='line-height: 1.6;'>"
             "<span style='color: #2ecc71;'>✓</span> Automatically backed up to: <b>" + backup_location + "</b><br>"
             "<span style='color: #2ecc71;'>✓</span> Rolling backups on every change<br>"
             "<span style='color: #2ecc71;'>✓</span> AES-256 Encrypted backup files<br><br>"
-            "You're all set! Your vault is secure and synced."
+            "<span style='color: #f59e0b;'>Recovery note:</span> " + recovery_note +
             "</div>"
         )
         desc_lbl = QLabel(desc_text)

@@ -403,6 +403,30 @@ class SecretHandlingTests(IsolatedVaultTest):
         self.assertEqual(encryption["/CF"]["/StdCF"]["/CFM"], "/AESV3")
         self.assertIn("T7Q4-M9W2", reader.pages[0].extract_text())
 
+    def test_emergency_kit_pdf_requires_strong_password_and_encrypts_the_key(self):
+        from pypdf import PdfReader
+        from core.recovery_pdf import export_emergency_kit_pdf
+
+        output = Path(self.temp_dir.name) / "Password_Vault_Emergency_Kit.pdf"
+        key = "PV1-ABCD-EFGH-JKLM-NPQR-STUV-WXYZ-2345"
+        with self.assertRaisesRegex(ValueError, "strong PDF password"):
+            export_emergency_kit_pdf(key, str(output), "short")
+        with self.assertRaisesRegex(ValueError, "strong PDF password"):
+            export_emergency_kit_pdf(key, str(output), "synthetic-pdf-password")
+        pdf_password = "T7!mQ4#zL8@vP2"
+        export_emergency_kit_pdf(key, str(output), pdf_password)
+
+        self.assertEqual(
+            {p.name for p in Path(self.temp_dir.name).iterdir()},
+            {"vault.db", "Password_Vault_Emergency_Kit.pdf"},
+        )
+        reader = PdfReader(str(output))
+        self.assertTrue(reader.is_encrypted)
+        self.assertFalse(reader.decrypt("wrong-pdf-password"))
+        self.assertTrue(reader.decrypt(pdf_password))
+        self.assertEqual(reader.trailer["/Encrypt"]["/CF"]["/StdCF"]["/CFM"], "/AESV3")
+        self.assertIn(key, reader.pages[0].extract_text())
+
 
 if __name__ == "__main__":
     unittest.main()
