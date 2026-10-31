@@ -10,7 +10,7 @@ import time
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from core import backup, config, database, mailer, secretkey, utils
 from core.crypto import derive_key, build_fernet
