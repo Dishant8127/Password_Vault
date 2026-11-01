@@ -595,6 +595,97 @@ def main():
 
         QTimer.singleShot(1000, start_restore)
 
+    # Check releases off the UI thread. The manifest and installer are both
+    # authenticated before the installer is offered to the user.
+    from PyQt6.QtCore import QThread, pyqtSignal, Qt
+    from PyQt6.QtWidgets import QProgressDialog
+    import subprocess
+    from core.update_service import check_for_update, download_verified_installer
+
+    update_threads = []
+
+    class UpdateWorker(QThread):
+        completed = pyqtSignal(object, object)
+
+        def __init__(self, operation, *args):
+            super().__init__(app)
+            self.operation = operation
+            self.args = args
+
+        def run(self):
+            try:
+                self.completed.emit(self.operation(*self.args), None)
+            except Exception as exc:
+                self.completed.emit(None, exc)
+
+    def keep_update_worker(worker):
+        update_threads.append(worker)
+        worker.finished.connect(lambda: update_threads.remove(worker) if worker in update_threads else None)
+        worker.start()
+
+    def begin_update_download(manifest):
+        progress = QProgressDialog(
+            f"Downloading Password Vault {manifest['version']}…", "", 0, 0, main_container
+        )
+        progress.setWindowTitle("Password Vault Update")
+        progress.setCancelButton(None)
+        progress.setMinimumDuration(0)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+
+        worker = UpdateWorker(download_verified_installer, manifest)
+
+        def download_finished(path, error):
+            progress.close()
+            if error:
+                logger.warning("Verified update download failed: %s", error)
+                show_error(main_container, "Update Failed", f"The update could not be downloaded or verified.\n\n{error}")
+                return
+            if not ask_yesno(
+                main_container,
+                "Install Update",
+                f"Password Vault {manifest['version']} is downloaded and its signature and checksum are valid.\n\n"
+                "The Windows installer is not code-signed, so Windows SmartScreen may show an unknown-publisher warning.\n\n"
+                "Run the installer now? You may be asked to approve the Windows installer.",
+                yes_label="Install Update",
+                no_label="Later",
+                accent_type="info",
+            ):
+                return
+            try:
+                subprocess.Popen([path], close_fds=True)
+                app.quit()
+            except OSError as exc:
+                show_error(main_container, "Could Not Start Installer", str(exc))
+
+        worker.completed.connect(download_finished)
+        progress.show()
+        keep_update_worker(worker)
+
+    def update_check_finished(manifest, error):
+        if error:
+            logger.debug("Release check unavailable: %s", error)
+            return
+        if manifest is None:
+            return
+        if ask_yesno(
+            main_container,
+            "Password Vault Update Available",
+            f"Version {manifest['version']} is available.\n\n"
+            "The signed release will be downloaded and verified before you can run its installer.\n\n"
+            "Download this update now?",
+            yes_label="Download",
+            no_label="Later",
+            accent_type="info",
+        ):
+            begin_update_download(manifest)
+
+    def start_update_check():
+        worker = UpdateWorker(check_for_update)
+        worker.completed.connect(update_check_finished)
+        keep_update_worker(worker)
+
+    QTimer.singleShot(5000, start_update_check)
+
     try:
         sys.exit(app.exec())
     except Exception as e:

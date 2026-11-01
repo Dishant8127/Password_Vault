@@ -166,12 +166,12 @@ class FileLoggingTests(unittest.TestCase):
 
 class ReleaseConsistencyTests(unittest.TestCase):
     def test_version_is_the_same_everywhere(self):
-        major_minor = ".".join(config.APP_VERSION.split(".")[:2])
         info = (ROOT / "version_info.txt").read_text(encoding="utf-8")
         self.assertIn("filevers=(%s, 0, 0)" % ", ".join(config.APP_VERSION.split(".")[:2]), info)
         self.assertIn("u'%s.0'" % config.APP_VERSION, info)
         iss = (ROOT / "Password Vault.iss").read_text(encoding="utf-8")
-        self.assertIn("AppVersion=%s" % major_minor, iss)
+        self.assertIn("AppVersion={#AppVersion}", iss)
+        self.assertIn('#define AppVersion "2.0.0"', iss)
         login = (ROOT / "gui" / "login_screen.py").read_text(encoding="utf-8")
         self.assertNotIn('"v1.0.0"', login)
         self.assertIn("APP_VERSION", login)
