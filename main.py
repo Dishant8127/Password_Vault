@@ -422,6 +422,7 @@ def main():
                     )
                     current_vault_gui.showMaximized()
                     main_container.hide()
+                    QTimer.singleShot(0, resume_pending_update_after_login)
                 
                 OnboardingScreen(main_container, fernet, on_complete=on_onboarding_complete)
             else:
@@ -434,6 +435,7 @@ def main():
                 )
                 current_vault_gui.showMaximized()
                 main_container.hide()
+                QTimer.singleShot(0, resume_pending_update_after_login)
                 QTimer.singleShot(1500, _kdf_upgrade_notice)
                 def _suggest_secret_key():
                     try:
@@ -601,8 +603,7 @@ def main():
 
     # Check releases off the UI thread. The manifest and installer are both
     # authenticated before the installer is offered to the user.
-    from PyQt6.QtCore import QThread, pyqtSignal, Qt
-    from PyQt6.QtWidgets import QProgressDialog
+    from PyQt6.QtCore import QThread, pyqtSignal
     import subprocess
     from core.update_service import check_for_update, download_verified_installer
     from core.config import APP_VERSION
@@ -610,18 +611,30 @@ def main():
     update_threads = []
     update_state = {"text": "Not checked yet", "kind": "neutral", "checking": False}
     check_active = False
+    pending_update_manifest = None
 
     class UpdateWorker(QThread):
         completed = pyqtSignal(object, object)
+        progress = pyqtSignal(int, object)
 
-        def __init__(self, operation, *args):
+        def __init__(self, operation, *args, report_progress=False):
             super().__init__(app)
             self.operation = operation
             self.args = args
+            self.report_progress = report_progress
 
         def run(self):
             try:
-                self.completed.emit(self.operation(*self.args), None)
+                if self.report_progress:
+                    result = self.operation(
+                        *self.args,
+                        progress_callback=lambda downloaded, total: self.progress.emit(
+                            downloaded, total
+                        ),
+                    )
+                else:
+                    result = self.operation(*self.args)
+                self.completed.emit(result, None)
             except Exception as exc:
                 self.completed.emit(None, exc)
 
@@ -635,19 +648,19 @@ def main():
         if current_vault_gui is not None:
             current_vault_gui.set_app_update_state(text, kind, checking)
 
-    def begin_update_download(manifest, parent):
-        progress = QProgressDialog(
-            f"Downloading Password Vault {manifest['version']}...", "", 0, 0, parent
+    def set_update_progress(downloaded, total):
+        update_state.update(
+            kind="downloading", checking=False, downloaded=downloaded, total=total
         )
-        progress.setWindowTitle("Password Vault Update")
-        progress.setCancelButton(None)
-        progress.setMinimumDuration(0)
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        if current_vault_gui is not None:
+            current_vault_gui.set_app_update_progress(downloaded, total)
 
-        worker = UpdateWorker(download_verified_installer, manifest)
+    def begin_update_download(manifest, parent):
+        set_update_state(f"Downloading Password Vault {manifest['version']}...", "downloading")
+        worker = UpdateWorker(download_verified_installer, manifest, report_progress=True)
+        worker.progress.connect(set_update_progress)
 
         def download_finished(path, error):
-            progress.close()
             if error:
                 logger.warning("Verified update download failed: %s", error)
                 set_update_state("Update download or verification failed", "error")
@@ -666,14 +679,52 @@ def main():
             ):
                 return
             try:
-                subprocess.Popen([path], close_fds=True)
+                subprocess.Popen(
+                    [path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
+                    close_fds=True,
+                )
                 app.quit()
             except OSError as exc:
                 show_error(parent, "Could Not Start Installer", str(exc))
 
         worker.completed.connect(download_finished)
-        progress.show()
         keep_update_worker(worker)
+
+    def resume_pending_update_after_login():
+        nonlocal pending_update_manifest
+        if (
+            pending_update_manifest is None
+            or current_vault_gui is None
+            or current_vault_gui.fake_mode
+        ):
+            return
+        manifest = pending_update_manifest
+        pending_update_manifest = None
+        current_vault_gui.show_settings()
+        QTimer.singleShot(
+            250,
+            lambda: begin_update_download(manifest, current_vault_gui)
+            if current_vault_gui is not None and not current_vault_gui.fake_mode
+            else None,
+        )
+
+    def open_update_settings(manifest, parent):
+        nonlocal pending_update_manifest
+        if current_vault_gui is not None and not current_vault_gui.fake_mode:
+            current_vault_gui.show_settings()
+            QTimer.singleShot(
+                250, lambda: begin_update_download(manifest, current_vault_gui)
+            )
+            return
+
+        # Update checks can finish while the login screen is still visible.
+        # Honor the user's choice after a real vault session opens.
+        pending_update_manifest = manifest
+        show_info(
+            parent,
+            "Sign In to Update",
+            "After you sign in to your real vault, Settings will open and the verified update will download.",
+        )
 
     def update_check_finished(manifest, error, parent, interactive):
         nonlocal check_active
@@ -694,13 +745,12 @@ def main():
             parent,
             "Password Vault Update Available",
             f"Version {manifest['version']} is available.\n\n"
-            "The signed release will be downloaded and verified before you can run its installer.\n\n"
-            "Download this update now?",
-            yes_label="Download",
+            "Open Settings to download it. Download progress will appear in the Updates box.",
+            yes_label="Open Settings",
             no_label="Later",
             accent_type="info",
         ):
-            begin_update_download(manifest, parent)
+            open_update_settings(manifest, parent)
 
     def check_for_updates(parent=None, interactive=True):
         nonlocal check_active

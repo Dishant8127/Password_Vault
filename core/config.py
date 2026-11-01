@@ -12,7 +12,7 @@ from pathlib import Path
 # =========================================================
 
 # ---- Application ----
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.0.2"
 
 # High-security deployments: refuse to write backups into a cloud-synced folder (OneDrive)
 # unless the vault is protected by a Secret Key. Off by default so nothing silently stops working.

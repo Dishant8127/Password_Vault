@@ -1,5 +1,5 @@
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-                             QFrame, QScrollArea, QComboBox)
+                             QFrame, QScrollArea, QComboBox, QProgressBar)
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QFont, QColor
 
@@ -62,6 +62,18 @@ class UpdateSettingsCard(QFrame):
         self.status = QLabel()
         self.status.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
         info.addWidget(self.status)
+
+        self.download_progress = QProgressBar()
+        self.download_progress.setRange(0, 100)
+        self.download_progress.setValue(0)
+        self.download_progress.setTextVisible(True)
+        self.download_progress.setFixedHeight(20)
+        self.download_progress.setStyleSheet("""
+            QProgressBar { background: #303044; border: none; border-radius: 6px; }
+            QProgressBar::chunk { background: #00bcd4; border-radius: 6px; }
+        """)
+        self.download_progress.hide()
+        info.addWidget(self.download_progress)
         layout.addLayout(info, 1)
 
         self.check_button = outline_button(
@@ -78,6 +90,8 @@ class UpdateSettingsCard(QFrame):
             state.get("kind", "neutral"),
             state.get("checking", False),
         )
+        if state.get("kind") == "downloading":
+            self.set_download_progress(state.get("downloaded", 0), state.get("total"))
 
     def _check_for_updates(self):
         if self.controller and hasattr(self.controller, "check_for_app_updates"):
@@ -89,6 +103,7 @@ class UpdateSettingsCard(QFrame):
             "current": "#22c55e",
             "error": "#ef4444",
             "checking": "#00bcd4",
+            "downloading": "#00bcd4",
             "neutral": self.controller.colors["fg_secondary"] if self.controller else "#9ca3af",
         }
         self.status.setText(text)
@@ -97,7 +112,32 @@ class UpdateSettingsCard(QFrame):
             "background: transparent; border: none;"
         )
         self.check_button.setEnabled(not checking)
-        self.check_button.setText("Checking..." if checking else "Check for updates")
+        self.check_button.setText(
+            "Checking..." if checking else
+            "Downloading..." if kind == "downloading" else
+            "Check for updates"
+        )
+        if kind != "downloading":
+            self.download_progress.hide()
+
+    def set_download_progress(self, downloaded, total):
+        self.check_button.setEnabled(False)
+        self.check_button.setText("Downloading...")
+        self.download_progress.show()
+        if total and total > 0:
+            self.download_progress.setRange(0, 100)
+            percent = min(100, int(downloaded * 100 / total))
+            self.download_progress.setValue(percent)
+            self.download_progress.setFormat(f"{percent}%")
+            downloaded_mb = downloaded / (1024 * 1024)
+            total_mb = total / (1024 * 1024)
+            self.status.setText(
+                f"Downloading update: {percent}% ({downloaded_mb:.1f} / {total_mb:.1f} MB)"
+            )
+        else:
+            self.download_progress.setRange(0, 0)
+            self.status.setText(f"Downloading update: {downloaded / (1024 * 1024):.1f} MB")
+        self.status.setStyleSheet("color: #00bcd4; background: transparent; border: none;")
 
 
 def _section_header(text, theme_colors):

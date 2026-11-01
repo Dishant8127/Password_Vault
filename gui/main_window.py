@@ -127,6 +127,14 @@ class VaultGUI(QMainWindow):
         if settings is not None and hasattr(settings, "update_card"):
             settings.update_card.set_status(text, kind, checking)
 
+    def set_app_update_progress(self, downloaded, total):
+        self.update_state.update(
+            kind="downloading", checking=False, downloaded=downloaded, total=total
+        )
+        settings = self.views.get("settings")
+        if settings is not None and hasattr(settings, "update_card"):
+            settings.update_card.set_download_progress(downloaded, total)
+
     def _init_ui(self):
         self.central_widget = QWidget()
         self.central_widget.setObjectName("centralWidget")

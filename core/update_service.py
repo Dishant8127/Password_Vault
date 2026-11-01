@@ -40,13 +40,18 @@ def check_for_update(current_version=APP_VERSION, timeout=8):
     return manifest
 
 
-def download_verified_installer(manifest, destination_dir=None, timeout=60):
+def download_verified_installer(
+    manifest, destination_dir=None, timeout=60, progress_callback=None
+):
     """Download an authenticated update, verify its SHA-256, and atomically save it."""
     manifest = verify_update_manifest(manifest)
     destination = Path(destination_dir or Path(tempfile.gettempdir()) / "PasswordVault_Updates")
     destination.mkdir(parents=True, exist_ok=True)
     installer_path = destination / f"Password_Vault_Setup_{manifest['version']}.exe"
     if installer_path.exists() and verify_installer_hash(installer_path, manifest["sha256"]):
+        if progress_callback:
+            size = installer_path.stat().st_size
+            progress_callback(size, size)
         return str(installer_path)
 
     request = Request(
@@ -67,6 +72,9 @@ def download_verified_installer(manifest, destination_dir=None, timeout=60):
             content_length = response.headers.get("Content-Length")
             if content_length and int(content_length) > MAX_INSTALLER_BYTES:
                 raise ValueError("Installer exceeds the allowed download size")
+            expected_size = int(content_length) if content_length else None
+            if progress_callback:
+                progress_callback(0, expected_size)
 
             descriptor, temporary_path = tempfile.mkstemp(
                 prefix=".password_vault_update_", suffix=".tmp", dir=destination
@@ -81,6 +89,8 @@ def download_verified_installer(manifest, destination_dir=None, timeout=60):
                         raise ValueError("Installer exceeds the allowed download size")
                     digest.update(block)
                     installer_file.write(block)
+                    if progress_callback:
+                        progress_callback(total, expected_size)
                 installer_file.flush()
                 os.fsync(installer_file.fileno())
 

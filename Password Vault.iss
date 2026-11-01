@@ -49,3 +49,24 @@ Name: "{autodesktop}\Password Vault"; Filename: "{app}\Password_Vault.exe"; Icon
 [Run]
 ; Run the app after installation finishes
 Filename: "{app}\Password_Vault.exe"; Description: "{cm:LaunchProgram,Password Vault}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  { The updater runs Setup silently. Restart the updated app after the files
+    have been replaced; normal interactive setup keeps its launch checkbox. }
+  if (CurStep = ssPostInstall) and WizardSilent then
+  begin
+    ShellExecAsOriginalUser(
+      '',
+      ExpandConstant('{app}\Password_Vault.exe'),
+      '',
+      ExpandConstant('{app}'),
+      SW_SHOWNORMAL,
+      ewNoWait,
+      ResultCode
+    );
+  end;
+end;
