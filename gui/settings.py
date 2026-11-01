@@ -84,7 +84,7 @@ class UpdateSettingsCard(QFrame):
             self.controller.check_for_app_updates(interactive=True)
 
     def set_status(self, text, kind="neutral", checking=False):
-        colors = {
+        state_colors = {
             "available": "#f59e0b",
             "current": "#22c55e",
             "error": "#ef4444",
@@ -93,7 +93,8 @@ class UpdateSettingsCard(QFrame):
         }
         self.status.setText(text)
         self.status.setStyleSheet(
-            f"color: {colors.get(kind, colors['neutral'])}; background: transparent; border: none;"
+            f"color: {state_colors.get(kind, state_colors.get('neutral'))}; "
+            "background: transparent; border: none;"
         )
         self.check_button.setEnabled(not checking)
         self.check_button.setText("Checking..." if checking else "Check for updates")
