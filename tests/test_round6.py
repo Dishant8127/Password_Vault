@@ -181,6 +181,12 @@ class ReleaseConsistencyTests(unittest.TestCase):
         for mod in ("kdf.argon2", "kdf.hkdf", "kdf.pbkdf2"):
             self.assertIn("--hidden-import=cryptography.hazmat.primitives.%s" % mod, build)
 
+    def test_build_script_console_messages_are_ascii_safe_on_windows(self):
+        build = (ROOT / "build_app.py").read_text(encoding="utf-8")
+        for line in build.splitlines():
+            if "print(" in line:
+                self.assertTrue(line.isascii(), line)
+
     def test_the_one_way_upgrade_asks_for_consent_before_running(self):
         main = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertLess(main.index("Security upgrade available"), main.index("upgrade_kdf_if_needed("))

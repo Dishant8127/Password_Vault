@@ -23,13 +23,13 @@ def force_cleanup(path, retries=5, sleep=1.0):
     for i in range(retries):
         try:
             shutil.rmtree(path, ignore_errors=False, onerror=handle_remove_readonly)
-            print(f"✅ Cleaned up {path}")
+            print(f"[OK] Cleaned up {path}")
             return
         except Exception as e:
-            print(f"⚠️ Cleanup failed for {path} (Attempt {i+1}/{retries}): {e}")
+            print(f"[WARN] Cleanup failed for {path} (Attempt {i+1}/{retries}): {e}")
             time.sleep(sleep)
             
-    print(f"❌ Could not clean up {path}. Please close any files in this folder manually.")
+    print(f"[ERROR] Could not clean up {path}. Please close any files in this folder manually.")
     sys.exit(1)
 
 # Clean previous builds
@@ -43,7 +43,7 @@ add_data = f"assets{add_data_sep}assets"
 
 # print("Building PasswordVault...")
 
-print("🚀 Building PasswordVault (PRO build with splash)...")
+print("Building PasswordVault (PRO build with splash)...")
 
 
 
@@ -82,5 +82,5 @@ PyInstaller.__main__.run([
     "--paths=.",
 ])
 
-print("✅ Build complete!")
-print("📁 Check: dist/Password_Vault/Password_Vault.exe")
+print("Build complete!")
+print("Check: dist/Password_Vault/Password_Vault.exe")
