@@ -13,7 +13,7 @@ The matching public key is embedded in `core/update_signing.py`; that public val
 
 ## Publish each update
 
-1. Change `APP_VERSION` in `core/config.py` to a new `MAJOR.MINOR.PATCH` value and commit/push the change to `main`.
+1. Pick the next `MAJOR.MINOR.PATCH` version (for example, `2.0.1`). Set `APP_VERSION` in `core/config.py` to it. In `version_info.txt`, update both `filevers` and `prodvers` to four numbers (for `2.0.1`, use `(2, 0, 1, 0)`) and update `FileVersion` and `ProductVersion` to `2.0.1.0`. Commit and push these changes to `main`. The workflow supplies this same version to Inno Setup automatically; no version edit in `Password Vault.iss` is needed for the release workflow.
 2. In the private repo, open **Actions → Publish Windows release → Run workflow** and run it on `main`.
 3. Wait for the workflow to pass. It runs the Windows tests, builds the app and Inno Setup installer, signs the manifest, and publishes both installer and manifest as a GitHub release in the public releases repo.
 4. Install that release once on a test Windows account, then open the app again to verify the update check sees no newer version.

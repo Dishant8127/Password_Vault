@@ -167,11 +167,15 @@ class FileLoggingTests(unittest.TestCase):
 class ReleaseConsistencyTests(unittest.TestCase):
     def test_version_is_the_same_everywhere(self):
         info = (ROOT / "version_info.txt").read_text(encoding="utf-8")
-        self.assertIn("filevers=(%s, 0, 0)" % ", ".join(config.APP_VERSION.split(".")[:2]), info)
+        file_version = tuple(int(part) for part in config.APP_VERSION.split(".")) + (0,)
+        version_tuple = ", ".join(str(part) for part in file_version)
+        self.assertIn("filevers=(%s)" % version_tuple, info)
+        self.assertIn("prodvers=(%s)" % version_tuple, info)
         self.assertIn("u'%s.0'" % config.APP_VERSION, info)
         iss = (ROOT / "Password Vault.iss").read_text(encoding="utf-8")
         self.assertIn("AppVersion={#AppVersion}", iss)
-        self.assertIn('#define AppVersion "2.0.0"', iss)
+        workflow = (ROOT / ".github" / "workflows" / "publish-release.yml").read_text(encoding="utf-8")
+        self.assertIn('"/DAppVersion=$env:APP_VERSION"', workflow)
         login = (ROOT / "gui" / "login_screen.py").read_text(encoding="utf-8")
         self.assertNotIn('"v1.0.0"', login)
         self.assertIn("APP_VERSION", login)
