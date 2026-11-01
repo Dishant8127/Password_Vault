@@ -69,7 +69,14 @@ class UpdateSettingsCard(QFrame):
         self.download_progress.setTextVisible(True)
         self.download_progress.setFixedHeight(20)
         self.download_progress.setStyleSheet("""
-            QProgressBar { background: #303044; border: none; border-radius: 6px; }
+            QProgressBar {
+                background: #303044;
+                border: none;
+                border-radius: 6px;
+                color: #ffffff;
+                text-align: center;
+                font-weight: 600;
+            }
             QProgressBar::chunk { background: #00bcd4; border-radius: 6px; }
         """)
         self.download_progress.hide()
