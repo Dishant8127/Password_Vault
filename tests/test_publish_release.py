@@ -3,6 +3,8 @@ import base64
 import hashlib
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,6 +17,18 @@ from scripts import publish_release
 
 
 class PublishReleaseTests(unittest.TestCase):
+    def test_publisher_script_imports_project_modules_when_run_standalone(self):
+        script = Path(publish_release.__file__).resolve()
+        result = subprocess.run(
+            [sys.executable, str(script)],
+            cwd=Path(tempfile.gettempdir()),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotIn("No module named 'core'", result.stderr)
+        self.assertIn("Usage: python scripts/publish_release.py", result.stderr)
+
     def test_uploads_installer_and_hash_manifest_to_the_release(self):
         installer_bytes = b"synthetic installer bytes"
         calls = []

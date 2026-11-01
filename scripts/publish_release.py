@@ -9,6 +9,13 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
+# When invoked as `python scripts/publish_release.py`, Python puts `scripts/`
+# rather than the repository root on sys.path. Add the root so core imports
+# work the same way in GitHub Actions and when imported by the test suite.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 from core.update_signing import sign_update_manifest
 
 
