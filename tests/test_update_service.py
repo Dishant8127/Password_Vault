@@ -53,6 +53,23 @@ class UpdateServiceTests(unittest.TestCase):
             self.assertEqual(result.read_bytes(), self.payload)
             self.assertEqual(result.name, "Password_Vault_Setup_2.1.0.exe")
 
+    def test_download_reports_byte_progress_when_content_length_is_available(self):
+        response = FakeResponse(self.payload)
+        response.headers["Content-Length"] = str(len(self.payload))
+        progress = []
+
+        with tempfile.TemporaryDirectory() as temp_dir, \
+             patch.object(update_service, "verify_update_manifest", return_value=self.manifest), \
+             patch.object(update_service, "urlopen", return_value=response):
+            update_service.download_verified_installer(
+                self.manifest,
+                temp_dir,
+                progress_callback=lambda downloaded, total: progress.append((downloaded, total)),
+            )
+
+        self.assertEqual(progress[0], (0, len(self.payload)))
+        self.assertEqual(progress[-1], (len(self.payload), len(self.payload)))
+
     def test_download_rejects_checksum_mismatch_and_cleans_temporary_file(self):
         bad_manifest = dict(self.manifest, sha256="0" * 64)
         with tempfile.TemporaryDirectory() as temp_dir, \

@@ -507,10 +507,16 @@ class EntryDetailsDialog(QDialog):
                 self.pwd_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
                 self.pwd_lbl.setStyleSheet(f"color: {self.colors['fg']}; border: none; background: transparent;")
                 pwd_layout.addWidget(self.pwd_lbl)
+
+                # Keep the password value on the left and pin its controls to
+                # the far right of the available row width.
+                pwd_layout.addStretch(1)
                 
                 self.toggle_btn = QPushButton("👁")
                 self.toggle_btn.setFont(QFont("Segoe UI", 12))
                 self.toggle_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+                self.toggle_btn.setToolTip("Show or hide password")
+                self.toggle_btn.setAccessibleName("Show or hide password")
                 self.toggle_btn.setStyleSheet(f"color: {self.colors['button_bg']}; background: transparent; border: none;")
                 self._pwd_showing = False
                 
@@ -530,11 +536,11 @@ class EntryDetailsDialog(QDialog):
                 copy_btn = QPushButton("📋")
                 copy_btn.setFont(QFont("Segoe UI", 12))
                 copy_btn.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
+                copy_btn.setToolTip("Copy password")
+                copy_btn.setAccessibleName("Copy password")
                 copy_btn.setStyleSheet(f"color: {self.colors['button_bg']}; background: transparent; border: none;")
                 copy_btn.clicked.connect(lambda: self._copy_text(value_text, "Password"))
                 pwd_layout.addWidget(copy_btn)
-                
-                pwd_layout.addStretch()
                 cred_layout.addWidget(pwd_container, row_num, 1)
                 
             elif is_service:
@@ -593,16 +599,6 @@ class EntryDetailsDialog(QDialog):
             add_row("URL:", self.payload.get("url"), is_url=True)
         add_row("Category:", self.payload.get("category", "Personal"))
         
-        tags = self.payload.get("tags", [])
-        if isinstance(tags, list):
-            tags = ", ".join(t for t in tags if t.strip()) if tags else "—"
-        elif isinstance(tags, str):
-            tags = tags.strip() if tags.strip() else "—"
-        else:
-            tags = "—"
-            
-        add_row("Tags:", tags)
-
         notes = self.payload.get("notes", "")
         if notes:
             add_row("Notes:", notes)

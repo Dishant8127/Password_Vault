@@ -10,7 +10,7 @@ from gui.components.vault_list import VaultList
 from gui.components.buttons import ModernButton
 from gui.vault_actions import (
     add_dialog, edit_selected, delete_selected, refresh_list,
-    clear_search, view_selected, show_generated
+    clear_search, view_selected
 )
 
 
@@ -54,18 +54,6 @@ class VaultViewScreen(QWidget):
         )
         self.add_btn.setAccessibleName("Add a password entry")
         header_layout.addWidget(self.add_btn)
-        header_layout.addSpacing(8)
-
-        self.gen_btn = ModernButton(
-            self, text="⚡ Generate",
-            command=lambda: show_generated(self.controller),
-            bg_color="#7c3aed" if self.is_dark else "#6d28d9",
-            hover_color="#6d28d9" if self.is_dark else "#5b21b6",
-            fg_color="#ffffff",
-            width=120, height=38, font_size=10
-        )
-        self.gen_btn.setAccessibleName("Generate a strong password")
-        header_layout.addWidget(self.gen_btn)
         header_layout.addSpacing(8)
 
         self.edit_btn = self._ghost_btn("✏ Edit", lambda: edit_selected(self.controller), width=90)
@@ -578,10 +566,6 @@ class VaultViewScreen(QWidget):
         self.add_btn.hover_color = self.colors['button_hover']
         self.add_btn.fg_color = self.colors.get('button_fg', '#ffffff')
         self.add_btn._update_style()
-
-        self.gen_btn.bg_color = "#7c3aed" if self.is_dark else "#6d28d9"
-        self.gen_btn.hover_color = "#6d28d9" if self.is_dark else "#5b21b6"
-        self.gen_btn._update_style()
 
         # Ghost & danger buttons rebuild their style
         border = "#555" if self.is_dark else "#c8c8c8"

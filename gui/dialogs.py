@@ -373,9 +373,6 @@ class AddEditDialog(QDialog):
         self._update_fav_btn_style()
         layout.addWidget(self.fav_btn, 0, 2)
 
-        self.tags_entry = QLineEdit()
-        self.tags_entry.setVisible(False)
-
         self.scroll_layout.addWidget(group)
 
     def _build_generator_group(self):
@@ -742,16 +739,15 @@ class AddEditDialog(QDialog):
             show_error(self, "Required field", "Service name is required.")
             return
             
-        tags_str = self.tags_entry.text().strip()
-        tags = [t.strip() for t in tags_str.split(",") if t.strip()] if tags_str else []
-        
         self.result = {
             "service": svc,
             "login": self.login_entry.text().strip(),
             "password": self.pwd_entry.text().strip(),
             "url": self.url_entry.text().strip(),
             "category": self.category_combo.currentText(),
-            "tags": tags,
+            # Keep legacy tags intact when editing; tags are no longer exposed
+            # in the UI, and existing encrypted records should not lose data.
+            "tags": self.payload.get("tags", []) if self.payload else [],
             "notes": self.notes_txt.toPlainText().strip(),
             "favorite": self.favorite,
             "created_at": self.payload.get("created_at") if self.payload and self.payload.get("created_at") else utc_now_iso(),
