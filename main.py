@@ -416,7 +416,9 @@ def main():
                     current_vault_gui = VaultGUI(
                         fernet,
                         fake_mode=False,
-                        on_logout=handle_logout
+                        on_logout=handle_logout,
+                        on_check_updates=check_for_updates,
+                        update_state=update_state,
                     )
                     current_vault_gui.showMaximized()
                     main_container.hide()
@@ -426,7 +428,9 @@ def main():
                 current_vault_gui = VaultGUI(
                     fernet,
                     fake_mode=False,
-                    on_logout=handle_logout
+                    on_logout=handle_logout,
+                    on_check_updates=check_for_updates,
+                    update_state=update_state,
                 )
                 current_vault_gui.showMaximized()
                 main_container.hide()
@@ -601,8 +605,11 @@ def main():
     from PyQt6.QtWidgets import QProgressDialog
     import subprocess
     from core.update_service import check_for_update, download_verified_installer
+    from core.config import APP_VERSION
 
     update_threads = []
+    update_state = {"text": "Not checked yet", "kind": "neutral", "checking": False}
+    check_active = False
 
     class UpdateWorker(QThread):
         completed = pyqtSignal(object, object)
@@ -623,9 +630,14 @@ def main():
         worker.finished.connect(lambda: update_threads.remove(worker) if worker in update_threads else None)
         worker.start()
 
-    def begin_update_download(manifest):
+    def set_update_state(text, kind="neutral", checking=False):
+        update_state.update(text=text, kind=kind, checking=checking)
+        if current_vault_gui is not None:
+            current_vault_gui.set_app_update_state(text, kind, checking)
+
+    def begin_update_download(manifest, parent):
         progress = QProgressDialog(
-            f"Downloading Password Vault {manifest['version']}…", "", 0, 0, main_container
+            f"Downloading Password Vault {manifest['version']}...", "", 0, 0, parent
         )
         progress.setWindowTitle("Password Vault Update")
         progress.setCancelButton(None)
@@ -638,10 +650,12 @@ def main():
             progress.close()
             if error:
                 logger.warning("Verified update download failed: %s", error)
-                show_error(main_container, "Update Failed", f"The update could not be downloaded or verified.\n\n{error}")
+                set_update_state("Update download or verification failed", "error")
+                show_error(parent, "Update Failed", f"The update could not be downloaded or verified.\n\n{error}")
                 return
+            set_update_state(f"Version {manifest['version']} is ready to install", "available")
             if not ask_yesno(
-                main_container,
+                parent,
                 "Install Update",
                 f"Password Vault {manifest['version']} is downloaded and its signature and checksum are valid.\n\n"
                 "The Windows installer is not code-signed, so Windows SmartScreen may show an unknown-publisher warning.\n\n"
@@ -655,20 +669,29 @@ def main():
                 subprocess.Popen([path], close_fds=True)
                 app.quit()
             except OSError as exc:
-                show_error(main_container, "Could Not Start Installer", str(exc))
+                show_error(parent, "Could Not Start Installer", str(exc))
 
         worker.completed.connect(download_finished)
         progress.show()
         keep_update_worker(worker)
 
-    def update_check_finished(manifest, error):
+    def update_check_finished(manifest, error, parent, interactive):
+        nonlocal check_active
+        check_active = False
         if error:
             logger.debug("Release check unavailable: %s", error)
+            set_update_state("Could not check for updates. Check your internet and try again.", "error")
+            if interactive:
+                show_error(parent, "Update Check Failed", "Could not check for updates. Check your internet connection and try again.")
             return
         if manifest is None:
+            set_update_state(f"You're up to date - v{APP_VERSION}", "current")
+            if interactive:
+                show_info(parent, "No Updates Available", f"You're already using the latest version (v{APP_VERSION}).")
             return
+        set_update_state(f"Version {manifest['version']} is available", "available")
         if ask_yesno(
-            main_container,
+            parent,
             "Password Vault Update Available",
             f"Version {manifest['version']} is available.\n\n"
             "The signed release will be downloaded and verified before you can run its installer.\n\n"
@@ -677,14 +700,26 @@ def main():
             no_label="Later",
             accent_type="info",
         ):
-            begin_update_download(manifest)
+            begin_update_download(manifest, parent)
 
-    def start_update_check():
+    def check_for_updates(parent=None, interactive=True):
+        nonlocal check_active
+        parent = parent or current_vault_gui or main_container
+        if check_active:
+            if interactive:
+                show_info(parent, "Update Check", "An update check is already running. Please wait for it to finish.")
+            return
+        check_active = True
+        set_update_state("Checking for updates...", "checking", checking=True)
         worker = UpdateWorker(check_for_update)
-        worker.completed.connect(update_check_finished)
+        worker.completed.connect(
+            lambda manifest, error: update_check_finished(
+                manifest, error, parent, interactive
+            )
+        )
         keep_update_worker(worker)
 
-    QTimer.singleShot(5000, start_update_check)
+    QTimer.singleShot(5000, lambda: check_for_updates(main_container, interactive=False))
 
     try:
         sys.exit(app.exec())

@@ -22,7 +22,81 @@ from gui.backup_ui import manual_backup, gui_export, gui_import, gui_csv_import
 from gui.secret_key_ui import (enable_secret_key_flow, show_emergency_kit_flow,
                                verify_emergency_kit_flow)
 from core.database import get_kdf_params
-from core.config import CLIPBOARD_CLEAR_SEC, BACKUP_DIR
+from core.config import APP_VERSION, CLIPBOARD_CLEAR_SEC, BACKUP_DIR
+
+
+class UpdateSettingsCard(QFrame):
+    """Settings row for checking releases and showing current update state."""
+
+    def __init__(self, parent, controller, theme_colors):
+        super().__init__(parent)
+        self.controller = controller
+        is_dark = theme_colors.get("bg") == "#121212"
+        self.setStyleSheet(f"""
+            QFrame {{
+                background-color: {theme_colors['bg_card']};
+                border: 1.5px solid {'#2a2a3a' if is_dark else '#e8e8f0'};
+                border-radius: 12px;
+            }}
+        """)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(20, 14, 20, 14)
+        layout.setSpacing(16)
+
+        info = QVBoxLayout()
+        info.setSpacing(4)
+        title = QLabel("Password Vault Updates")
+        title.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {theme_colors['fg']}; background: transparent; border: none;")
+        info.addWidget(title)
+
+        description = QLabel(f"Installed version: v{APP_VERSION}. Check for the latest release.")
+        description.setWordWrap(True)
+        description.setFont(QFont("Segoe UI", 9))
+        description.setStyleSheet(
+            f"color: {theme_colors['fg_secondary']}; background: transparent; border: none;"
+        )
+        info.addWidget(description)
+
+        state = getattr(controller, "update_state", {})
+        self.status = QLabel()
+        self.status.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        info.addWidget(self.status)
+        layout.addLayout(info, 1)
+
+        self.check_button = outline_button(
+            self,
+            "Check for updates",
+            self._check_for_updates,
+            color="#00BCD4",
+            width=170,
+            height=38,
+        )
+        layout.addWidget(self.check_button, alignment=Qt.AlignmentFlag.AlignRight)
+        self.set_status(
+            state.get("text", "Not checked yet"),
+            state.get("kind", "neutral"),
+            state.get("checking", False),
+        )
+
+    def _check_for_updates(self):
+        if self.controller and hasattr(self.controller, "check_for_app_updates"):
+            self.controller.check_for_app_updates(interactive=True)
+
+    def set_status(self, text, kind="neutral", checking=False):
+        colors = {
+            "available": "#f59e0b",
+            "current": "#22c55e",
+            "error": "#ef4444",
+            "checking": "#00bcd4",
+            "neutral": self.controller.colors["fg_secondary"] if self.controller else "#9ca3af",
+        }
+        self.status.setText(text)
+        self.status.setStyleSheet(
+            f"color: {colors.get(kind, colors['neutral'])}; background: transparent; border: none;"
+        )
+        self.check_button.setEnabled(not checking)
+        self.check_button.setText("Checking..." if checking else "Check for updates")
 
 
 def _section_header(text, theme_colors):
@@ -572,6 +646,13 @@ class SettingsScreen(QWidget):
             )
 
         is_dark = self.is_dark
+
+        if not self.fake_mode:
+            sl.addWidget(_section_header("Application", self.theme_colors))
+            self.update_card = UpdateSettingsCard(
+                self.scroll.widget(), self.controller, self.theme_colors
+            )
+            add(self.update_card)
 
         # ── 🎨 Appearance ─────────────────────────────────────────
         sl.addWidget(_section_header("🎨  Appearance", self.theme_colors))

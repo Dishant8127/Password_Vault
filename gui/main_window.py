@@ -36,7 +36,8 @@ from gui.theme import get_theme, toggle_theme, get_theme_colors, apply_title_bar
 from gui.toast import show_toast
 
 class VaultGUI(QMainWindow):
-    def __init__(self, fernet, fake_mode=False, on_logout=None):
+    def __init__(self, fernet, fake_mode=False, on_logout=None,
+                 on_check_updates=None, update_state=None):
         super().__init__()
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         anti_debug()
@@ -46,6 +47,10 @@ class VaultGUI(QMainWindow):
         # sensitive actions re-derive and verify it when they need fresh auth.
         self.fake_mode = fake_mode
         self.on_logout = on_logout
+        self.on_check_updates = on_check_updates
+        self.update_state = update_state or {
+            "text": "Not checked yet", "kind": "neutral", "checking": False
+        }
         self.root_window = self
         
         self.current_theme = get_theme()
@@ -110,6 +115,17 @@ class VaultGUI(QMainWindow):
         QTimer.singleShot(100, self._handle_startup_lock)
         
         apply_title_bar_theme(self, self.current_theme == "dark")
+
+    def check_for_app_updates(self, interactive=True):
+        """Ask the application updater to check and report status in Settings."""
+        if self.on_check_updates:
+            self.on_check_updates(self, interactive=interactive)
+
+    def set_app_update_state(self, text, kind="neutral", checking=False):
+        self.update_state.update(text=text, kind=kind, checking=checking)
+        settings = self.views.get("settings")
+        if settings is not None and hasattr(settings, "update_card"):
+            settings.update_card.set_status(text, kind, checking)
 
     def _init_ui(self):
         self.central_widget = QWidget()
