@@ -20,3 +20,4 @@ device.secret
 app.log*
 _assets_stage
 info.txt
+node_modules
