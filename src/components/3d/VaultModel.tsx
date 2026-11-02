@@ -1,7 +1,7 @@
 import React, { useRef, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { Text, Float, useTexture } from '@react-three/drei';
+import { Text, Float, useTexture, RoundedBox } from '@react-three/drei';
 
 interface VaultModelProps {
   isOpen: boolean;
@@ -23,6 +23,22 @@ const CORNER_R = 0.34; // matches the rounded corners of the logo
 const BODY_R = CORNER_R - 0.05;
 const INNER_R = 0.1;
 const SHELL_BEVEL = 0.025;
+
+/* Hinge layout – y-ranges measured from the painted hinges in vault_logo.png so the 3D barrels sit exactly
+   behind them. The upper knuckle of each hinge swings with the door, the lower one is fixed to the body. */
+const HINGE_R = 0.075;
+const HINGES = [
+  { top: 0.825, split: 0.58, bottom: 0.376 },
+  { top: -0.446, split: -0.69, bottom: -0.905 },
+];
+const HINGE_GAP = 0.008;
+
+/* Open pose – tuned so the door, body and feet always stay inside the canvas
+   (checked for every mouse position / orbit angle). */
+const OPEN_ANGLE = 1.3; // door swing (rad)
+const OPEN_SCALE = 0.7; // whole vault shrinks a bit while the door swings out
+const OPEN_SHIFT_X = -0.4; // and slides left so the door has room on the right
+const OPEN_TURN = 1.0; // extra turn of the vault when open
 
 const BASE: string = (import.meta as any).env?.BASE_URL ?? '/';
 
@@ -93,12 +109,52 @@ function createGlowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
+interface KnuckleProps {
+  yTop: number;
+  yBottom: number;
+  material: THREE.Material;
+  ringMaterial: THREE.Material;
+  capTop?: boolean;
+  capBottom?: boolean;
+}
+
+/** One hinge knuckle: a barrel with bevelled end rings and an optional pin head. Centered on the hinge axis. */
+const Knuckle: React.FC<KnuckleProps> = ({ yTop, yBottom, material, ringMaterial, capTop, capBottom }) => {
+  const h = yTop - yBottom;
+  const cy = (yTop + yBottom) / 2;
+  return (
+    <group position={[0, cy, 0]}>
+      <mesh material={material}>
+        <cylinderGeometry args={[HINGE_R, HINGE_R, h, 36]} />
+      </mesh>
+      {[h / 2, -h / 2].map((y) => (
+        <mesh key={y} position={[0, y, 0]} rotation={[Math.PI / 2, 0, 0]} material={ringMaterial}>
+          <torusGeometry args={[HINGE_R, 0.011, 10, 36]} />
+        </mesh>
+      ))}
+      {capTop && (
+        <mesh position={[0, h / 2 + 0.018, 0]} material={ringMaterial}>
+          <cylinderGeometry args={[0.052, 0.062, 0.036, 28]} />
+        </mesh>
+      )}
+      {capBottom && (
+        <mesh position={[0, -h / 2 - 0.018, 0]} material={ringMaterial}>
+          <cylinderGeometry args={[0.062, 0.052, 0.036, 28]} />
+        </mesh>
+      )}
+    </group>
+  );
+};
+
 export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHovered }) => {
   const groupRef = useRef<THREE.Group>(null);
   const doorPivotRef = useRef<THREE.Group>(null);
   const coreGlowRef = useRef<THREE.PointLight>(null);
   const keyholeGlowRef = useRef<THREE.PointLight>(null);
   const coreSpinRef = useRef<THREE.Group>(null);
+  const cursorLightRef = useRef<THREE.PointLight>(null);
+  const interiorLightRef = useRef<THREE.PointLight>(null);
+  const faceMatRef = useRef<THREE.MeshStandardMaterial>(null);
 
   const doorAngle = useRef(0);
   const openAmount = useRef(0);
@@ -174,6 +230,10 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
     return g;
   }, [bodyW, bodyH]);
 
+  const backPanelGeometry = useMemo(
+    () => new THREE.ShapeGeometry(roundedRect(DOOR_W - 0.5, DOOR_H - 0.5, 0.22), 24),
+    []
+  );
   const hammered = useMemo(() => createHammeredTexture(), []);
   const glowTex = useMemo(() => createGlowTexture(), []);
 
@@ -197,12 +257,24 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
   );
 
   const copperDark = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#7a3f28', roughness: 0.42, metalness: 0.9 }),
-    []
+    () => new THREE.MeshPhysicalMaterial({ color: '#8a4a30', roughness: 0.34, metalness: 0.94, bumpMap: hammered, bumpScale: 1.4, clearcoat: 0.3, clearcoatRoughness: 0.35, envMapIntensity: 1.5 }),
+    [hammered]
   );
   const copperBody = useMemo(
     () => new THREE.MeshStandardMaterial({ color: '#a05a3b', roughness: 0.38, metalness: 0.92 }),
     []
+  );
+  const hingeMat = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#b06a45', roughness: 0.3, metalness: 0.9, bumpMap: hammered, bumpScale: 0.4, envMapIntensity: 1.5 }),
+    [hammered]
+  );
+  const hingeDark = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#6e3a24', roughness: 0.45, metalness: 0.85, envMapIntensity: 1.2 }),
+    []
+  );
+  const bronzePanel = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#5a2c1c', roughness: 0.5, metalness: 0.85, bumpMap: hammered, bumpScale: 0.8, envMapIntensity: 1.3 }),
+    [hammered]
   );
   const bronze = useMemo(
     () => new THREE.MeshStandardMaterial({ color: '#b98a5c', roughness: 0.3, metalness: 0.95 }),
@@ -219,20 +291,39 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
     const t = state.clock.elapsedTime;
 
     // door animation
-    const targetDoor = isOpen ? 1.35 : 0;
+    const targetDoor = isOpen ? OPEN_ANGLE : 0;
     doorAngle.current = THREE.MathUtils.damp(doorAngle.current, targetDoor, 3.5, delta);
-    openAmount.current = doorAngle.current / 1.35;
+    openAmount.current = doorAngle.current / OPEN_ANGLE;
     if (doorPivotRef.current) doorPivotRef.current.rotation.y = doorAngle.current;
 
-    // whole vault: gentle sway + mouse tilt + turn slightly when open so the door swings clear
+    // whole vault: gentle sway + mouse tilt + turn slightly when open so the door swings clear.
+    // It also scales down / slides left while open so nothing is ever clipped by the canvas.
     if (groupRef.current) {
+      const o = openAmount.current;
       const sway = Math.sin(t * 0.6) * 0.12;
-      const targetY = (state.pointer.x * Math.PI) / 9 + sway + openAmount.current * 0.5;
+      const targetY = (state.pointer.x * Math.PI) / 12 + sway + o * OPEN_TURN;
       const targetX = (-state.pointer.y * Math.PI) / 14;
       groupRef.current.rotation.y = THREE.MathUtils.lerp(groupRef.current.rotation.y, targetY, 0.06);
       groupRef.current.rotation.x = THREE.MathUtils.lerp(groupRef.current.rotation.x, targetX, 0.06);
       groupRef.current.position.y = Math.sin(t * 0.9) * 0.05;
-      groupRef.current.position.x = THREE.MathUtils.lerp(groupRef.current.position.x, isOpen ? -0.45 : 0, 0.06);
+      groupRef.current.position.x = OPEN_SHIFT_X * o;
+      groupRef.current.scale.setScalar(1 - (1 - OPEN_SCALE) * o);
+    }
+
+    // a warm light that follows the cursor so the hammered copper catches live highlights
+    if (cursorLightRef.current) {
+      const l = cursorLightRef.current;
+      l.position.x = THREE.MathUtils.lerp(l.position.x, state.pointer.x * 2.6, 0.08);
+      l.position.y = THREE.MathUtils.lerp(l.position.y, state.pointer.y * 1.8 + 0.4, 0.08);
+      l.intensity = THREE.MathUtils.lerp(l.intensity, isHovered ? 3.2 : 1.4, 0.08);
+    }
+    // soft emissive lift on the door face while hovered
+    if (faceMatRef.current) {
+      faceMatRef.current.emissiveIntensity = THREE.MathUtils.lerp(faceMatRef.current.emissiveIntensity, isHovered && !isOpen ? 0.22 : 0.05, 0.1);
+    }
+    // light that fills the inside of the vault once the door is open
+    if (interiorLightRef.current) {
+      interiorLightRef.current.intensity = THREE.MathUtils.lerp(interiorLightRef.current.intensity, isOpen ? 2.4 : 0, 0.08);
     }
 
     if (coreSpinRef.current) {
@@ -255,6 +346,9 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
 
   return (
     <group ref={groupRef} onClick={onToggle}>
+      {/* live highlight that tracks the cursor + light that fills the inside when open */}
+      <pointLight ref={cursorLightRef} position={[0, 0.4, 3.4]} color="#ffd9b0" intensity={1.4} distance={9} decay={1.6} />
+      <pointLight ref={interiorLightRef} position={[0, 0.2, -0.5]} color="#ffb27a" intensity={0} distance={4.5} decay={1.4} />
       {/* ============ BODY (hollow rounded shell behind the door) ============ */}
       {(() => {
         const frontZ = -DOOR_TOTAL / 2 - SHELL_BEVEL - 0.005;
@@ -295,6 +389,27 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
         );
       })()}
 
+      {/* ============ HINGES (fixed half, bolted to the body) ============ */}
+      {HINGES.map((h) => {
+        const yTop = h.split - HINGE_GAP;
+        const yMid = (h.top + h.bottom) / 2;
+        const len = h.top - h.bottom;
+        return (
+          <group key={h.top} position={[hingeX, 0, 0]}>
+            <Knuckle yTop={yTop} yBottom={h.bottom} material={hingeMat} ringMaterial={hingeDark} capBottom />
+            {/* leaf plate screwed onto the side wall of the body */}
+            <RoundedBox args={[0.045, len, 0.62]} radius={0.016} smoothness={3} position={[0.02, yMid, -0.31]} material={hingeMat} />
+            {[-0.2, -0.5].map((z) =>
+              [h.top - 0.07, h.bottom + 0.07].map((y) => (
+                <mesh key={`${z}${y}`} position={[0.047, y, z]} rotation={[0, 0, Math.PI / 2]} material={hingeDark}>
+                  <cylinderGeometry args={[0.03, 0.03, 0.02, 20]} />
+                </mesh>
+              ))
+            )}
+          </group>
+        );
+      })}
+
       {/* ============ FEET ============ */}
       {[-1.05, 1.05].map((x) => (
         <group key={x} position={[x, -DOOR_H / 2 - 0.02, -0.6]}>
@@ -313,10 +428,28 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
           {/* thick copper slab */}
           <mesh geometry={doorGeometry} material={copperDark} />
 
+          {/* inner side of the door – what you see once it is swung open */}
+          <mesh geometry={backPanelGeometry} material={bronzePanel} position={[0, 0, -DOOR_TOTAL / 2 - 0.004]} rotation={[0, Math.PI, 0]} />
+          <mesh position={[0, 0, -DOOR_TOTAL / 2 - 0.03]} rotation={[Math.PI / 2, 0, 0]} material={bronze}>
+            <cylinderGeometry args={[0.5, 0.5, 0.05, 48]} />
+          </mesh>
+          <mesh position={[0, 0, -DOOR_TOTAL / 2 - 0.06]} rotation={[Math.PI / 2, 0, 0]} material={copperDark}>
+            <cylinderGeometry args={[0.34, 0.34, 0.05, 48]} />
+          </mesh>
+          {[-1, 1].flatMap((sx) => [-1, 0, 1].map((sy) => ({ sx, sy }))).map(({ sx, sy }) => (
+            <mesh key={`${sx}${sy}`} position={[sx * (DOOR_W / 2 - 0.42), sy * (DOOR_H / 2 - 0.42), -DOOR_TOTAL / 2 - 0.03]} rotation={[Math.PI / 2, 0, 0]} material={bronze}>
+              <cylinderGeometry args={[0.08, 0.08, 0.05, 24]} />
+            </mesh>
+          ))}
+
           {/* the logo itself as the face – with relief from the bump map */}
           <mesh position={[0, 0, DOOR_TOTAL / 2 + 0.002]}>
             <planeGeometry args={[DOOR_W, DOOR_H]} />
             <meshStandardMaterial
+              ref={faceMatRef}
+              emissive={new THREE.Color('#ff8a4a')}
+              emissiveMap={logoTex}
+              emissiveIntensity={0.05}
               map={logoTex}
               bumpMap={bumpTex}
               bumpScale={1.6}
@@ -331,11 +464,9 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
           <pointLight ref={keyholeGlowRef} position={[-0.25, 0, 0.5]} color="#ffb27a" intensity={0} distance={3} />
         </group>
 
-        {/* real hinge barrels at the same places as the logo's hinges */}
-        {[DOOR_H * 0.26, -DOOR_H * 0.26].map((y) => (
-          <mesh key={y} position={[0.02, y, 0.02]} material={bronze}>
-            <cylinderGeometry args={[0.1, 0.1, 0.5, 24]} />
-          </mesh>
+        {/* door-side knuckles: swing with the door, sit right behind the painted hinges */}
+        {HINGES.map((h) => (
+          <Knuckle key={h.top} yTop={h.top} yBottom={h.split + HINGE_GAP} material={hingeMat} ringMaterial={hingeDark} capTop />
         ))}
       </group>
     </group>

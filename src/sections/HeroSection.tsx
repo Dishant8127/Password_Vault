@@ -23,8 +23,8 @@ export const HeroSection: React.FC = () => {
             href="#download"
             className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] py-1 pl-1 pr-3 text-xs text-cream-200 transition-colors hover:bg-white/[0.07]"
           >
-            <span className="rounded-full bg-copper-500 px-2 py-0.5 font-semibold text-ink-950">Free</span>
-            Free &amp; open source
+            <span className="rounded-full bg-copper-500 px-2 py-0.5 font-semibold text-ink-950">New</span>
+            Version {RELEASE_DATA.version} is out — free &amp; open source
             <ArrowRight className="h-3 w-3" />
           </a>
 

@@ -5,18 +5,19 @@ import { SITE } from '../config/site';
 
 export const DownloadSection: React.FC = () => {
   const meta = [
+    { k: 'Version', v: RELEASE_DATA.version },
     { k: 'Released', v: RELEASE_DATA.releaseDate },
     { k: 'Size', v: RELEASE_DATA.fileSizeFormatted },
     { k: 'Platform', v: `${RELEASE_DATA.targetOS}, ${RELEASE_DATA.architecture}` },
   ];
 
   return (
-    <section id="download" className="relative overflow-x-clip pt-8 pb-16 sm:pt-10 sm:pb-24 lg:pt-12 lg:pb-32">
+    <section id="download" className="relative overflow-x-clip py-16 sm:py-24 lg:py-32">
       <div className="pointer-events-none absolute left-1/2 top-1/2 h-[420px] w-[820px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-copper-500/10 blur-[110px]" />
       <div className="container-x relative">
         <div className="mx-auto max-w-2xl text-center">
-          <img src="/logo.png" alt="" className="mx-auto h-28 w-28 object-contain" />
-          <h2 className="h-display mt-4 text-4xl sm:text-6xl">Put your vault where it belongs.</h2>
+          <img src="/logo.png" alt="" className="mx-auto h-20 w-20 object-contain" />
+          <h2 className="h-display mt-6 text-4xl sm:text-6xl">Put your vault where it belongs.</h2>
           <p className="mt-5 text-lg text-cream-300">On your computer. Free, with no account and no sign-up.</p>
         </div>
 
@@ -34,7 +35,7 @@ export const DownloadSection: React.FC = () => {
 
             <a href={RELEASE_DATA.directDownloadUrl} download={RELEASE_DATA.installerName} className="btn-primary mt-6 w-full !py-4 text-base">
               <Download className="h-5 w-5" />
-              Download for Windows
+              Download v{RELEASE_DATA.version}
             </a>
             {SITE.githubUrl && (
               <a href={SITE.githubUrl} target="_blank" rel="noopener noreferrer" className="btn-ghost mt-3 w-full">

@@ -1,9 +1,10 @@
 import { ReleaseInfo, Feature, Step, Plan, FAQItem } from '../types';
 
 export const RELEASE_DATA: ReleaseInfo = {
+  version: '2.0.3',
   releaseDate: 'November 2026',
   installerName: 'Password_Vault_Setup.exe',
-  fileSizeFormatted: '60.8 MB', 
+  fileSizeFormatted: '60.8 MB',
   sha256: '7B85999E88D379E0D2EAA9B51B6481A6F921F5CDA681B4521182F4236A23F894',
   directDownloadUrl: '/downloads/Password_Vault_Setup.exe',
   targetOS: 'Windows 10 / 11',

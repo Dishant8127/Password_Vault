@@ -1,0 +1,68 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root { color-scheme: dark; }
+  html { scroll-behavior: smooth; scroll-padding-top: 88px; overflow-x: clip; }
+  body { overflow-x: clip; }
+  body {
+    font-family: 'Hanken Grotesk', system-ui, sans-serif;
+    background: #0a0908;
+    color: #f3ebe0;
+  }
+  ::selection { background: rgba(228, 157, 107, 0.35); color: #fff; }
+  :focus-visible { outline: 2px solid #e49d6b; outline-offset: 3px; border-radius: 6px; }
+}
+
+@layer components {
+  .container-x { @apply mx-auto w-full max-w-6xl px-5 sm:px-8; }
+
+  .surface {
+    background: linear-gradient(180deg, rgba(31, 26, 21, 0.9), rgba(23, 19, 15, 0.9));
+    border: 1px solid rgba(255, 235, 215, 0.08);
+    box-shadow: 0 1px 0 0 rgba(255, 235, 215, 0.05) inset;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-ink-950 transition;
+    background: linear-gradient(180deg, #f0b98c, #cf7f4c);
+    box-shadow: 0 10px 30px -12px rgba(207, 127, 76, 0.7), 0 1px 0 rgba(255, 255, 255, 0.35) inset;
+  }
+  .btn-primary:hover { filter: brightness(1.07); transform: translateY(-1px); }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-cream-100 transition;
+    border: 1px solid rgba(255, 235, 215, 0.16);
+    background: rgba(255, 235, 215, 0.03);
+  }
+  .btn-ghost:hover { background: rgba(255, 235, 215, 0.08); border-color: rgba(255, 235, 215, 0.28); }
+
+  .eyebrow { @apply font-mono text-xs tracking-wide text-copper-300; }
+  .h-display { @apply font-display font-normal tracking-tight text-cream-50; line-height: 1.02; }
+}
+
+.copper-text {
+  background: linear-gradient(180deg, #f6d2b3 0%, #e49d6b 55%, #b8693a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hairline-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 235, 215, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 235, 215, 0.035) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse at 50% 0%, #000 30%, transparent 75%);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 0%, #000 30%, transparent 75%);
+}
+
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-track { background: #0a0908; }
+::-webkit-scrollbar-thumb { background: #2c251d; border-radius: 6px; border: 2px solid #0a0908; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
