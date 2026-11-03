@@ -1,4 +1,5 @@
 export interface ReleaseInfo {
+  version: string;
   releaseDate: string;
   installerName: string;
   fileSizeFormatted: string;
