@@ -15,7 +15,16 @@ export const Navbar: React.FC = () => {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 8);
+    let ticking = false;
+    const onScroll = () => {
+      if (!ticking) {
+        window.requestAnimationFrame(() => {
+          setScrolled(window.scrollY > 10);
+          ticking = false;
+        });
+        ticking = true;
+      }
+    };
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -23,8 +32,8 @@ export const Navbar: React.FC = () => {
 
   return (
     <header
-      className={`fixed inset-x-0 top-0 z-50 transition-colors duration-300 ${
-        scrolled || open ? 'bg-ink-950/85 backdrop-blur-xl border-b border-white/[0.06]' : 'bg-transparent'
+      className={`fixed inset-x-0 top-0 z-50 transition-colors duration-200 ${
+        scrolled || open ? 'bg-[#0a0908]/95 border-b border-white/[0.08]' : 'bg-transparent'
       }`}
     >
       <div className="container-x flex h-16 items-center justify-between">
@@ -60,7 +69,7 @@ export const Navbar: React.FC = () => {
       </div>
 
       {open && (
-        <div className="border-t border-white/[0.06] bg-ink-950/95 backdrop-blur-xl lg:hidden">
+        <div className="border-t border-white/[0.06] bg-[#0a0908] lg:hidden">
           <div className="container-x flex max-h-[calc(100vh-4rem)] flex-col overflow-y-auto py-3">
             {LINKS.map((l) => (
               <a

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls, Environment, Lightformer, ContactShadows } from '@react-three/drei';
 import * as THREE from 'three';
@@ -27,32 +27,27 @@ function SceneInner({ isOpen, onToggle, touch }: VaultSceneProps & { touch: bool
   return (
     <>
       <CameraFit />
-      <ambientLight intensity={0.7} color="#4a3a2d" />
+      <ambientLight intensity={0.8} color="#4a3a2d" />
       {/* key light (front-right, top) */}
-      <directionalLight position={[4, 5, 6]} intensity={2.1} color="#ffe3c4" />
-      {/* warm fill from the left so the inside of the open door is never black */}
-      <directionalLight position={[-6, 1.5, 4]} intensity={1.1} color="#ffb27a" />
-      {/* rim lights from behind: crisp copper edges that separate the vault from the background */}
+      <directionalLight position={[4, 5, 6]} intensity={2.3} color="#ffe3c4" />
+      {/* warm fill from the left */}
+      <directionalLight position={[-6, 1.5, 4]} intensity={1.2} color="#ffb27a" />
+      {/* single rim light */}
       <directionalLight position={[-3, 3, -5]} intensity={1.6} color="#ffc99b" />
-      <directionalLight position={[5, -1, -4]} intensity={1.1} color="#ffd9b0" />
-      <pointLight position={[-5, 3, 3]} color="#ffb27a" intensity={1.4} distance={20} />
-      <pointLight position={[5, -3, 3]} color="#ffd9b0" intensity={1} distance={18} />
 
-      {/* Offline studio reflections so the copper reads as real metal */}
-      <Environment resolution={touch ? 128 : 256}>
+      {/* Offline studio reflections – optimized */}
+      <Environment resolution={64}>
         <Lightformer form="rect" intensity={2.2} color="#ffe9d2" position={[0, 4, 5]} scale={[8, 3, 1]} />
         <Lightformer form="rect" intensity={1.1} color="#ffc99b" position={[-6, 0, 3]} rotation-y={Math.PI / 2} scale={[6, 4, 1]} />
-        <Lightformer form="rect" intensity={0.8} color="#fff2e0" position={[6, -1, 3]} rotation-y={-Math.PI / 2} scale={[6, 4, 1]} />
-        <Lightformer form="rect" intensity={0.5} color="#ffffff" position={[0, -4, 3]} rotation-x={Math.PI / 2} scale={[8, 3, 1]} />
       </Environment>
 
-      <ContactShadows position={[0, -1.78, -0.4]} opacity={0.55} scale={9} blur={2.6} far={3.2} color="#000000" />
+      {/* frames={1} prevents ContactShadows from calculating every single frame */}
+      <ContactShadows position={[0, -1.78, -0.4]} opacity={0.4} scale={9} blur={2} far={3} frames={1} color="#000000" />
 
       <group onPointerEnter={() => setIsHovered(true)} onPointerLeave={() => setIsHovered(false)}>
         <VaultModel isOpen={isOpen} onToggle={onToggle} isHovered={isHovered} />
       </group>
 
-      {/* On touch screens OrbitControls would trap the finger and block page scrolling, so it is desktop-only. */}
       {!touch && (
         <OrbitControls
           enableZoom={false}
@@ -68,15 +63,37 @@ function SceneInner({ isOpen, onToggle, touch }: VaultSceneProps & { touch: bool
 }
 
 export const VaultScene: React.FC<VaultSceneProps> = ({ isOpen, onToggle }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [isVisible, setIsVisible] = useState(true);
   const [touch] = useState(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches);
 
+  useEffect(() => {
+    if (!containerRef.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsVisible(entry.isIntersecting);
+      },
+      { threshold: 0.05 }
+    );
+    observer.observe(containerRef.current);
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <div className="h-full w-full cursor-pointer" style={{ touchAction: 'pan-y' }}>
+    <div ref={containerRef} className="h-full w-full cursor-pointer" style={{ touchAction: 'pan-y' }}>
       <Canvas
+        frameloop={isVisible ? 'always' : 'never'}
+        performance={{ min: 0.5 }}
         camera={{ position: [0, 0.3, 6.4], fov: 42 }}
-        gl={{ antialias: !touch, alpha: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.15 }}
-        dpr={touch ? [1, 1.25] : [1, 1.5]}
-        style={{ touchAction: 'pan-y' }}
+        gl={{
+          antialias: !touch,
+          alpha: true,
+          powerPreference: 'high-performance',
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.15
+        }}
+        dpr={[1, 1.25]}
+        style={{ touchAction: 'pan-y', pointerEvents: isVisible ? 'auto' : 'none' }}
       >
         <Suspense fallback={null}>
           <SceneInner isOpen={isOpen} onToggle={onToggle} touch={touch} />

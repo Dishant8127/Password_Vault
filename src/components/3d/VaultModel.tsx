@@ -61,7 +61,7 @@ function roundedRect(w: number, h: number, r: number): THREE.Shape {
 
 /** Procedural hammered-copper bump map (small dimples), so the body matches the logo's texture. */
 function createHammeredTexture(): THREE.CanvasTexture {
-  const size = 512;
+  const size = 256;
   const c = document.createElement('canvas');
   c.width = c.height = size;
   const g = c.getContext('2d')!;
@@ -72,7 +72,7 @@ function createHammeredTexture(): THREE.CanvasTexture {
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;
   };
-  for (let i = 0; i < 420; i++) {
+  for (let i = 0; i < 200; i++) {
     const x = rnd() * size;
     const y = rnd() * size;
     const r = 12 + rnd() * 26;
@@ -92,15 +92,15 @@ function createHammeredTexture(): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(0.9, 0.9);
-  t.anisotropy = 8;
+  t.anisotropy = 4;
   return t;
 }
 
 function createGlowTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = c.height = 256;
+  c.width = c.height = 128;
   const g = c.getContext('2d')!;
-  const gr = g.createRadialGradient(128, 128, 0, 128, 128, 180);
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 90);
   gr.addColorStop(0, '#3a2416');
   gr.addColorStop(0.55, '#150d09');
   gr.addColorStop(1, '#070504');
@@ -163,9 +163,9 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
   const [logoTex, bumpTex] = useTexture([`${BASE}vault_logo.png`, `${BASE}vault_bump.jpg`]) as THREE.Texture[];
   useMemo(() => {
     logoTex.colorSpace = THREE.SRGBColorSpace;
-    logoTex.anisotropy = 8;
+    logoTex.anisotropy = 4;
     logoTex.needsUpdate = true;
-    bumpTex.anisotropy = 8;
+    bumpTex.anisotropy = 4;
     bumpTex.needsUpdate = true;
   }, [logoTex, bumpTex]);
 
@@ -178,7 +178,7 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
       bevelThickness: BEVEL,
       bevelSize: BEVEL,
       bevelSegments: 4,
-      curveSegments: 20,
+      curveSegments: 12,
     });
     g.center();
     return g;
@@ -198,7 +198,7 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
       bevelThickness: SHELL_BEVEL,
       bevelSize: SHELL_BEVEL,
       bevelSegments: 3,
-      curveSegments: 28,
+      curveSegments: 16,
     });
     g.translate(0, 0, -SHELL_DEPTH);
     return g;
@@ -211,7 +211,7 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
       bevelThickness: SHELL_BEVEL,
       bevelSize: SHELL_BEVEL,
       bevelSegments: 3,
-      curveSegments: 28,
+      curveSegments: 16,
     });
     g.center();
     return g;

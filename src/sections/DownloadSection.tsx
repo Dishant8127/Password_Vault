@@ -12,12 +12,15 @@ export const DownloadSection: React.FC = () => {
   ];
 
   return (
-    <section id="download" className="relative overflow-x-clip py-16 sm:py-24 lg:py-32">
-      <div className="pointer-events-none absolute left-1/2 top-1/2 h-[420px] w-[820px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-copper-500/10 blur-[110px]" />
+    <section id="download" className="relative overflow-x-clip pt-10 pb-16 sm:pt-12 sm:pb-20 lg:pt-16 lg:pb-24">
+      <div
+        className="pointer-events-none absolute left-1/2 top-1/2 h-[420px] w-[820px] -translate-x-1/2 -translate-y-1/2 rounded-full"
+        style={{ background: 'radial-gradient(ellipse at center, rgba(207, 127, 76, 0.12) 0%, transparent 70%)' }}
+      />
       <div className="container-x relative">
         <div className="mx-auto max-w-2xl text-center">
-          <img src="/logo.png" alt="" className="mx-auto h-20 w-20 object-contain" />
-          <h2 className="h-display mt-6 text-4xl sm:text-6xl">Put your vault where it belongs.</h2>
+          <img src="/logo.png" alt="" className="mx-auto h-40 w-40 object-contain drop-shadow-2xl" />
+          <h2 className="h-display mt-4 text-4xl sm:text-6xl">Put your vault where it belongs.</h2>
           <p className="mt-5 text-lg text-cream-300">On your computer. Free, with no account and no sign-up.</p>
         </div>
 

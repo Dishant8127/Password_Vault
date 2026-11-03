@@ -9,7 +9,7 @@ export const FAQSection: React.FC = () => {
   const [open, setOpen] = useState<number | null>(0);
 
   return (
-    <section id="faq" className="relative border-t border-white/[0.05] bg-ink-900/40 py-16 sm:py-24 lg:py-32">
+    <section id="faq" className="relative border-t border-white/[0.05] bg-ink-900/40 pt-16 pb-10 sm:pt-24 sm:pb-12 lg:pt-32 lg:pb-16">
       <div className="container-x">
         <SectionHeading eyebrow="FAQ" title="Questions, answered plainly." />
 

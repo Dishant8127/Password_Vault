@@ -236,7 +236,10 @@ export const AppMockup: React.FC = () => {
       </div>
 
       <div className="relative">
-        <div className="pointer-events-none absolute -inset-8 -z-10 rounded-[40px] bg-copper-500/10 blur-3xl" />
+        <div
+          className="pointer-events-none absolute -inset-8 -z-10 rounded-[40px]"
+          style={{ background: 'radial-gradient(ellipse at center, rgba(207, 127, 76, 0.12) 0%, transparent 70%)' }}
+        />
         <div className="surface overflow-hidden rounded-2xl shadow-lift">
           {/* window chrome */}
           <div className="flex items-center justify-between border-b border-white/[0.06] bg-black/20 px-4 py-2.5">

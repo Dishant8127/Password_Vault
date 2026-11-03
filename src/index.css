@@ -4,7 +4,7 @@
 
 @layer base {
   :root { color-scheme: dark; }
-  html { scroll-behavior: smooth; scroll-padding-top: 88px; overflow-x: clip; }
+  html { scroll-padding-top: 88px; overflow-x: clip; }
   body { overflow-x: clip; }
   body {
     font-family: 'Hanken Grotesk', system-ui, sans-serif;
@@ -65,4 +65,28 @@
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* -- Performance optimizations --------------------------------------- */
+/* Promote fixed navbar to its own GPU layer */
+header[class*="fixed"] {
+  will-change: transform;
+  transform: translateZ(0);
+}
+
+/* Smooth scroll container */
+html {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeSpeed;
+}
+
+/* Reduce paint area for blur backgrounds */
+.backdrop-blur-xl {
+  isolation: isolate;
+}
+
+/* Canvas container - avoid layout thrash */
+canvas {
+  display: block;
+  touch-action: pan-y;
 }
