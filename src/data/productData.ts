@@ -6,7 +6,7 @@ export const RELEASE_DATA: ReleaseInfo = {
   installerName: 'Password_Vault_Setup.exe',
   fileSizeFormatted: '60.8 MB',
   sha256: '7B85999E88D379E0D2EAA9B51B6481A6F921F5CDA681B4521182F4236A23F894',
-  directDownloadUrl: '/downloads/Password_Vault_Setup.exe',
+  directDownloadUrl: 'https://github.com/Dishant8127/Password_Vault_Releases/releases/latest/download/Password_Vault_Setup.exe',
   targetOS: 'Windows 10 / 11',
   architecture: '64-bit (x64)',
 };

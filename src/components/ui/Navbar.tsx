@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { Menu, X, Download } from 'lucide-react';
-import { RELEASE_DATA } from '../../data/productData';
 
 const LINKS = [
   { label: 'Product', href: '#product' },
@@ -51,7 +50,6 @@ export const Navbar: React.FC = () => {
         </nav>
 
         <div className="hidden items-center gap-3 lg:flex">
-          <span className="font-mono text-xs text-cream-400">v{RELEASE_DATA.version}</span>
           <a href="#download" className="btn-primary !py-2 !px-4">
             <Download className="h-4 w-4" />
             Download

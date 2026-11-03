@@ -1,7 +1,6 @@
 import React from 'react';
 import { Github } from 'lucide-react';
 import { SITE } from '../../config/site';
-import { RELEASE_DATA } from '../../data/productData';
 
 export const Footer: React.FC = () => {
   const year = new Date().getFullYear();
@@ -74,7 +73,6 @@ export const Footer: React.FC = () => {
                 </a>
               </li>
             )}
-            <li className="text-sm text-cream-400">Version {RELEASE_DATA.version}</li>
           </ul>
         </div>
       </div>

@@ -4,8 +4,8 @@
  */
 export const SITE = {
   name: 'Password Vault',
-  /** Public repository / releases page. Leave '' to hide all GitHub links. */
-  githubUrl: '',
+  /** Public repository / releases page. */
+  githubUrl: 'https://github.com/Dishant8127/Password_Vault_Releases',
   /** Public support or security contact. Leave '' to hide. */
   contactEmail: '',
   /** Name shown in the footer copyright (company or brand – not a personal handle). */

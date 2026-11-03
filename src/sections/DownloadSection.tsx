@@ -1,13 +1,44 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { Download, AlertTriangle, Github, HardDrive } from 'lucide-react';
 import { RELEASE_DATA } from '../data/productData';
 import { SITE } from '../config/site';
 
 export const DownloadSection: React.FC = () => {
+  const [releaseInfo, setReleaseInfo] = useState({
+    releaseDate: RELEASE_DATA.releaseDate,
+    fileSize: RELEASE_DATA.fileSizeFormatted,
+    installerName: RELEASE_DATA.installerName,
+    downloadUrl: RELEASE_DATA.directDownloadUrl,
+  });
+
+  useEffect(() => {
+    fetch('https://api.github.com/repos/Dishant8127/Password_Vault_Releases/releases/latest')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || !data.assets || !data.assets.length) return;
+        const exeAsset = data.assets.find((a: any) => a.name.endsWith('.exe')) || data.assets[0];
+        if (exeAsset) {
+          const dateStr = data.published_at
+            ? new Date(data.published_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+            : RELEASE_DATA.releaseDate;
+          const sizeStr = (exeAsset.size / (1024 * 1024)).toFixed(1) + ' MB';
+          setReleaseInfo({
+            releaseDate: dateStr,
+            fileSize: sizeStr,
+            installerName: exeAsset.name,
+            downloadUrl: exeAsset.browser_download_url || RELEASE_DATA.directDownloadUrl,
+          });
+        }
+      })
+      .catch(() => {
+        // Silently use defaults if offline or rate limited
+      });
+  }, []);
+
   const meta = [
-    { k: 'Version', v: RELEASE_DATA.version },
-    { k: 'Released', v: RELEASE_DATA.releaseDate },
-    { k: 'Size', v: RELEASE_DATA.fileSizeFormatted },
+    { k: 'License', v: 'Free & Open Source' },
+    { k: 'Released', v: releaseInfo.releaseDate },
+    { k: 'Size', v: releaseInfo.fileSize },
     { k: 'Platform', v: `${RELEASE_DATA.targetOS}, ${RELEASE_DATA.architecture}` },
   ];
 
@@ -32,13 +63,16 @@ export const DownloadSection: React.FC = () => {
               </span>
               <div>
                 <h3 className="font-semibold text-cream-50">Password Vault for Windows</h3>
-                <p className="text-sm text-cream-400">{RELEASE_DATA.installerName}</p>
+                <p className="text-sm text-cream-400">{releaseInfo.installerName}</p>
               </div>
             </div>
 
-            <a href={RELEASE_DATA.directDownloadUrl} download={RELEASE_DATA.installerName} className="btn-primary mt-6 w-full !py-4 text-base">
+            <a
+              href={releaseInfo.downloadUrl}
+              className="btn-primary mt-6 w-full !py-4 text-base"
+            >
               <Download className="h-5 w-5" />
-              Download v{RELEASE_DATA.version}
+              Download for Windows
             </a>
             {SITE.githubUrl && (
               <a href={SITE.githubUrl} target="_blank" rel="noopener noreferrer" className="btn-ghost mt-3 w-full">

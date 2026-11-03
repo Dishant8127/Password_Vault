@@ -21,7 +21,7 @@ function CameraFit() {
   return null;
 }
 
-function SceneInner({ isOpen, onToggle, touch }: VaultSceneProps & { touch: boolean }) {
+function SceneInner({ isOpen, onToggle }: VaultSceneProps) {
   const [isHovered, setIsHovered] = useState(false);
 
   return (
@@ -48,16 +48,17 @@ function SceneInner({ isOpen, onToggle, touch }: VaultSceneProps & { touch: bool
         <VaultModel isOpen={isOpen} onToggle={onToggle} isHovered={isHovered} />
       </group>
 
-      {!touch && (
-        <OrbitControls
-          enableZoom={false}
-          enablePan={false}
-          minAzimuthAngle={-0.5}
-          maxAzimuthAngle={0.5}
-          minPolarAngle={Math.PI / 2.6}
-          maxPolarAngle={Math.PI / 1.8}
-        />
-      )}
+      {/* Allows smooth left-right rotation while strictly locking vertical angle so it never flips or glitches */}
+      <OrbitControls
+        enableZoom={false}
+        enablePan={false}
+        enableDamping={true}
+        dampingFactor={0.06}
+        minAzimuthAngle={-0.75}
+        maxAzimuthAngle={0.75}
+        minPolarAngle={Math.PI / 2.25}
+        maxPolarAngle={Math.PI / 1.85}
+      />
     </>
   );
 }
@@ -65,7 +66,6 @@ function SceneInner({ isOpen, onToggle, touch }: VaultSceneProps & { touch: bool
 export const VaultScene: React.FC<VaultSceneProps> = ({ isOpen, onToggle }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [isVisible, setIsVisible] = useState(true);
-  const [touch] = useState(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -80,13 +80,13 @@ export const VaultScene: React.FC<VaultSceneProps> = ({ isOpen, onToggle }) => {
   }, []);
 
   return (
-    <div ref={containerRef} className="h-full w-full cursor-pointer" style={{ touchAction: 'pan-y' }}>
+    <div ref={containerRef} className="h-full w-full cursor-grab active:cursor-grabbing" style={{ touchAction: 'pan-y' }}>
       <Canvas
         frameloop={isVisible ? 'always' : 'never'}
         performance={{ min: 0.5 }}
         camera={{ position: [0, 0.3, 6.4], fov: 42 }}
         gl={{
-          antialias: !touch,
+          antialias: true,
           alpha: true,
           powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
@@ -96,7 +96,7 @@ export const VaultScene: React.FC<VaultSceneProps> = ({ isOpen, onToggle }) => {
         style={{ touchAction: 'pan-y', pointerEvents: isVisible ? 'auto' : 'none' }}
       >
         <Suspense fallback={null}>
-          <SceneInner isOpen={isOpen} onToggle={onToggle} touch={touch} />
+          <SceneInner isOpen={isOpen} onToggle={onToggle} />
         </Suspense>
       </Canvas>
     </div>

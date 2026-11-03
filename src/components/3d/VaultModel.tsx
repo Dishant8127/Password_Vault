@@ -35,10 +35,10 @@ const HINGE_GAP = 0.008;
 
 /* Open pose – tuned so the door, body and feet always stay inside the canvas
    (checked for every mouse position / orbit angle). */
-const OPEN_ANGLE = 1.3; // door swing (rad)
-const OPEN_SCALE = 0.7; // whole vault shrinks a bit while the door swings out
-const OPEN_SHIFT_X = -0.4; // and slides left so the door has room on the right
-const OPEN_TURN = 1.0; // extra turn of the vault when open
+const OPEN_ANGLE = 1.35; // door swing (rad)
+const OPEN_SCALE = 0.82; // gentle scale adjustment
+const OPEN_SHIFT_X = -0.32; // subtle shift left to balance open door
+const OPEN_TURN = 0.0; // vault stays completely straight facing front
 
 const BASE: string = (import.meta as any).env?.BASE_URL ?? '/';
 
@@ -301,10 +301,12 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
     if (groupRef.current) {
       const o = openAmount.current;
       const sway = Math.sin(t * 0.6) * 0.12;
-      const targetY = (state.pointer.x * Math.PI) / 12 + sway + o * OPEN_TURN;
-      const targetX = (-state.pointer.y * Math.PI) / 14;
-      groupRef.current.rotation.y = THREE.MathUtils.lerp(groupRef.current.rotation.y, targetY, 0.06);
-      groupRef.current.rotation.x = THREE.MathUtils.lerp(groupRef.current.rotation.x, targetX, 0.06);
+      const px = isHovered ? THREE.MathUtils.clamp(state.pointer.x, -1, 1) : 0;
+      const py = isHovered ? THREE.MathUtils.clamp(state.pointer.y, -1, 1) : 0;
+      const targetY = (px * Math.PI) / 12 + sway + o * OPEN_TURN;
+      const targetX = (-py * Math.PI) / 14;
+      groupRef.current.rotation.y = THREE.MathUtils.lerp(groupRef.current.rotation.y, targetY, 0.08);
+      groupRef.current.rotation.x = THREE.MathUtils.lerp(groupRef.current.rotation.x, targetX, 0.08);
       groupRef.current.position.y = Math.sin(t * 0.9) * 0.05;
       groupRef.current.position.x = OPEN_SHIFT_X * o;
       groupRef.current.scale.setScalar(1 - (1 - OPEN_SCALE) * o);
@@ -313,8 +315,10 @@ export const VaultModel: React.FC<VaultModelProps> = ({ isOpen, onToggle, isHove
     // a warm light that follows the cursor so the hammered copper catches live highlights
     if (cursorLightRef.current) {
       const l = cursorLightRef.current;
-      l.position.x = THREE.MathUtils.lerp(l.position.x, state.pointer.x * 2.6, 0.08);
-      l.position.y = THREE.MathUtils.lerp(l.position.y, state.pointer.y * 1.8 + 0.4, 0.08);
+      const px = isHovered ? THREE.MathUtils.clamp(state.pointer.x, -1, 1) : 0;
+      const py = isHovered ? THREE.MathUtils.clamp(state.pointer.y, -1, 1) : 0;
+      l.position.x = THREE.MathUtils.lerp(l.position.x, px * 2.6, 0.08);
+      l.position.y = THREE.MathUtils.lerp(l.position.y, py * 1.8 + 0.4, 0.08);
       l.intensity = THREE.MathUtils.lerp(l.intensity, isHovered ? 3.2 : 1.4, 0.08);
     }
     // soft emissive lift on the door face while hovered
